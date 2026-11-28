@@ -4,7 +4,7 @@
 // install. The string stays in a variable of this page only: never in
 // storage, never in the URL, and cleared after the run.
 import { ALG_ES256, b64urlDecode, CodeError, registrationResponseJson } from "./codec.js";
-import { $, busy as working, controlsOf, el, webauthnError } from "./page.js";
+import { $, busy as working, CHECK_DELAY_MS, controlsOf, el, parsesAsPostgresUrl, secretBox, watchString, webauthnError } from "./page.js";
 import { answersFor, ENTITY_WORDS, fingerprintText, Labels, MAX_LABELS, restNote, tableName, trustRootFrom } from "./picks.js";
 import { labelRow } from "./pickviews.js";
 import { confirmView, factsDiffer, paintConfirm, sslModeOf, stringFacts, withVerifyFull } from "./confirm.js";
@@ -183,9 +183,7 @@ export function removalSteps(database, computer) {
 // and REMOVAL_POLL_MS is how often the page asks.
 export const REMOVAL_WAIT_MS = 60000;
 
-// CHECK_DELAY_MS is how long a removal's page waits after the admin string
-// changed before it checks it by itself: a paste is one change.
-export const CHECK_DELAY_MS = 400;
+export { CHECK_DELAY_MS };
 export const REMOVAL_POLL_MS = 1000;
 
 // engineGone waits, up to REMOVAL_WAIT_MS, for the engine's health route
@@ -751,7 +749,6 @@ export async function startJob(link, preset, env = {}) {
     const removing = job?.job === "REMOVE";
     $("remove-note").hidden = !removing;
     $("os-user-panel").hidden = removing;
-    $("check").hidden = removing;
   };
   showJob();
   $("job-os-user").textContent = link.osUser;
@@ -780,6 +777,7 @@ export async function startJob(link, preset, env = {}) {
     return;
   }
   $("admin-panel").hidden = false;
+  const adminBox = secretBox($("database-url"), $("admin-reveal"));
   let databaseUrl = "";
   let checked = null;
   let checkedFor = null;
@@ -791,13 +789,16 @@ export async function startJob(link, preset, env = {}) {
   // typed as the check named it; a removal is confirmed by its admin string.
   const typedName = () => $("confirm-replace").value;
   const runnable = () => confirmed() && checked !== null && (!replaceOf(checked.replace) || removeConfirmed(typedName(), checked));
+  // The next step's button is on only once the check answered OK for the
+  // string in the box, and the page's questions are answered.
   const sync = () => {
-    $("check").disabled = !confirmed() || $("database-url").value === "";
+    if (checked) $("run").disabled = !runnable();
   };
   $("confirm-os-user").addEventListener("change", sync);
   for (const name of CHOICES) {
     $("choice-" + name.toLowerCase()).addEventListener("change", () => {
       job = pickJob(link, name);
+      adminBox.hide();
       checked = null;
       checkedFor = null;
       $("review").hidden = true;
@@ -825,17 +826,15 @@ export async function startJob(link, preset, env = {}) {
     $("status").textContent = "";
     sync();
     clearTimeout(autoCheck);
-    if (job?.job === "REMOVE" && $("database-url").value !== "") autoCheck = setTimeout(runCheck, env.checkDelayMs ?? CHECK_DELAY_MS);
+    if (parsesAsPostgresUrl($("database-url").value)) autoCheck = setTimeout(runCheck, env.checkDelayMs ?? CHECK_DELAY_MS);
   });
   const runCheck = async () => {
     if ($("database-url").value === "" || $("run").getAttribute("aria-busy") === "true") return;
-    const auto = job?.job === "REMOVE";
-    const done = auto ? () => {} : working($("check"), "Checking…");
-    if (!done) return;
     const seq = ++checkSeq;
     checking++;
     $("status").textContent = "Checking your database…";
     const url = $("database-url").value;
+    adminBox.hide();
     databaseUrl = url;
     const asked = job;
     setChoices(true);
@@ -843,14 +842,13 @@ export async function startJob(link, preset, env = {}) {
     try {
       answer = await postSetup(fetchFn, CHECK_PATH, setupRequest(asked, url));
     } catch (err) {
-      done();
       checking--;
       if (seq !== checkSeq) {
         if (checking === 0) setChoices(false);
         return;
       }
       setChoices(false);
-      if (auto && err.code === "BUSY") {
+      if (err.code === "BUSY") {
         // The engine still runs the check of an earlier string.
         autoCheck = setTimeout(runCheck, env.checkDelayMs ?? CHECK_DELAY_MS);
         return;
@@ -859,7 +857,6 @@ export async function startJob(link, preset, env = {}) {
       sync();
       return;
     }
-    done();
     checking--;
     if (seq !== checkSeq) {
       if (checking === 0) setChoices(false);
@@ -875,10 +872,8 @@ export async function startJob(link, preset, env = {}) {
     checkedFor = asked;
     $("status").textContent = "";
     $("database").textContent = checked.database;
-    if (asked.job === "REMOVE") {
-      $("remove-target").textContent = checked.host ? `It opens ${checked.database} on ${checked.host}.` : `It opens ${checked.database}.`;
-      $("remove-target").hidden = false;
-    }
+    $("remove-target").textContent = checked.host ? `It opens ${checked.database} on ${checked.host}.` : `It opens ${checked.database}.`;
+    $("remove-target").hidden = false;
     const replace = replaceOf(checked.replace);
     $("replace-confirm").hidden = replace === null;
     $("replace-name").textContent = checked.database;
@@ -894,7 +889,6 @@ export async function startJob(link, preset, env = {}) {
     $("run").disabled = !runnable();
     sync();
   };
-  $("check").addEventListener("click", runCheck);
   $("run").addEventListener("click", async () => {
     if (!checked || !runnable() || !answerFits(checkedFor, job)) return;
     const running = checkedFor;
@@ -902,7 +896,7 @@ export async function startJob(link, preset, env = {}) {
     // Everything that would start or change this run is off until it ends:
     // the Check button, the connection string, the OS-user box and the
     // replace box. A check that was due is dropped.
-    const locks = [$("check"), $("database-url"), $("confirm-os-user"), $("confirm-replace")];
+    const locks = [...adminBox.controls, $("confirm-os-user"), $("confirm-replace")];
     const stop = working($("run"), checked.passkeyNeeded ? "Waiting for your passkey…" : workText, locks);
     if (!stop) return;
     clearTimeout(autoCheck);
@@ -925,6 +919,7 @@ export async function startJob(link, preset, env = {}) {
       const done = await postSetup(fetchFn, RUN_PATH, setupRequest(running, databaseUrl, extra));
       databaseUrl = "";
       $("database-url").value = "";
+      adminBox.hide();
       $("status").textContent = "";
       stop();
       $("run").disabled = true;
@@ -992,24 +987,14 @@ export function startReal(link, env) {
   });
 
   // ---- 2: the connection string, and the certificate when asked ----
-  const hideString = () => {
-    $("paste-url").type = "password";
-    $("reveal").setAttribute("aria-pressed", "false");
-    $("reveal").setAttribute("aria-label", "Show connection string");
-  };
+  const pasteBox = secretBox($("paste-url"), $("reveal"));
+  const hideString = pasteBox.hide;
   const showPaste = (problem) => {
     hideString();
     setText("paste-error", problem);
     show("paste-error", problem !== "");
     go("s-paste");
   };
-  $("reveal").addEventListener("click", () => {
-    const shown = $("paste-url").type === "password";
-    $("paste-url").type = shown ? "text" : "password";
-    $("reveal").setAttribute("aria-pressed", shown ? "true" : "false");
-    $("reveal").setAttribute("aria-label", shown ? "Hide connection string" : "Show connection string");
-  });
-  $("paste-url").addEventListener("paste", hideString);
 
   const checking = () => {
     $("chk-login").className = "check wait";
@@ -1040,10 +1025,12 @@ export function startReal(link, env) {
     }
   };
 
-  $("paste-next").addEventListener("click", async () => {
+  // One box, no button: a string that parses is checked by itself, a short
+  // pause after the box last changed, so a paste is one change.
+  const pasted = async () => {
     const typed = $("paste-url").value;
-    if (typed.trim() === "") return;
-    const done = working($("paste-next"), "Checking…");
+    if (typed.trim() === "" || screen !== "s-paste") return;
+    const done = pasteBox.hold();
     if (!done) return;
     $("paste-url").value = "";
     hideString();
@@ -1059,7 +1046,8 @@ export function startReal(link, env) {
     }
     done();
     listed(answer, false);
-  });
+  };
+  watchString($("paste-url"), pasted, env.checkDelayMs ?? CHECK_DELAY_MS);
 
   // ---- 2b: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate
@@ -1727,15 +1715,18 @@ export function startUpdate(link, env) {
     pending = run;
     showPaste("");
   };
+  const pasteBox = secretBox($("paste-url"), $("reveal"));
   const showPaste = (text) => {
-    $("paste-url").type = "password";
+    pasteBox.hide();
     problem("paste-error", text);
     go("s-paste");
   };
-  $("paste-next").addEventListener("click", async () => {
+  // One box, no button: a string that parses is checked by itself, a short
+  // pause after the box last changed, so a paste is one change.
+  const pasted = async () => {
     const typed = $("paste-url").value;
-    if (typed.trim() === "" || !pending) return;
-    const stop = working($("paste-next"), "Checking…");
+    if (typed.trim() === "" || !pending || screen !== "s-paste") return;
+    const stop = pasteBox.hold();
     if (!stop) return;
     $("paste-url").value = "";
     fix.setString(typed);
@@ -1746,12 +1737,8 @@ export function startUpdate(link, env) {
     } finally {
       stop();
     }
-  });
-  $("reveal").addEventListener("click", () => {
-    const shown = $("paste-url").type === "password";
-    $("paste-url").type = shown ? "text" : "password";
-    $("reveal").setAttribute("aria-pressed", shown ? "true" : "false");
-  });
+  };
+  watchString($("paste-url"), pasted, env.checkDelayMs ?? CHECK_DELAY_MS);
   // failed shows a refusal: of the string, on the paste screen with the
   // same fix waiting; there is nothing to fix, the next one; else on the
   // screen at hand (errorId), or the check screen.

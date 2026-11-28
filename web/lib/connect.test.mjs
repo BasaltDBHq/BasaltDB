@@ -37,6 +37,13 @@ import {
 } from "./connect.js";
 import { RemoveFlow, WAIT_MS, computerLine, removalCode, removalItems, removeButtonText } from "./remove.js";
 
+// A string box checks by itself: fire its input and let the page's timer
+// (0 ms in these tests) and the answer run.
+const submit = async (node) => {
+  node.fire("input");
+  await new Promise((resolve) => setTimeout(resolve, 5));
+};
+
 const PORTAL = "https://portal.basaltvault.app";
 // Built in parts so no whole credential-shaped URL sits in the source.
 const MARKER = ["postgresql://admin", "Marker-7f3a9c-secret@db.example.com:5432/app"].join(":");
@@ -309,7 +316,7 @@ function clock() {
 
 function env(fetchFn, creds = credentials(), hash = `#${CODE}`) {
   const c = clock();
-  return { location: { origin: PORTAL, hash }, fetch: fetchFn, credentials: creds, sleep: c.sleep, now: c.now, clock: c };
+  return { location: { origin: PORTAL, hash }, fetch: fetchFn, credentials: creds, sleep: c.sleep, now: c.now, clock: c, checkDelayMs: 0 };
 }
 
 // through takes the page from the link to the paste step.
@@ -329,7 +336,7 @@ async function toPaste(nodes, e) {
 // fingerprint under Details, is left for the test to answer).
 async function paste(nodes, value = MARKER) {
   nodes["database-url"].value = value;
-  await nodes.check.click();
+  await submit(nodes["database-url"]);
   if (shown(nodes) === "s-confirm" && nodes["confirm-details"].hidden) await nodes["confirm-go"].click();
 }
 
@@ -614,7 +621,7 @@ test("a connect-only INSTALL: the code, the passkey, the reach check, ticks, lab
   assert.equal(nodes.reveal.getAttribute("aria-label"), "Show connection string");
   await paste(nodes, "mysql://root:pw@db.example.com/app");
   assert.deepEqual(methods(), ["DescribeSetup"], "refused on the page, before any call");
-  assert.equal(nodes["paste-error"].textContent, NOT_POSTGRES);
+  assert.equal(nodes["paste-error"].textContent, "", "a string that is not a Postgres URL yet sends nothing and shows no error");
   await nodes.reveal.click();
   await paste(nodes);
   assert.equal(nodes["database-url"].value, "", "the box is emptied as soon as it is read");
@@ -1242,7 +1249,7 @@ test("a poll answer that arrives after Back neither brings its ticket back nor o
   });
   const { flow } = await toPaste(nodes, env(fetchFn));
   nodes["database-url"].value = MARKER;
-  await nodes.check.click();
+  await submit(nodes["database-url"]);
   assert.equal(shown(nodes), "s-confirm");
   const checking = nodes["confirm-go"].click();
   for (let i = 0; i < 20 && !methods().includes("HandoffStatus"); i++) await new Promise((r) => setTimeout(r, 1));
@@ -1512,7 +1519,7 @@ test("Remove BasaltDB: string, what goes, one press, done", async () => {
   assert.equal(shownRemove(nodes), "r-paste");
 
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
+  await submit(nodes["r-database-url"]);
   assert.equal(nodes["r-database-url"].value, "", "the box is emptied once read");
   assert.deepEqual(calls[0].body, { databaseUrl: REMOVE_URL });
   assert.equal(shownRemove(nodes), "r-review");
@@ -1568,7 +1575,7 @@ test("Remove BasaltDB from a bot's removal link: the bot's computer is ticked on
   assert.equal(nodes["r-link"].hidden, false);
 
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
+  await submit(nodes["r-database-url"]);
   assert.equal(shownRemove(nodes), "r-review");
   await nodes["r-remove"].click();
   const run = calls.find((c) => c.method === "RunRemove");
@@ -1615,7 +1622,7 @@ test("Remove BasaltDB: a refusal drops the string, and the trust step keeps it u
   });
   start(env(fetchFn, credentials(), "#remove"));
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
+  await submit(nodes["r-database-url"]);
   assert.equal(shownRemove(nodes), "r-trust");
   assert.match(nodes["r-trust-text"].textContent, /db\.example\.com.*CN=Example Root/);
   await nodes["r-trust-go"].click();
@@ -1629,7 +1636,7 @@ test("Remove BasaltDB: a refusal drops the string, and the trust step keeps it u
 
   // A refused check, too; the next paste starts afresh.
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
+  await submit(nodes["r-database-url"]);
   assert.equal(shownRemove(nodes), "r-paste");
   assert.equal(nodes["r-paste-error"].textContent, "The database refused the login.");
   assert.ok(!everything(nodes).includes("s3cret-pw"));
@@ -1982,18 +1989,19 @@ test("the connect page's code, passkey, check, confirm and approve buttons show 
   rested(nodes["passkey-go"], create);
   assert.equal(shown(nodes), "s-paste");
 
-  nodes.check.textContent = "Check";
   nodes["database-url"].value = MARKER;
   release = h.hold();
-  const check = nodes.check.click();
-  working(nodes.check, "Checking…");
+  await submit(nodes["database-url"]);
+  assert.equal(nodes["database-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes.reveal.disabled, true, "and so is the eye");
   nodes["database-url"].value = MARKER;
   const before = calls.length;
-  await nodes.check.click();
-  assert.equal(calls.length, before, "a second press sends nothing");
+  await submit(nodes["database-url"]);
+  assert.equal(calls.length, before, "a second change sends nothing");
   release();
-  await check;
-  rested(nodes.check, "Check");
+  await submit(nodes["database-url"]);
+  assert.equal(nodes["database-url"].disabled, false);
+  assert.equal(nodes.reveal.disabled, false);
   assert.equal(shown(nodes), "s-confirm");
   const yes = nodes["confirm-go"].textContent;
   const go = nodes["confirm-go"].click();
@@ -2038,23 +2046,24 @@ test("the Remove tab's Continue and Remove buttons show their working labels and
     },
   });
   start(env(fetchFn, credentials(), "#remove"));
-  nodes["r-check"].textContent = "Continue";
   nodes["r-database-url"].value = REMOVE_URL;
   let release = h.hold();
-  const check = nodes["r-check"].click();
-  working(nodes["r-check"], "Checking…");
+  await submit(nodes["r-database-url"]);
+  assert.equal(nodes["r-database-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes["r-reveal"].disabled, true, "and so is the eye");
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
-  assert.equal(calls.length, 1, "a second press sends nothing");
+  await submit(nodes["r-database-url"]);
+  assert.equal(calls.length, 1, "a second change sends nothing");
   release();
-  await check;
-  rested(nodes["r-check"], "Continue");
+  await submit(nodes["r-database-url"]);
+  assert.equal(nodes["r-database-url"].disabled, false);
+  assert.equal(nodes["r-reveal"].disabled, false);
   assert.equal(shownRemove(nodes), "r-paste");
   assert.match(nodes["r-paste-error"].textContent, /refused the login/);
 
   refuse = false;
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
+  await submit(nodes["r-database-url"]);
   assert.equal(shownRemove(nodes), "r-review");
   nodes["r-remove"].textContent = "Remove BasaltDB";
   release = h.hold();

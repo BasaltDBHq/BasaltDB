@@ -14,7 +14,7 @@
 // after RunSetup whatever its answer, and on every way back to the paste
 // step. The hand-off ticket is kept the same way and never shown.
 import { ALG_ES256, PORTAL, PROD_RP_ID, b64urlDecode, b64urlEncode, hex, sha256, utf8 } from "./codec.js";
-import { busy } from "./page.js";
+import { busy, CHECK_DELAY_MS, secretBox, watchString } from "./page.js";
 import { labelRow as sharedLabelRow } from "./pickviews.js";
 import { browserFetch } from "./transport.js";
 import { removalCode, startTabs } from "./remove.js";
@@ -1059,11 +1059,8 @@ export function start(env) {
   });
 
   // ---- 3: the connection string ----
-  const hideString = () => {
-    $("database-url").type = "password";
-    $("reveal").setAttribute("aria-pressed", "false");
-    $("reveal").setAttribute("aria-label", "Show connection string");
-  };
+  const stringBox = secretBox($("database-url"), $("reveal"));
+  const hideString = stringBox.hide;
 
   const showPaste = (problem) => {
     newLoop();
@@ -1075,22 +1072,17 @@ export function start(env) {
     go("s-paste");
   };
 
-  $("reveal").addEventListener("click", () => {
-    const shown = $("database-url").type === "password";
-    $("database-url").type = shown ? "text" : "password";
-    $("reveal").setAttribute("aria-pressed", shown ? "true" : "false");
-    $("reveal").setAttribute("aria-label", shown ? "Hide connection string" : "Show connection string");
-  });
-  // Every new paste starts hidden.
-  $("database-url").addEventListener("paste", hideString);
 
-  $("check").addEventListener("click", async () => {
+  // One box, no button: a string that parses is checked by itself, a short
+  // pause after the box last changed, so a paste is one change.
+  const checkString = async () => {
+    if (screen !== "s-paste") return;
     const input = $("database-url");
     const typed = input.value;
+    const done = stringBox.hold();
+    if (!done) return;
     input.value = "";
     hideString();
-    const done = busy($("check"), "Checking…");
-    if (!done) return;
     setText("checking-title", "Checking your database…");
     mark("chk-login", "wait", "Signing in to the database");
     mark("chk-tables", "hidden", "");
@@ -1108,7 +1100,8 @@ export function start(env) {
       done();
     }
     showConfirm("");
-  });
+  };
+  watchString($("database-url"), checkString, env.checkDelayMs ?? CHECK_DELAY_MS);
 
   // ---- 3a: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate

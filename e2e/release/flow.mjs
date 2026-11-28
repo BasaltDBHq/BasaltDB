@@ -172,7 +172,6 @@ async function realInstall() {
   await page.locator("#user-confirm").check();
   await page.locator("#user-next").click();
   await page.locator("#paste-url").fill(ADMIN_URL);
-  await page.locator("#paste-next").click();
   // Is this your database? may come more than once (trust, then facts); the
   // labels screen only when a column suggests one.
   for (;;) {
@@ -369,7 +368,7 @@ async function removeOnPage(init) {
   await open(link);
   await page.locator("#database-url").waitFor({ state: "visible" });
   assert.equal(await page.locator("#confirm-os-user").isVisible(), false, "no OS-user question");
-  assert.equal(await page.locator("#check").isVisible(), false, "no Check button");
+  assert.equal(await page.locator("#check").count(), 0, "no Check button");
   await page.locator("#database-url").fill(ADMIN_URL);
   await page.locator("#run").waitFor({ state: "visible" });
   assert.match(await page.locator("#remove-target").innerText(), /^It opens e2e on \S+\.$/);

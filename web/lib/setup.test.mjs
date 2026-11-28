@@ -1373,8 +1373,11 @@ test("the demo, update and removal page's Check and Set up buttons show their wo
   await submit(nodes["database-url"]);
   assert.equal(g.calls.length, 1, "the string is checked by itself");
   await submit(nodes["database-url"]);
-  assert.equal(g.calls.length, 2, "a change while it runs checks the new string; the older answer is dropped");
+  assert.equal(g.calls.length, 1, "a change while it runs sends nothing: Check is busy; the older answer is dropped");
   release();
+  await settle();
+  assert.equal(nodes.review.hidden, true, "the answer for the string that changed is dropped");
+  await nodes.check.click();
   await settle();
   assert.equal(nodes.review.hidden, false);
   assert.equal(nodes["run-passkey-note"].hidden, false, "the demo's button asks for a passkey, so the footnote shows");
@@ -1448,7 +1451,7 @@ test("the Update check's fix, paste and confirm buttons show their working label
   delete globalThis.localStorage;
 });
 
-test("a removal's check follows the box: a string changed while an older check runs is checked, and the older answer or refusal is dropped", async () => {
+test("a string changed while an older check runs is not sent until Check is pressed again, and the older answer or refusal is dropped", async () => {
   for (const older of ["answer", "refusal"]) {
     const nodes = fakePage();
     nodes["database-url"].value = "";
@@ -1475,11 +1478,15 @@ test("a removal's check follows the box: a string changed while an older check r
     nodes["database-url"].value = "postgres://u@b";
     nodes["database-url"].fire("paste");
     nodes["database-url"].fire("input");
-    for (let n = 0; n < 10 && nodes.review.hidden; n++) await tick();
-    assert.deepEqual(checks, ["postgres://u@a", "postgres://u@b"], `${older}: B is checked while A still runs`);
-    assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432");
+    for (let n = 0; n < 5; n++) await tick();
+    assert.deepEqual(checks, ["postgres://u@a"], `${older}: B waits while A runs`);
     releaseA();
     for (let n = 0; n < 5; n++) await tick();
+    assert.equal(nodes.review.hidden, true, `${older}: A's late answer is dropped`);
+    await nodes.check.click();
+    for (let n = 0; n < 5 && nodes.review.hidden; n++) await tick();
+    assert.deepEqual(checks, ["postgres://u@a", "postgres://u@b"], `${older}: Check sends B`);
+    assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432");
     assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432", `${older}: A's late answer is dropped`);
     assert.equal(nodes["remove-target"].textContent, "It opens b_db on b:5432.");
     assert.doesNotMatch(nodes.status.textContent, /A was refused/, `${older}: A's refusal is not shown against B`);
@@ -1537,7 +1544,7 @@ test("a removal is one press: Removing BasaltDB… on the button, no name sent, 
   assert.equal(nodes["remove-note"].hidden, false);
   assert.equal(nodes["admin-hint"].textContent, "Used once, on this computer, to remove BasaltDB from the database. It is never stored, and the agent never sees it.", "the box hint names the removal, not a setup");
   assert.equal(nodes["os-user-panel"].hidden, true, "no OS-user question on a removal");
-  assert.equal(nodes.check, undefined, "no Check button: the check runs by itself");
+  assert.equal(nodes.check.disabled, true, "Check is off until the string parses");
   nodes["database-url"].value = ADMIN;
   nodes["database-url"].fire("paste");
   nodes["database-url"].fire("input");
@@ -1586,4 +1593,36 @@ test("a removal check that is due is dropped when Remove is pressed", async () =
   await press;
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(checks, before, "no check starts under the run");
+});
+
+test("typing the admin string sends nothing until Check is pressed, and a refused string is not sent again by itself", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = "";
+  const calls = [];
+  const fetchFn = async (path, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+    calls.push(body.databaseUrl);
+    return new Response(JSON.stringify({ code: "LOGIN_FAILED", message: "The database refused the login." }), { status: 400 });
+  };
+  await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  nodes["database-url"].value = "postgres://u@";
+  nodes["database-url"].fire("input");
+  assert.equal(nodes.check.disabled, true, "Check is off for a partial string");
+  nodes["database-url"].value = "postgres://u@db.example.com/app";
+  nodes["database-url"].fire("input");
+  assert.equal(nodes.check.disabled, false, "Check is on once the string parses");
+  await tick();
+  assert.deepEqual(calls, [], "typing sends nothing, however long the pause");
+  await nodes.check.click();
+  assert.equal(calls.length, 1);
+  assert.match(nodes.status.textContent, /refused the login/);
+  await tick();
+  nodes["database-url"].fire("blur");
+  await tick();
+  assert.equal(calls.length, 1, "a refused string is not sent again by itself");
+  assert.equal(nodes.review.hidden, true, "the next step stays off");
+  await nodes.check.click();
+  assert.equal(calls.length, 2, "Check sends it again");
 });

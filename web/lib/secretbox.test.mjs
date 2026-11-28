@@ -94,29 +94,32 @@ test("no password box on a page lacks an eye, and each pair is wired through sec
 
 const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// A box with its eye, the watcher and a hint line, as a page wires them.
+// A box with its eye and Check button, as a page wires them.
 function watched(delay = 20) {
   const input = node("password");
   input.value = "";
   const eye = node();
-  const hint = { hidden: true };
+  const button = node();
   const box = secretBox(input, eye);
   const sent = [];
-  watchString(box, () => sent.push(input.value), { delay, hint });
+  watchString(box, () => { sent.push(input.value); }, { delay, button });
   const type = (v) => { input.value = v; input.listeners.input(); };
   const paste = (v) => { input.listeners.paste(); type(v); };
-  return { input, hint, sent, type, paste };
+  return { input, button, sent, type, paste };
 }
 const FULL = "postgresql://admin@db.example.com/app";
 
 test("a paste is checked once, after the delay, only when it parses", async () => {
   const w = watched();
+  assert.equal(w.button.disabled, true, "Check starts off");
   for (const partial of ["", "p", "postgresql://", "postgresql://postgres", "mysql://u@h/d"]) {
     w.paste(partial);
     await later(40);
     assert.equal(w.sent.length, 0, `"${partial}" sends nothing`);
+    assert.equal(w.button.disabled, true, `Check is off for "${partial}"`);
   }
   w.paste(FULL);
+  assert.equal(w.button.disabled, false, "Check is on once the string parses");
   await later(10);
   w.paste(FULL + "?sslmode=require");
   await later(10);
@@ -125,45 +128,33 @@ test("a paste is checked once, after the delay, only when it parses", async () =
   assert.deepEqual(w.sent, [FULL + "?sslmode=require"]);
 });
 
-test("typing sends nothing while the person pauses; Enter or leaving the box sends one", async () => {
+test("typing sends nothing, however long the pause; Check sends one", async () => {
   const w = watched();
-  w.type("postgresql://postgres");
-  await later(40);
-  assert.equal(w.hint.hidden, true, "no hint until the string parses");
+  w.type("postgresql://admin@db.example.com/ap");
+  await later(60);
   w.type(FULL);
   await later(60);
   assert.equal(w.sent.length, 0, "a pause while typing sends nothing");
-  assert.equal(w.hint.hidden, false, "Press Enter to check it.");
-  w.input.listeners.keydown({ key: "a" });
-  assert.equal(w.sent.length, 0, "another key sends nothing");
-  w.input.listeners.keydown({ key: "Enter" });
+  w.input.listeners.blur?.();
+  assert.equal(w.sent.length, 0, "leaving the box sends nothing");
+  w.button.listeners.click();
   assert.deepEqual(w.sent, [FULL]);
-  assert.equal(w.hint.hidden, true);
-  w.input.listeners.blur();
-  assert.equal(w.sent.length, 1, "unchanged: leaving the box sends nothing more");
-
-  w.type(FULL + "x");
-  w.input.listeners.blur();
-  assert.equal(w.sent.length, 2, "a change, then leaving the box, sends one");
   w.type("postgresql://postgres");
-  w.input.listeners.blur();
-  assert.equal(w.sent.length, 2, "a string that does not parse sends nothing");
+  assert.equal(w.button.disabled, true);
+  w.button.listeners.click();
+  assert.equal(w.sent.length, 1, "a partial string cannot be checked");
 });
 
-test("a refused string is not sent again by itself", async () => {
+test("a refused string is not sent again by itself; Check sends it again", async () => {
   const w = watched();
-  w.type(FULL);
-  w.input.listeners.blur();
-  assert.equal(w.sent.length, 1);
-  // The check was refused: focus comes and goes, Enter is pressed, time passes.
-  w.input.listeners.blur();
-  w.input.listeners.keydown({ key: "Enter" });
-  await later(60);
-  assert.equal(w.sent.length, 1);
-  // Only a change followed by a paste, Enter or leaving the box sends again.
   w.paste(FULL);
   await later(40);
-  assert.equal(w.sent.length, 2);
+  assert.equal(w.sent.length, 1);
+  await later(60);
+  w.input.listeners.keydown({ key: "a" });
+  assert.equal(w.sent.length, 1, "time and keys send nothing");
+  w.button.listeners.click();
+  assert.equal(w.sent.length, 2, "Check re-sends");
 });
 
 test("what counts as a Postgres connection URL", () => {
@@ -180,11 +171,18 @@ test("what counts as a Postgres connection URL", () => {
   assert.equal(parsesAsPostgresUrl("db.example.com"), false);
 });
 
-test("no page has a Check or Continue button for the string", () => {
-  const setup = html("setup");
-  const connect = html("connect");
-  assert.doesNotMatch(setup, /<button id="check"/);
-  assert.doesNotMatch(setup, /<button id="paste-next"/);
-  assert.doesNotMatch(connect, /<button id="check"/);
-  assert.doesNotMatch(connect, /<button id="r-check"/);
+test("every admin string box has a Check button, off until the string parses and labelled alike", () => {
+  const found = [
+    ["setup", "check"],
+    ["setup", "paste-next"],
+    ["connect", "check"],
+    ["connect", "r-check"],
+  ];
+  for (const [page, id] of found) {
+    const button = html(page).match(new RegExp(`<button id="${id}"[^>]*>([^<]*)</button>`));
+    assert.ok(button, `${page}: #${id}`);
+    assert.equal(button[1], "Check");
+    assert.match(button[0], /disabled/);
+  }
+  for (const page of ["setup", "connect"]) assert.doesNotMatch(html(page), /Press Enter/);
 });

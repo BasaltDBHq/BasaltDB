@@ -19,11 +19,14 @@ export const controlsOf = (...ids) => [...(globalThis.document?.querySelectorAll
 // taken). controls are the box and the eye, for busy()'s lock list: both are
 // locked together while an action runs.
 export function secretBox(input, eye) {
+  const box = { input, controls: [input, eye], onPaste: null, afterHide: null };
   const hide = () => {
     input.type = "password";
     eye.setAttribute("aria-pressed", "false");
     eye.setAttribute("aria-label", "Show connection string");
+    box.afterHide?.();
   };
+  box.hide = hide;
   eye.addEventListener("click", () => {
     if (eye.disabled) return;
     const show = input.type === "password";
@@ -32,28 +35,11 @@ export function secretBox(input, eye) {
     eye.setAttribute("aria-label", show ? "Hide connection string" : "Show connection string");
   });
   // Every new paste starts hidden; watchString hooks onPaste.
-  const box = { input, hide, controls: [input, eye], onPaste: null };
   input.addEventListener("paste", () => {
     hide();
     box.onPaste?.();
   });
   hide();
-  // hold locks the box and the eye while one check or action runs and
-  // returns the release, or null while it is already held (a second change
-  // sends nothing).
-  let held = false;
-  const hold = () => {
-    if (held) return null;
-    held = true;
-    const locked = [input, eye].filter((n) => n.disabled !== true);
-    for (const n of locked) n.disabled = true;
-    return () => {
-      if (!held) return;
-      held = false;
-      for (const n of locked) n.disabled = false;
-    };
-  };
-  box.hold = hold;
   return box;
 }
 
@@ -73,55 +59,49 @@ export function parsesAsPostgresUrl(text) {
   return m[1].slice(at + 1).replace(/:\d*$/, "") !== "";
 }
 
-// watchString checks a box by itself, with no button. A paste is checked
-// delay ms after it, when the string parses as a Postgres URL. Typing sends
-// nothing (a failed login must not follow every pause of a person typing a
-// password): the check goes when the person presses Enter in the box or
-// leaves it, and a hint under the box (opts.hint) says "Press Enter to check
-// it." once the string parses. A string is sent once: only a change to the
-// box followed by a paste, Enter or leaving the box sends again, so a
-// refused string is never re-sent by itself. run() is called with the box's
-// string already in place; opts.onInput is called on every change.
-export function watchString(box, run, opts = {}) {
+// watchString wires one admin string box to its Check button, the same on
+// every page. The button is on only while the string parses. A paste is
+// checked for the person, delay ms after it, by pressing the button. Typing
+// sends nothing: the person presses Check (Enter in the box presses it too).
+// A string is never sent again by itself, so a refused one stays refused
+// until Check is pressed. run() is called with the string in the box.
+// opts.onInput is called on every change. The returned sync() puts the
+// button's state right again after the page emptied the box.
+export function watchString(box, run, opts) {
   const { input } = box;
+  const button = opts.button;
   const delay = opts.delay ?? CHECK_DELAY_MS;
   let timer = null;
   let pasting = false;
-  let changed = false;
   const cancel = () => {
     clearTimeout(timer);
     timer = null;
   };
-  const showHint = (on) => {
-    if (opts.hint) opts.hint.hidden = !on;
+  const sync = () => {
+    if (button.getAttribute("aria-busy") !== "true") button.disabled = !parsesAsPostgresUrl(input.value);
   };
-  const send = () => {
+  const press = () => {
     cancel();
-    showHint(false);
-    if (!changed || !parsesAsPostgresUrl(input.value)) return;
-    changed = false;
-    run();
+    if (button.disabled || !parsesAsPostgresUrl(input.value)) return undefined;
+    return run();
   };
   box.onPaste = () => {
     pasting = true;
   };
+  box.afterHide = sync;
   input.addEventListener("input", () => {
     cancel();
-    changed = true;
     opts.onInput?.();
-    if (pasting) {
-      pasting = false;
-      showHint(false);
-      if (parsesAsPostgresUrl(input.value)) timer = setTimeout(send, delay);
-      return;
-    }
-    showHint(parsesAsPostgresUrl(input.value));
+    sync();
+    if (pasting && parsesAsPostgresUrl(input.value)) timer = setTimeout(press, delay);
+    pasting = false;
   });
   input.addEventListener("keydown", (e) => {
-    if (e?.key === "Enter") send();
+    if (e?.key === "Enter") press();
   });
-  input.addEventListener("blur", send);
-  return { cancel };
+  button.addEventListener("click", press);
+  sync();
+  return { cancel, sync };
 }
 
 // busy marks a pressed button as working, at once and before any await: it

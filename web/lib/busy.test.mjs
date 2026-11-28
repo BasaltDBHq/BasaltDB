@@ -258,7 +258,7 @@ test("no button that starts a call is left on a bare disabled = true", () => {
   // busy button, or switch off a choice that is not offered.
   const allowed = {
     "approve.js": 4,
-    "page.js": 4,
+    "page.js": 3,
     "pickviews.js": 1,
     "plugin.js": 1,
     "revert.js": 3,

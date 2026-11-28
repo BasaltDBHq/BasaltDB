@@ -348,9 +348,8 @@ export function startRemove(env) {
   const stringBox = secretBox($("r-database-url"), $("r-reveal"));
   hideString = stringBox.hide;
   const checked = async (run, button, label) => {
-    const release = button === "r-database-url" ? stringBox.hold() : null;
-    if (button === "r-database-url" && !release) return;
-    const done = button === "r-database-url" ? () => release() : busy($(button), label);
+    if (button === "r-check") stringBox.hide();
+    const done = busy($(button), label, button === "r-check" ? stringBox.controls : []);
     if (!done) return;
     $("r-paste-error").hidden = true;
     $("r-trust-error").hidden = true;
@@ -371,15 +370,15 @@ export function startRemove(env) {
     }
   };
 
-  // One box, no button: a string that parses is checked by itself, a short
-  // pause after the box last changed, so a paste is one change.
+  // A paste is checked for the person by pressing Check 400 ms after it;
+  // typing waits for the person to press it.
   const checkPasted = () => {
     const url = $("r-database-url").value;
     if (flow.step !== "paste") return undefined;
     $("r-database-url").value = "";
-    return checked(() => flow.checkRemove(url), "r-database-url", "Checking…");
+    return checked(() => flow.checkRemove(url), "r-check", "Checking…");
   };
-  watchString(stringBox, checkPasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("r-enter") });
+  watchString(stringBox, checkPasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("r-check") });
   $("r-trust-go").addEventListener("click", () => checked(() => flow.trust(), "r-trust-go", "Checking…"));
   $("r-trust-cancel").addEventListener("click", toPaste);
   $("r-back").addEventListener("click", toPaste);

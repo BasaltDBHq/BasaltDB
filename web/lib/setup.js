@@ -809,15 +809,13 @@ export async function startJob(link, preset, env = {}) {
   $("confirm-replace").addEventListener("input", () => {
     if (checked) $("run").disabled = !runnable();
   });
-  let autoCheck = null;
   // checkSeq numbers the checks: only the newest one's answer or refusal
-  // is shown. A removal checks by itself on every change of the box, so a
-  // check for an older string may still run when the next one starts.
+  // is shown: a check for an older string may still run when the next starts.
   let checkSeq = 0;
   // checking counts the checks in flight: a stale one gives the choices
   // back only when no newer check still holds them.
   let checking = 0;
-  watchString(adminBox, () => runCheck(), { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("admin-enter"), onInput: () => {
+  watchString(adminBox, () => runCheck(), { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("check"), onInput: () => {
     checked = null;
     $("review").hidden = true;
     $("remove-target").hidden = true;
@@ -825,10 +823,11 @@ export async function startJob(link, preset, env = {}) {
     checkSeq++;
     $("status").textContent = "";
     sync();
-    clearTimeout(autoCheck);
   } });
   const runCheck = async () => {
     if ($("database-url").value === "" || $("run").getAttribute("aria-busy") === "true") return;
+    const done = working($("check"), "Checking…");
+    if (!done) return;
     const seq = ++checkSeq;
     checking++;
     $("status").textContent = "Checking your database…";
@@ -841,21 +840,18 @@ export async function startJob(link, preset, env = {}) {
     try {
       answer = await postSetup(fetchFn, CHECK_PATH, setupRequest(asked, url));
     } catch (err) {
+      done();
       checking--;
       if (seq !== checkSeq) {
         if (checking === 0) setChoices(false);
         return;
       }
       setChoices(false);
-      if (err.code === "BUSY") {
-        // The engine still runs the check of an earlier string.
-        autoCheck = setTimeout(runCheck, env.checkDelayMs ?? CHECK_DELAY_MS);
-        return;
-      }
       showError(err);
       sync();
       return;
     }
+    done();
     checking--;
     if (seq !== checkSeq) {
       if (checking === 0) setChoices(false);
@@ -895,10 +891,9 @@ export async function startJob(link, preset, env = {}) {
     // Everything that would start or change this run is off until it ends:
     // the Check button, the connection string, the OS-user box and the
     // replace box. A check that was due is dropped.
-    const locks = [...adminBox.controls, $("confirm-os-user"), $("confirm-replace")];
+    const locks = [$("check"), ...adminBox.controls, $("confirm-os-user"), $("confirm-replace")];
     const stop = working($("run"), checked.passkeyNeeded ? "Waiting for your passkey…" : workText, locks);
     if (!stop) return;
-    clearTimeout(autoCheck);
     setChoices(true);
     let extra = replaceOf(checked.replace) ? { confirmName: typedName() } : {};
     try {
@@ -1024,15 +1019,15 @@ export function startReal(link, env) {
     }
   };
 
-  // One box, no button: a string that parses is checked by itself, a short
-  // pause after the box last changed, so a paste is one change.
+  // A paste is checked for the person by pressing Check 400 ms after it;
+  // typing waits for the person to press it.
   const pasted = async () => {
     const typed = $("paste-url").value;
     if (typed.trim() === "" || screen !== "s-paste") return;
-    const done = pasteBox.hold();
-    if (!done) return;
     $("paste-url").value = "";
     hideString();
+    const done = working($("paste-next"), "Checking…", pasteBox.controls);
+    if (!done) return;
     mismatch = "";
     checking();
     let answer;
@@ -1046,7 +1041,7 @@ export function startReal(link, env) {
     done();
     listed(answer, false);
   };
-  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("paste-enter") });
+  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("paste-next") });
 
   // ---- 2b: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate
@@ -1720,14 +1715,15 @@ export function startUpdate(link, env) {
     problem("paste-error", text);
     go("s-paste");
   };
-  // One box, no button: a string that parses is checked by itself, a short
-  // pause after the box last changed, so a paste is one change.
+  // A paste is checked for the person by pressing Check 400 ms after it;
+  // typing waits for the person to press it.
   const pasted = async () => {
     const typed = $("paste-url").value;
     if (typed.trim() === "" || !pending || screen !== "s-paste") return;
-    const stop = pasteBox.hold();
-    if (!stop) return;
     $("paste-url").value = "";
+    pasteBox.hide();
+    const stop = working($("paste-next"), "Checking…", pasteBox.controls);
+    if (!stop) return;
     fix.setString(typed);
     const run = pending;
     pending = null;
@@ -1737,7 +1733,7 @@ export function startUpdate(link, env) {
       stop();
     }
   };
-  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("paste-enter") });
+  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("paste-next") });
   // failed shows a refusal: of the string, on the paste screen with the
   // same fix waiting; there is nothing to fix, the next one; else on the
   // screen at hand (errorId), or the check screen.

@@ -1073,16 +1073,16 @@ export function start(env) {
   };
 
 
-  // One box, no button: a string that parses is checked by itself, a short
-  // pause after the box last changed, so a paste is one change.
+  // A paste is checked for the person by pressing Check 400 ms after it;
+  // typing waits for the person to press it.
   const checkString = async () => {
     if (screen !== "s-paste") return;
     const input = $("database-url");
     const typed = input.value;
-    const done = stringBox.hold();
-    if (!done) return;
     input.value = "";
     hideString();
+    const done = busy($("check"), "Checking…", stringBox.controls);
+    if (!done) return;
     setText("checking-title", "Checking your database…");
     mark("chk-login", "wait", "Signing in to the database");
     mark("chk-tables", "hidden", "");
@@ -1101,7 +1101,7 @@ export function start(env) {
     }
     showConfirm("");
   };
-  watchString(stringBox, checkString, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("enter") });
+  const watch = watchString(stringBox, checkString, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("check") });
 
   // ---- 3a: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate

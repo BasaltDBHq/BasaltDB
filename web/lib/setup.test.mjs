@@ -14,6 +14,7 @@ import { startJob, agentProbe, answerFits, CHECK_PATH, CHOICES, DOCTOR_PATH, don
 // A string box checks by itself: fire its input and let the page's timer
 // (0 ms in these tests) and the answer run.
 const submit = async (node) => {
+  node.fire("paste");
   node.fire("input");
   await new Promise((resolve) => setTimeout(resolve, 5));
 };
@@ -1458,7 +1459,7 @@ test("a removal's check follows the box: a string changed while an older check r
       const body = JSON.parse(init.body);
       if (path === CHECK_PATH && !body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
       checks.push(body.databaseUrl);
-      if (body.databaseUrl === "postgres://a") {
+      if (body.databaseUrl === "postgres://u@a") {
         await heldA;
         if (older === "refusal") return new Response(JSON.stringify({ code: "LOGIN_FAILED", message: "A was refused." }), { status: 409 });
         return new Response(JSON.stringify({ database: "a_db", host: "a:5432", lines: [], notes: [], sql: "", passkeyNeeded: false }), { status: 200 });
@@ -1467,13 +1468,15 @@ test("a removal's check follows the box: a string changed while an older check r
     };
     await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
     const tick = () => new Promise((r) => setTimeout(r, 1));
-    nodes["database-url"].value = "postgres://a";
+    nodes["database-url"].value = "postgres://u@a";
+    nodes["database-url"].fire("paste");
     nodes["database-url"].fire("input");
     for (let n = 0; n < 5 && checks.length < 1; n++) await tick();
-    nodes["database-url"].value = "postgres://b";
+    nodes["database-url"].value = "postgres://u@b";
+    nodes["database-url"].fire("paste");
     nodes["database-url"].fire("input");
     for (let n = 0; n < 10 && nodes.review.hidden; n++) await tick();
-    assert.deepEqual(checks, ["postgres://a", "postgres://b"], `${older}: B is checked while A still runs`);
+    assert.deepEqual(checks, ["postgres://u@a", "postgres://u@b"], `${older}: B is checked while A still runs`);
     assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432");
     releaseA();
     for (let n = 0; n < 5; n++) await tick();
@@ -1496,11 +1499,13 @@ test("a check left stale by a cleared box gives the Update and Remove choices ba
   };
   await startJob({ job: "CHANGE", agent: "bot", osUser: "alice", demo: false }, "REMOVE", { fetchFn, checkDelayMs: 0 });
   const tick = () => new Promise((r) => setTimeout(r, 1));
-  nodes["database-url"].value = "postgres://a";
+  nodes["database-url"].value = "postgres://u@a";
+  nodes["database-url"].fire("paste");
   nodes["database-url"].fire("input");
   for (let n = 0; n < 5 && !nodes["choice-update"].disabled; n++) await tick();
   assert.equal(nodes["choice-update"].disabled, true, "locked while the check runs");
   nodes["database-url"].value = "";
+  nodes["database-url"].fire("paste");
   nodes["database-url"].fire("input");
   release();
   for (let n = 0; n < 5 && nodes["choice-update"].disabled; n++) await tick();
@@ -1534,6 +1539,7 @@ test("a removal is one press: Removing BasaltDB… on the button, no name sent, 
   assert.equal(nodes["os-user-panel"].hidden, true, "no OS-user question on a removal");
   assert.equal(nodes.check, undefined, "no Check button: the check runs by itself");
   nodes["database-url"].value = ADMIN;
+  nodes["database-url"].fire("paste");
   nodes["database-url"].fire("input");
   for (let n = 0; n < 5 && nodes.review.hidden; n++) await new Promise((r) => setTimeout(r, 1));
   assert.equal(nodes.review.hidden, false, "pasting the string checked it");
@@ -1568,6 +1574,7 @@ test("a removal check that is due is dropped when Remove is pressed", async () =
   });
   await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn: g.fetchFn, checkDelayMs: 0 });
   nodes["database-url"].value = ADMIN;
+  nodes["database-url"].fire("paste");
   nodes["database-url"].fire("input");
   for (let n = 0; n < 5 && nodes.review.hidden; n++) await new Promise((r) => setTimeout(r, 1));
   const before = checks;

@@ -4,7 +4,7 @@
 // install. The string stays in a variable of this page only: never in
 // storage, never in the URL, and cleared after the run.
 import { ALG_ES256, b64urlDecode, CodeError, registrationResponseJson } from "./codec.js";
-import { $, busy as working, CHECK_DELAY_MS, controlsOf, el, parsesAsPostgresUrl, secretBox, watchString, webauthnError } from "./page.js";
+import { $, busy as working, CHECK_DELAY_MS, controlsOf, el, secretBox, watchString, webauthnError } from "./page.js";
 import { answersFor, ENTITY_WORDS, fingerprintText, Labels, MAX_LABELS, restNote, tableName, trustRootFrom } from "./picks.js";
 import { labelRow } from "./pickviews.js";
 import { confirmView, factsDiffer, paintConfirm, sslModeOf, stringFacts, withVerifyFull } from "./confirm.js";
@@ -817,7 +817,7 @@ export async function startJob(link, preset, env = {}) {
   // checking counts the checks in flight: a stale one gives the choices
   // back only when no newer check still holds them.
   let checking = 0;
-  $("database-url").addEventListener("input", () => {
+  watchString(adminBox, () => runCheck(), { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("admin-enter"), onInput: () => {
     checked = null;
     $("review").hidden = true;
     $("remove-target").hidden = true;
@@ -826,8 +826,7 @@ export async function startJob(link, preset, env = {}) {
     $("status").textContent = "";
     sync();
     clearTimeout(autoCheck);
-    if (parsesAsPostgresUrl($("database-url").value)) autoCheck = setTimeout(runCheck, env.checkDelayMs ?? CHECK_DELAY_MS);
-  });
+  } });
   const runCheck = async () => {
     if ($("database-url").value === "" || $("run").getAttribute("aria-busy") === "true") return;
     const seq = ++checkSeq;
@@ -1047,7 +1046,7 @@ export function startReal(link, env) {
     done();
     listed(answer, false);
   };
-  watchString($("paste-url"), pasted, env.checkDelayMs ?? CHECK_DELAY_MS);
+  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("paste-enter") });
 
   // ---- 2b: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate
@@ -1738,7 +1737,7 @@ export function startUpdate(link, env) {
       stop();
     }
   };
-  watchString($("paste-url"), pasted, env.checkDelayMs ?? CHECK_DELAY_MS);
+  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("paste-enter") });
   // failed shows a refusal: of the string, on the paste screen with the
   // same fix waiting; there is nothing to fix, the next one; else on the
   // screen at hand (errorId), or the check screen.

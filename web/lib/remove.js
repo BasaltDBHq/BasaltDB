@@ -379,7 +379,7 @@ export function startRemove(env) {
     $("r-database-url").value = "";
     return checked(() => flow.checkRemove(url), "r-database-url", "Checking…");
   };
-  watchString($("r-database-url"), checkPasted, env.checkDelayMs ?? CHECK_DELAY_MS);
+  watchString(stringBox, checkPasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("r-enter") });
   $("r-trust-go").addEventListener("click", () => checked(() => flow.trust(), "r-trust-go", "Checking…"));
   $("r-trust-cancel").addEventListener("click", toPaste);
   $("r-back").addEventListener("click", toPaste);

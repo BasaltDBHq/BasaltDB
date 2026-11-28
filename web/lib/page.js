@@ -31,8 +31,12 @@ export function secretBox(input, eye) {
     eye.setAttribute("aria-pressed", show ? "true" : "false");
     eye.setAttribute("aria-label", show ? "Hide connection string" : "Show connection string");
   });
-  // Every new paste starts hidden.
-  input.addEventListener("paste", hide);
+  // Every new paste starts hidden; watchString hooks onPaste.
+  const box = { input, hide, controls: [input, eye], onPaste: null };
+  input.addEventListener("paste", () => {
+    hide();
+    box.onPaste?.();
+  });
   hide();
   // hold locks the box and the eye while one check or action runs and
   // returns the release, or null while it is already held (a second change
@@ -49,7 +53,8 @@ export function secretBox(input, eye) {
       for (const n of locked) n.disabled = false;
     };
   };
-  return { hide, hold, controls: [input, eye] };
+  box.hold = hold;
+  return box;
 }
 
 // CHECK_DELAY_MS is how long every admin string box waits after its last
@@ -57,33 +62,65 @@ export function secretBox(input, eye) {
 export const CHECK_DELAY_MS = 400;
 
 // parsesAsPostgresUrl is whether a box holds a string that can be checked:
-// postgres:// or postgresql:// with a host. A partial string is not one yet:
+// postgres:// or postgresql:// with a user (something before the @, the
+// password is optional) and a host. A partial string is not one yet:
 // it sends nothing and shows no error.
 export function parsesAsPostgresUrl(text) {
   const m = /^postgres(?:ql)?:\/\/([^/?#\s]*)/i.exec(String(text).trim());
   if (!m) return false;
-  const host = m[1].slice(m[1].lastIndexOf("@") + 1).replace(/:\d*$/, "");
-  return host !== "";
+  const at = m[1].lastIndexOf("@");
+  if (at < 1) return false; // an admin string always names its user
+  return m[1].slice(at + 1).replace(/:\d*$/, "") !== "";
 }
 
-// watchString checks a box by itself, with no button: delay ms after the box
-// last changed, when it parses as a Postgres URL, run() is called once.
-// Every change drops a check still waiting. cancel() drops it too (the page
-// calls it when the string is taken another way).
-export function watchString(input, run, delay = CHECK_DELAY_MS) {
+// watchString checks a box by itself, with no button. A paste is checked
+// delay ms after it, when the string parses as a Postgres URL. Typing sends
+// nothing (a failed login must not follow every pause of a person typing a
+// password): the check goes when the person presses Enter in the box or
+// leaves it, and a hint under the box (opts.hint) says "Press Enter to check
+// it." once the string parses. A string is sent once: only a change to the
+// box followed by a paste, Enter or leaving the box sends again, so a
+// refused string is never re-sent by itself. run() is called with the box's
+// string already in place; opts.onInput is called on every change.
+export function watchString(box, run, opts = {}) {
+  const { input } = box;
+  const delay = opts.delay ?? CHECK_DELAY_MS;
   let timer = null;
+  let pasting = false;
+  let changed = false;
   const cancel = () => {
     clearTimeout(timer);
     timer = null;
   };
+  const showHint = (on) => {
+    if (opts.hint) opts.hint.hidden = !on;
+  };
+  const send = () => {
+    cancel();
+    showHint(false);
+    if (!changed || !parsesAsPostgresUrl(input.value)) return;
+    changed = false;
+    run();
+  };
+  box.onPaste = () => {
+    pasting = true;
+  };
   input.addEventListener("input", () => {
     cancel();
-    if (!parsesAsPostgresUrl(input.value)) return;
-    timer = setTimeout(() => {
-      timer = null;
-      run();
-    }, delay);
+    changed = true;
+    opts.onInput?.();
+    if (pasting) {
+      pasting = false;
+      showHint(false);
+      if (parsesAsPostgresUrl(input.value)) timer = setTimeout(send, delay);
+      return;
+    }
+    showHint(parsesAsPostgresUrl(input.value));
   });
+  input.addEventListener("keydown", (e) => {
+    if (e?.key === "Enter") send();
+  });
+  input.addEventListener("blur", send);
   return { cancel };
 }
 

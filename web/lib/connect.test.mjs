@@ -40,6 +40,7 @@ import { RemoveFlow, WAIT_MS, computerLine, removalCode, removalItems, removeBut
 // A string box checks by itself: fire its input and let the page's timer
 // (0 ms in these tests) and the answer run.
 const submit = async (node) => {
+  node.fire("paste");
   node.fire("input");
   await new Promise((resolve) => setTimeout(resolve, 5));
 };

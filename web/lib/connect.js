@@ -1101,7 +1101,7 @@ export function start(env) {
     }
     showConfirm("");
   };
-  watchString($("database-url"), checkString, env.checkDelayMs ?? CHECK_DELAY_MS);
+  watchString(stringBox, checkString, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, hint: $("enter") });
 
   // ---- 3a: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate

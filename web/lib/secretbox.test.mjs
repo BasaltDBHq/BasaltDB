@@ -94,40 +94,86 @@ test("no password box on a page lacks an eye, and each pair is wired through sec
 
 const later = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-test("a box checks by itself once, after its last change, only for a string that parses", async () => {
+// A box with its eye, the watcher and a hint line, as a page wires them.
+function watched(delay = 20) {
   const input = node("password");
   input.value = "";
-  let checks = 0;
-  watchString(input, () => { checks++; }, 20);
-  // Typing a partial string: nothing is sent.
-  for (const partial of ["", "p", "postgres:/", "postgresql://", "mysql://u@h/d", "postgresql://:pw@/db"]) {
-    input.value = partial;
-    input.listeners.input();
+  const eye = node();
+  const hint = { hidden: true };
+  const box = secretBox(input, eye);
+  const sent = [];
+  watchString(box, () => sent.push(input.value), { delay, hint });
+  const type = (v) => { input.value = v; input.listeners.input(); };
+  const paste = (v) => { input.listeners.paste(); type(v); };
+  return { input, hint, sent, type, paste };
+}
+const FULL = "postgresql://admin@db.example.com/app";
+
+test("a paste is checked once, after the delay, only when it parses", async () => {
+  const w = watched();
+  for (const partial of ["", "p", "postgresql://", "postgresql://postgres", "mysql://u@h/d"]) {
+    w.paste(partial);
     await later(40);
-    assert.equal(checks, 0, `"${partial}" sends nothing`);
+    assert.equal(w.sent.length, 0, `"${partial}" sends nothing`);
   }
-  // A paste that changes the box twice is one check, after the last change.
-  input.value = "postgresql://u@db.example.com/app";
-  input.listeners.input();
+  w.paste(FULL);
   await later(10);
-  input.value = "postgres://u@db.example.com:5432/app";
-  input.listeners.input();
+  w.paste(FULL + "?sslmode=require");
   await later(10);
-  assert.equal(checks, 0, "not before the delay");
+  assert.equal(w.sent.length, 0, "not before the delay");
   await later(40);
-  assert.equal(checks, 1);
-  // A string that stops parsing before the delay drops the check.
-  input.value = "postgresql://u@db.example.com/app";
-  input.listeners.input();
-  input.value = "";
-  input.listeners.input();
+  assert.deepEqual(w.sent, [FULL + "?sslmode=require"]);
+});
+
+test("typing sends nothing while the person pauses; Enter or leaving the box sends one", async () => {
+  const w = watched();
+  w.type("postgresql://postgres");
   await later(40);
-  assert.equal(checks, 1);
+  assert.equal(w.hint.hidden, true, "no hint until the string parses");
+  w.type(FULL);
+  await later(60);
+  assert.equal(w.sent.length, 0, "a pause while typing sends nothing");
+  assert.equal(w.hint.hidden, false, "Press Enter to check it.");
+  w.input.listeners.keydown({ key: "a" });
+  assert.equal(w.sent.length, 0, "another key sends nothing");
+  w.input.listeners.keydown({ key: "Enter" });
+  assert.deepEqual(w.sent, [FULL]);
+  assert.equal(w.hint.hidden, true);
+  w.input.listeners.blur();
+  assert.equal(w.sent.length, 1, "unchanged: leaving the box sends nothing more");
+
+  w.type(FULL + "x");
+  w.input.listeners.blur();
+  assert.equal(w.sent.length, 2, "a change, then leaving the box, sends one");
+  w.type("postgresql://postgres");
+  w.input.listeners.blur();
+  assert.equal(w.sent.length, 2, "a string that does not parse sends nothing");
+});
+
+test("a refused string is not sent again by itself", async () => {
+  const w = watched();
+  w.type(FULL);
+  w.input.listeners.blur();
+  assert.equal(w.sent.length, 1);
+  // The check was refused: focus comes and goes, Enter is pressed, time passes.
+  w.input.listeners.blur();
+  w.input.listeners.keydown({ key: "Enter" });
+  await later(60);
+  assert.equal(w.sent.length, 1);
+  // Only a change followed by a paste, Enter or leaving the box sends again.
+  w.paste(FULL);
+  await later(40);
+  assert.equal(w.sent.length, 2);
 });
 
 test("what counts as a Postgres connection URL", () => {
   assert.equal(parsesAsPostgresUrl("postgres://u@db.example.com:5432/app?sslmode=require"), true);
-  assert.equal(parsesAsPostgresUrl("  postgresql://localhost/app "), true);
+  assert.equal(parsesAsPostgresUrl("  postgresql://admin@localhost/app "), true, "a user and no password");
+  assert.equal(parsesAsPostgresUrl("postgresql://admin:secret@localhost/app"), true, "a user and a password");
+  assert.equal(parsesAsPostgresUrl("postgresql://postgres"), false, "no @ yet");
+  assert.equal(parsesAsPostgresUrl("postgresql://user"), false, "no @ yet");
+  assert.equal(parsesAsPostgresUrl("postgresql://@localhost/app"), false, "no user");
+  assert.equal(parsesAsPostgresUrl("postgresql://localhost/app"), false, "no user");
   assert.equal(parsesAsPostgresUrl("postgresql://"), false);
   assert.equal(parsesAsPostgresUrl("postgresql://user@"), false);
   assert.equal(parsesAsPostgresUrl("https://example.com"), false);

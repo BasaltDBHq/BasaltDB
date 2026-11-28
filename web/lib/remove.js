@@ -19,7 +19,7 @@
 //
 // The calls and refusals are connect.js's, handed in (rpc) so this module
 // never loads the page's entry module itself.
-import { busy } from "./page.js";
+import { busy, CHECK_DELAY_MS, resetString, secretBox, watchString } from "./page.js";
 import { hostOf, trustText } from "./picks.js";
 
 // MAX_URL_CHARS and POSTGRES_URL are the Connect a bot tab's.
@@ -29,9 +29,6 @@ const POSTGRES_URL = /^postgres(?:ql)?:\/\//i;
 // REMOVAL_FRAGMENT starts a removal link's fragment: #remove=<code>.
 export const REMOVAL_FRAGMENT = "#remove=";
 
-// CHECK_DELAY_MS is how long the page waits after the admin string changed
-// before it checks it by itself: a paste is one change.
-export const CHECK_DELAY_MS = 400;
 
 // The wait for the bot's engine after the removal (CONTRACT.md, Connect,
 // The removal hand-off): HandoffStatus every POLL_MS for up to WAIT_MS. The
@@ -294,7 +291,11 @@ function fill(node, children) {
   for (const c of children) node.appendChild(c);
 }
 
+// hideString puts the removal box back hidden; startRemove sets it.
+let hideString = () => {};
 function showScreen(name) {
+  hideString();
+  if (name !== "r-paste") resetString($("r-database-url"), $("r-reveal"));
   for (const id of SCREENS) $(id).hidden = id !== name;
 }
 
@@ -345,8 +346,11 @@ export function startRemove(env) {
     showScreen("r-review");
   };
 
+  const stringBox = secretBox($("r-database-url"), $("r-reveal"));
+  hideString = stringBox.hide;
   const checked = async (run, button, label) => {
-    const done = busy($(button), label);
+    if (button === "r-check") stringBox.hide();
+    const done = busy($(button), label, button === "r-check" ? stringBox.controls : []);
     if (!done) return;
     $("r-paste-error").hidden = true;
     $("r-trust-error").hidden = true;
@@ -367,27 +371,15 @@ export function startRemove(env) {
     }
   };
 
+  // A paste is checked for the person by pressing Check 400 ms after it;
+  // typing waits for the person to press it.
   const checkPasted = () => {
     const url = $("r-database-url").value;
-    if (String(url).trim() === "" || flow.step !== "paste") return undefined;
+    if (flow.step !== "paste") return undefined;
     $("r-database-url").value = "";
     return checked(() => flow.checkRemove(url), "r-check", "Checking…");
   };
-  $("r-check").addEventListener("click", () => {
-    const url = $("r-database-url").value;
-    $("r-database-url").value = "";
-    return checked(() => flow.checkRemove(url), "r-check", "Checking…");
-  });
-  // One box, one press: a pasted string is checked by itself, after a
-  // short pause so a paste is one change; Continue stays for typing.
-  let pending = null;
-  $("r-database-url").addEventListener("input", () => {
-    if (pending !== null) clearTimeout(pending);
-    pending = setTimeout(() => {
-      pending = null;
-      checkPasted();
-    }, CHECK_DELAY_MS);
-  });
+  watchString(stringBox, checkPasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("r-check"), notAUrl: (text) => { $("r-paste-error").textContent = text; $("r-paste-error").hidden = text === ""; } });
   $("r-trust-go").addEventListener("click", () => checked(() => flow.trust(), "r-trust-go", "Checking…"));
   $("r-trust-cancel").addEventListener("click", toPaste);
   $("r-back").addEventListener("click", toPaste);

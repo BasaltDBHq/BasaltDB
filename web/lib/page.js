@@ -12,6 +12,114 @@ export const $ = (id) => document.getElementById(id);
 // lock while one of them works. A page with no such elements gives none.
 export const controlsOf = (...ids) => [...(globalThis.document?.querySelectorAll?.(ids.flatMap((id) => [`${id} button`, `${id} input`]).join(", ")) ?? [])];
 
+// secretBox wires one admin connection string box to its eye button: the box
+// is a password field until the eye is pressed, which shows it as text and
+// back. Showing sends and logs nothing. hide() puts it back hidden (the
+// pages call it on every screen change, on a new paste and when the string is
+// taken). controls are the box and the eye, for busy()'s lock list: both are
+// locked together while an action runs.
+export function secretBox(input, eye) {
+  const box = { input, controls: [input, eye], afterHide: null };
+  const hide = () => {
+    input.type = "password";
+    eye.setAttribute("aria-pressed", "false");
+    eye.setAttribute("aria-label", "Show connection string");
+    box.afterHide?.();
+  };
+  box.hide = hide;
+  eye.addEventListener("click", () => {
+    if (eye.disabled) return;
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    eye.setAttribute("aria-pressed", show ? "true" : "false");
+    eye.setAttribute("aria-label", show ? "Hide connection string" : "Show connection string");
+  });
+  // Every new paste starts hidden.
+  input.addEventListener("paste", hide);
+  hide();
+  return box;
+}
+
+// CHECK_DELAY_MS is how long every admin string box waits after its last
+// change before it checks the string by itself: a paste is one change.
+export const CHECK_DELAY_MS = 400;
+
+// parsesAsPostgresUrl is whether a box holds a string that can be checked:
+// postgres:// or postgresql:// with a user (something before the @, the
+// password is optional) and a host. A partial string is not one yet:
+// it sends nothing and shows no error.
+export function parsesAsPostgresUrl(text) {
+  const m = /^postgres(?:ql)?:\/\/([^/?#\s]*)([^\s]*)/i.exec(String(text).trim());
+  if (!m) return false;
+  const at = m[1].lastIndexOf("@");
+  if (at < 1) return false; // an admin string always names its user
+  if (m[1].slice(at + 1).replace(/:\d*$/, "") !== "") return true;
+  // The Unix-socket form names its host in the query: postgres://user@/db?host=/path.
+  return /[?&]host=[^&\s]/i.test(m[2]);
+}
+
+// NOT_A_URL is the line under a box after a paste that is not a connection
+// URL BasaltDB can read (keyword/value pairs, jdbc:, mysql://, a password
+// with an unencoded / # or ?). Typing a partial string shows nothing.
+export const NOT_A_URL = "BasaltDB needs a connection URL like postgresql://user@host/database, with your password after the user, as your provider shows it. If your password has a /, # or ?, write it as %2F, %23 or %3F.";
+
+// resetString empties a string box and puts it back hidden, for a page that
+// is left.
+export function resetString(input, eye) {
+  input.value = "";
+  input.type = "password";
+  eye.setAttribute("aria-pressed", "false");
+  eye.setAttribute("aria-label", "Show connection string");
+}
+
+// watchString wires one admin string box to its Check button, the same on
+// every page. The button is on only while the string parses. A paste is
+// checked for the person, delay ms after it, by pressing the button (an
+// input event of type insertFromPaste; one that is no connection URL calls
+// opts.notAUrl with NOT_A_URL, any other paste with ""). Typing
+// sends nothing: the person presses Check (Enter in the box presses it too).
+// A string is never sent again by itself, so a refused one stays refused
+// until Check is pressed. run() is called with the string in the box.
+// opts.onInput is called on every change. The returned sync() puts the
+// button's state right again after the page emptied the box.
+export function watchString(box, run, opts) {
+  const { input } = box;
+  const button = opts.button;
+  const delay = opts.delay ?? CHECK_DELAY_MS;
+  let timer = null;
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  const sync = () => {
+    if (button.getAttribute("aria-busy") !== "true") button.disabled = !parsesAsPostgresUrl(input.value);
+  };
+  const press = () => {
+    cancel();
+    if (button.disabled || !parsesAsPostgresUrl(input.value)) return undefined;
+    return run();
+  };
+  box.afterHide = sync;
+  input.addEventListener("input", (e) => {
+    cancel();
+    opts.onInput?.();
+    sync();
+    // Any change clears the line; a paste may set it again.
+    opts.notAUrl?.("");
+    if (e?.inputType !== "insertFromPaste" && e?.inputType !== "insertFromDrop") return;
+    // A paste that is no connection URL says so; a typed partial one never does.
+    const ok = parsesAsPostgresUrl(input.value);
+    opts.notAUrl?.(!ok && input.value.trim() !== "" ? NOT_A_URL : "");
+    if (ok) timer = setTimeout(press, delay);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e?.key === "Enter") press();
+  });
+  button.addEventListener("click", press);
+  sync();
+  return { cancel, sync };
+}
+
 // busy marks a pressed button as working, at once and before any await: it
 // disables the button, sets aria-busy="true" (the stylesheet draws the
 // spinner from it) and swaps the label for the working one. It returns done,

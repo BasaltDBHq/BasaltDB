@@ -159,7 +159,7 @@ func TestInstallChecksThenRunsOnceAndWritesTheEnginesFiles(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "demo_bot", done.Agent)
 	require.Equal(t, "basalt mcp --agent demo_bot", done.MCPCommand)
-	require.Equal(t, []string{"demo ready: leads 30, lead_notes 20"}, done.Lines)
+	require.Equal(t, []string{"The sample data is ready: 30 leads and 20 notes."}, done.Lines)
 	require.Len(t, done.Passkeys, 1)
 	require.Regexp(t, `^[0-9a-f]{4}( [0-9a-f]{4}){4}$`, done.Passkeys[0].CheckCode)
 	require.True(t, exists(t, f.db, "basalt_meta"))

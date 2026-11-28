@@ -11,6 +11,14 @@ import { Labels, restNote } from "./picks.js";
 // Imported before any document exists, so the page's main() does not run.
 import { startJob, agentProbe, answerFits, CHECK_PATH, CHOICES, DOCTOR_PATH, doneText, Install, labelFields, startUpdate, UpdateCheck, JOB_TEXT, JOBS, labelWords, localOrigin, parseSetupLink, pickJob, postSetup, RUN_PATH, removeConfirmed, removeButtonText, removalSteps, engineGone, HEALTHZ_PATH, isMac, showRemoved, REPLACE_RUN, REPLACE_TITLE, replaceLines, replaceOf, ENGINE_PATH, NOT_MINE_PATH, SetupError, setupRequest, startReal, suggestionOf } from "./setup.js";
 
+// A string box checks by itself: fire its input and let the page's timer
+// (0 ms in these tests) and the answer run.
+const submit = async (node) => {
+  node.fire("paste");
+  node.fire("input", { inputType: "insertFromPaste" });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+};
+
 const link = (job) => "#1." + b64urlEncode(utf8(JSON.stringify(job)));
 const job = { job: "INSTALL", agent: "demo_bot", osUser: "alice", demo: true };
 
@@ -458,8 +466,8 @@ class Node {
   click() {
     return this.handlers.click?.();
   }
-  fire(type) {
-    return this.handlers[type]?.();
+  fire(type, ev) {
+    return this.handlers[type]?.(ev);
   }
   *walk() {
     yield this;
@@ -516,7 +524,7 @@ const find = (root, pred) => {
 const settle = () => new Promise((r) => setImmediate(r));
 
 async function toTables(nodes, e) {
-  const install = startReal(real, { fetchFn: e.fetchFn, makePasskey: async () => ({ credentialId: "aWQ" }) });
+  const install = startReal(real, { checkDelayMs: 0, fetchFn: e.fetchFn, makePasskey: async () => ({ credentialId: "aWQ" }) });
   assert.equal(screenOf(nodes), "s-user");
   assert.equal(nodes["user-name"].textContent, "alice");
   assert.equal(nodes["user-next"].disabled, true, "the OS user is confirmed first");
@@ -525,7 +533,7 @@ async function toTables(nodes, e) {
   nodes["user-next"].click();
   assert.equal(screenOf(nodes), "s-paste");
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   assert.equal(nodes["paste-url"].value, "", "the box is emptied once read");
   // The confirm step, when the engine signed in: Yes goes on to the tables.
   if (screenOf(nodes) === "s-confirm" && nodes["confirm-details"].hidden) await nodes["confirm-go"].click();
@@ -538,12 +546,12 @@ const facts = (nodes) => nodes["confirm-facts"].children.map((r) => r.children.m
 test("after the string, one confirm step: database, host, who it signs in as and the certificate", async () => {
   const nodes = fakePage();
   const e = fakeEngine();
-  startReal(real, { fetchFn: e.fetchFn, makePasskey: async () => ({}) });
+  startReal(real, { checkDelayMs: 0, fetchFn: e.fetchFn, makePasskey: async () => ({}) });
   nodes["user-confirm"].checked = true;
   nodes["user-confirm"].fire("change");
   nodes["user-next"].click();
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   assert.equal(screenOf(nodes), "s-confirm");
   assert.equal(nodes["confirm-title"].textContent, "Is this your database?");
   assert.equal(nodes["confirm-sub"].textContent, "Check these, then continue.");
@@ -558,7 +566,7 @@ test("after the string, one confirm step: database, host, who it signs in as and
   assert.equal(screenOf(nodes), "s-paste", "No, go back drops the string");
   assert.equal(e.bodies.length, 1, "and sends nothing");
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await nodes["confirm-go"].click();
   assert.equal(screenOf(nodes), "s-tables");
   assert.ok(e.bodies.every((b) => b.body.trustRoot === undefined), "a public authority is never trusted by the page");
@@ -648,7 +656,7 @@ test("the provider's own certificate: the same confirm step trusts it on Yes, th
   assert.equal(e.bodies[0].body.trustRoot, undefined);
 
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   assert.equal(e.bodies.at(-1).body.trustRoot, undefined, "nothing trusted before the click");
   await nodes["confirm-go"].click();
   assert.equal(screenOf(nodes), "s-tables", "no second confirm once the person confirmed and trusted");
@@ -915,7 +923,7 @@ test("the Update check shows what needs the person, each critical row fixes itse
     },
     LABELS: () => ({ database: "shop_db", lines: [], sql: "", columns: [{ table: "public.orders", column: "phone", class: "UNCLASSIFIED", dataType: "text" }] }),
   });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
   await settle();
   assert.deepEqual(shown(nodes), ["u-check"]);
   assert.equal(nodes["u-title"].textContent, "1 thing needs you");
@@ -932,7 +940,7 @@ test("the Update check shows what needs the person, each critical row fixes itse
   await find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Check").click();
   assert.deepEqual(shown(nodes), ["s-paste"], "the string is asked at the first fix");
   nodes["paste-url"].value = ADMIN;
-  nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await settle();
   assert.deepEqual(shown(nodes), ["s-confirm"]);
   assert.equal(nodes["confirm-title"].textContent, "Is this still your database?");
@@ -989,11 +997,11 @@ test("a certificate from a new issuer: the cautious words, Trust it anyway the w
   const e = updateEngine([other, allGood], {
     TRUST: (path, body) => (body.trustRoot ? { database: "shop_db", lines: [], sql: "" } : { code: "CERTIFICATE_NOT_VERIFIED", message: "x", trustRoot: ROOT, pinned: FP }),
   });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Check").click();
   nodes["paste-url"].value = ADMIN;
-  nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await settle();
   assert.deepEqual(shown(nodes), ["s-confirm"]);
   assert.equal(nodes["confirm-title"].textContent, "Is this still your database?");
@@ -1017,7 +1025,7 @@ test("Manage lists the passkeys, and removing the last one asks for a new one", 
   const e = updateEngine([allGood], {
     PASSKEY_REMOVE: (path) => (path === RUN_PATH ? { agent: "bot", lines: [], remaining: 0 } : { database: "shop_db", lines: ["This removes the passkey MacBook Pro, added 3 Nov 2026."], sql: "SELECT basalt_meta.revoke_passkey('\\x6b6579'::bytea, true);" }),
   });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
   await settle();
   assert.equal(nodes["u-title"].textContent, "Ready");
   assert.match(nodes["u-rows"].textContent, /Database certificate checked/);
@@ -1031,7 +1039,7 @@ test("Manage lists the passkeys, and removing the last one asks for a new one", 
   remove.click();
   assert.deepEqual(shown(nodes), ["s-paste"]);
   nodes["paste-url"].value = ADMIN;
-  nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await settle();
   assert.deepEqual(shown(nodes), ["u-confirm"]);
   assert.equal(nodes["u-confirm-go"].textContent, "Remove passkey");
@@ -1048,11 +1056,11 @@ test("a ledger that names another certificate is recorded with the pin the check
   const e = updateEngine([mismatch, allGood], {
     TRUST: (path) => (path === RUN_PATH ? { agent: "bot", lines: [] } : { database: "shop_db", lines: ["This records…"], sql: "SELECT …", pinned: FP, recorded: NEW_FP }),
   });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Check").click();
   nodes["paste-url"].value = ADMIN;
-  nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await settle();
   assert.deepEqual(shown(nodes), ["u-mismatch"]);
   assert.equal(nodes["u-mm-pinned"].textContent, "AB:".repeat(31) + "AB");
@@ -1068,7 +1076,7 @@ const engineDb = { agents: ["bot"], databases: [{ database: "shop_db", host: "db
 test("before the check the page asks whose database the engine serves; Yes shows the check", async () => {
   const nodes = fakePage();
   const e = updateEngine([allGood], { [ENGINE_PATH]: () => engineDb, [NOT_MINE_PATH]: () => assert.fail("no No") });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   assert.deepEqual(shown(nodes), ["s-confirm"]);
   assert.deepEqual(e.bodies, [{ path: ENGINE_PATH, body: {} }], "the question names no agent and no string");
@@ -1088,7 +1096,7 @@ test("No, this isn't mine: the page only tells the engine and says the password 
   const nodes = fakePage();
   const theirs = { agents: ["other_bot"], databases: [{ database: "agent_db", host: "10.0.0.9", port: 6543 }] };
   const e = updateEngine([{ code: "INVALID_ARGUMENT", message: "This engine has no agent bot." }], { [ENGINE_PATH]: () => theirs, [NOT_MINE_PATH]: () => ({}) });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   assert.deepEqual(facts(nodes), ["Database: agent_db", "Host: 10.0.0.9:6543"]);
   await nodes["confirm-back"].click();
@@ -1103,7 +1111,7 @@ test("No, this isn't mine: the page only tells the engine and says the password 
 test("a refused engine check goes straight to the check", async () => {
   const nodes = fakePage();
   const e = updateEngine([allGood], { [ENGINE_PATH]: () => ({ code: "JOB_UNAVAILABLE", message: "x" }) });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   await settle();
   assert.deepEqual(shown(nodes), ["u-check"]);
@@ -1259,12 +1267,12 @@ const refusedRun = () => fakeEngine({ answer: (path) => (path === RUN_PATH ? new
 const cancelled = () => Object.assign(new Error("x"), { name: "NotAllowedError" });
 
 async function toApprove(nodes, e, makePasskey) {
-  startReal(real, { fetchFn: e.fetchFn, makePasskey });
+  startReal(real, { checkDelayMs: 0, fetchFn: e.fetchFn, makePasskey });
   nodes["user-confirm"].checked = true;
   nodes["user-confirm"].fire("change");
   nodes["user-next"].click();
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   if (screenOf(nodes) === "s-confirm") await nodes["confirm-go"].click();
   await nodes["tables-next"].click();
   await nodes["labels-next"].click();
@@ -1274,21 +1282,22 @@ async function toApprove(nodes, e, makePasskey) {
 test("the real install's Continue buttons show a spinner and a working label, and a second press sends nothing", async () => {
   const nodes = fakePage();
   const g = gated(fakeEngine().fetchFn);
-  startReal(real, { fetchFn: g.fetchFn, makePasskey: async () => ({ credentialId: "aWQ" }) });
+  startReal(real, { checkDelayMs: 0, fetchFn: g.fetchFn, makePasskey: async () => ({ credentialId: "aWQ" }) });
   nodes["user-confirm"].checked = true;
   nodes["user-confirm"].fire("change");
   nodes["user-next"].click();
-  nodes["paste-next"].textContent = "Continue";
   nodes["paste-url"].value = ADMIN;
   let release = g.hold();
-  const first = nodes["paste-next"].click();
-  working(nodes["paste-next"], "Checking…");
+  await submit(nodes["paste-url"]);
+  assert.equal(nodes["paste-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes.reveal.disabled, true, "and so is the eye");
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
-  assert.equal(g.calls.length, 1, "a second press sends nothing");
+  await submit(nodes["paste-url"]);
+  assert.equal(g.calls.length, 1, "a second change sends nothing");
   release();
-  await first;
-  rested(nodes["paste-next"], "Continue");
+  await submit(nodes["paste-url"]);
+  assert.equal(nodes["paste-url"].disabled, false);
+  assert.equal(nodes.reveal.disabled, false);
   if (screenOf(nodes) === "s-confirm") await nodes["confirm-go"].click();
 
   nodes["tables-next"].textContent = "Continue";
@@ -1306,14 +1315,13 @@ test("the real install's Continue buttons show a spinner and a working label, an
 test("a failed check puts the install's Continue back, with the engine's words shown", async () => {
   const nodes = fakePage();
   const refused = gated(async () => new Response(JSON.stringify({ code: "LOGIN_FAILED", message: "The database refused the login." }), { status: 400 }));
-  startReal(real, { fetchFn: refused.fetchFn, makePasskey: async () => ({}) });
+  startReal(real, { checkDelayMs: 0, fetchFn: refused.fetchFn, makePasskey: async () => ({}) });
   nodes["user-confirm"].checked = true;
   nodes["user-confirm"].fire("change");
   nodes["user-next"].click();
-  nodes["paste-next"].textContent = "Continue";
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
-  rested(nodes["paste-next"], "Continue");
+  await submit(nodes["paste-url"]);
+  assert.equal(nodes["paste-url"].disabled, false, "the box comes back");
   assert.equal(nodes["paste-error"].textContent, "The database refused the login.");
 });
 
@@ -1358,18 +1366,18 @@ test("the demo, update and removal page's Check and Set up buttons show their wo
   const g = gated(async (path) => new Response(JSON.stringify(path === CHECK_PATH ? check : { code: "BOOM", message: "The engine said no." }), { status: path === CHECK_PATH ? 200 : 500 }));
   let prompt;
   const demo = { job: "INSTALL", agent: "demo_bot", osUser: "alice", demo: true };
-  await startJob(demo, "", { fetchFn: g.fetchFn, makePasskey: () => new Promise((resolve, reject) => { prompt = { resolve, reject }; }) });
+  await startJob(demo, "", { checkDelayMs: 0, fetchFn: g.fetchFn, makePasskey: () => new Promise((resolve, reject) => { prompt = { resolve, reject }; }) });
   nodes["confirm-os-user"].checked = true;
   nodes["confirm-os-user"].fire("change");
-  nodes.check.textContent = "Check";
   const release = g.hold();
-  const press = nodes.check.click();
-  working(nodes.check, "Checking…");
-  await nodes.check.click();
-  assert.equal(g.calls.length, 1, "a second press sends nothing");
+  await submit(nodes["database-url"]);
+  assert.equal(g.calls.length, 1, "the string is checked by itself");
+  assert.equal(nodes["database-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes["admin-reveal"].disabled, true, "and so is the eye");
   release();
-  await press;
-  rested(nodes.check, "Check");
+  await settle();
+  assert.equal(nodes["database-url"].disabled, false);
+  assert.equal(nodes.review.hidden, false);
   assert.equal(nodes.review.hidden, false);
   assert.equal(nodes["run-passkey-note"].hidden, false, "the demo's button asks for a passkey, so the footnote shows");
   assert.equal(nodes["admin-hint"].textContent, "Used once, on this computer, to set up the database. It is never stored, and the agent never sees it.");
@@ -1382,12 +1390,13 @@ test("the demo, update and removal page's Check and Set up buttons show their wo
   await run;
   rested(nodes.run, "Set up");
   assert.match(nodes.status.textContent, /cancelled or timed out/);
-  for (const id of ["check", "database-url", "confirm-os-user", "confirm-replace"]) assert.equal(nodes[id].disabled, false, `${id} comes back after the refusal`);
+  for (const id of ["database-url", "admin-reveal", "confirm-os-user", "confirm-replace"]) assert.equal(nodes[id].disabled, false, `${id} comes back after the refusal`);
 
   const again = nodes.run.click();
   working(nodes.run, "Waiting for your passkey…");
-  for (const id of ["check", "database-url", "confirm-os-user", "confirm-replace"]) assert.equal(nodes[id].disabled, true, `${id} is off while the run works`);
-  assert.equal((await nodes.check.click(), g.calls.length), 1, "Check sends nothing mid-run");
+  for (const id of ["database-url", "admin-reveal", "confirm-os-user", "confirm-replace"]) assert.equal(nodes[id].disabled, true, `${id} is off while the run works`);
+  const sent = g.calls.length;
+  assert.equal((await submit(nodes["database-url"]), g.calls.length), sent, "the string sends nothing mid-run");
   prompt.resolve({ credentialId: "aWQ" });
   await settle();
   await again;
@@ -1405,7 +1414,7 @@ test("the Update check's fix, paste and confirm buttons show their working label
     },
   });
   const g = gated(e.fetchFn);
-  startUpdate(change, { fetchFn: g.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: g.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
   await settle();
   const fix = find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Check");
   const peer = find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n !== fix) ?? nodes["u-pick"];
@@ -1417,19 +1426,17 @@ test("the Update check's fix, paste and confirm buttons show their working label
   if (peer !== nodes["u-pick"]) assert.equal(peer.disabled, false, "and back after it");
   assert.deepEqual(shown(nodes), ["s-paste"]);
 
-  nodes["paste-next"].textContent = "Continue";
   nodes["paste-url"].value = ADMIN;
   let release = g.hold();
-  const paste = nodes["paste-next"].click();
-  working(nodes["paste-next"], "Checking…");
+  await submit(nodes["paste-url"]);
+  assert.equal(nodes["paste-url"].disabled, true, "the box is locked while the check runs");
   const before = g.calls.length;
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
-  assert.equal(g.calls.length, before, "a second press sends nothing");
+  await submit(nodes["paste-url"]);
+  assert.equal(g.calls.length, before, "a second change sends nothing");
   release();
-  await paste;
   await settle();
-  rested(nodes["paste-next"], "Continue");
+  assert.equal(nodes["paste-url"].disabled, false);
   assert.deepEqual(shown(nodes), ["s-confirm"]);
 
   const yes = nodes["confirm-go"].textContent;
@@ -1443,7 +1450,7 @@ test("the Update check's fix, paste and confirm buttons show their working label
   delete globalThis.localStorage;
 });
 
-test("a removal's check follows the box: a string changed while an older check runs is checked, and the older answer or refusal is dropped", async () => {
+test("a string changed while an older check runs is not sent until Check is pressed again, and the older answer or refusal is dropped", async () => {
   for (const older of ["answer", "refusal"]) {
     const nodes = fakePage();
     nodes["database-url"].value = "";
@@ -1454,7 +1461,7 @@ test("a removal's check follows the box: a string changed while an older check r
       const body = JSON.parse(init.body);
       if (path === CHECK_PATH && !body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
       checks.push(body.databaseUrl);
-      if (body.databaseUrl === "postgres://a") {
+      if (body.databaseUrl === "postgres://u@a") {
         await heldA;
         if (older === "refusal") return new Response(JSON.stringify({ code: "LOGIN_FAILED", message: "A was refused." }), { status: 409 });
         return new Response(JSON.stringify({ database: "a_db", host: "a:5432", lines: [], notes: [], sql: "", passkeyNeeded: false }), { status: 200 });
@@ -1463,16 +1470,22 @@ test("a removal's check follows the box: a string changed while an older check r
     };
     await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
     const tick = () => new Promise((r) => setTimeout(r, 1));
-    nodes["database-url"].value = "postgres://a";
-    nodes["database-url"].fire("input");
+    nodes["database-url"].value = "postgres://u@a";
+    nodes["database-url"].fire("paste");
+    nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
     for (let n = 0; n < 5 && checks.length < 1; n++) await tick();
-    nodes["database-url"].value = "postgres://b";
-    nodes["database-url"].fire("input");
-    for (let n = 0; n < 10 && nodes.review.hidden; n++) await tick();
-    assert.deepEqual(checks, ["postgres://a", "postgres://b"], `${older}: B is checked while A still runs`);
-    assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432");
+    nodes["database-url"].value = "postgres://u@b";
+    nodes["database-url"].fire("paste");
+    nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
+    for (let n = 0; n < 5; n++) await tick();
+    assert.deepEqual(checks, ["postgres://u@a"], `${older}: B waits while A runs`);
     releaseA();
     for (let n = 0; n < 5; n++) await tick();
+    assert.equal(nodes.review.hidden, true, `${older}: A's late answer is dropped`);
+    await nodes.check.click();
+    for (let n = 0; n < 5 && nodes.review.hidden; n++) await tick();
+    assert.deepEqual(checks, ["postgres://u@a", "postgres://u@b"], `${older}: Check sends B`);
+    assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432");
     assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432", `${older}: A's late answer is dropped`);
     assert.equal(nodes["remove-target"].textContent, "It opens b_db on b:5432.");
     assert.doesNotMatch(nodes.status.textContent, /A was refused/, `${older}: A's refusal is not shown against B`);
@@ -1492,12 +1505,14 @@ test("a check left stale by a cleared box gives the Update and Remove choices ba
   };
   await startJob({ job: "CHANGE", agent: "bot", osUser: "alice", demo: false }, "REMOVE", { fetchFn, checkDelayMs: 0 });
   const tick = () => new Promise((r) => setTimeout(r, 1));
-  nodes["database-url"].value = "postgres://a";
-  nodes["database-url"].fire("input");
+  nodes["database-url"].value = "postgres://u@a";
+  nodes["database-url"].fire("paste");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
   for (let n = 0; n < 5 && !nodes["choice-update"].disabled; n++) await tick();
   assert.equal(nodes["choice-update"].disabled, true, "locked while the check runs");
   nodes["database-url"].value = "";
-  nodes["database-url"].fire("input");
+  nodes["database-url"].fire("paste");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
   release();
   for (let n = 0; n < 5 && nodes["choice-update"].disabled; n++) await tick();
   assert.equal(nodes["choice-update"].disabled, false);
@@ -1528,9 +1543,10 @@ test("a removal is one press: Removing BasaltDB… on the button, no name sent, 
   assert.equal(nodes["remove-note"].hidden, false);
   assert.equal(nodes["admin-hint"].textContent, "Used once, on this computer, to remove BasaltDB from the database. It is never stored, and the agent never sees it.", "the box hint names the removal, not a setup");
   assert.equal(nodes["os-user-panel"].hidden, true, "no OS-user question on a removal");
-  assert.equal(nodes.check.hidden, true, "no Check button: the check runs by itself");
+  assert.equal(nodes.check.disabled, true, "Check is off until the string parses");
   nodes["database-url"].value = ADMIN;
-  nodes["database-url"].fire("input");
+  nodes["database-url"].fire("paste");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
   for (let n = 0; n < 5 && nodes.review.hidden; n++) await new Promise((r) => setTimeout(r, 1));
   assert.equal(nodes.review.hidden, false, "pasting the string checked it");
   assert.equal(nodes["remove-target"].textContent, "It opens app on db.example.com:5432.");
@@ -1564,7 +1580,8 @@ test("a removal check that is due is dropped when Remove is pressed", async () =
   });
   await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn: g.fetchFn, checkDelayMs: 0 });
   nodes["database-url"].value = ADMIN;
-  nodes["database-url"].fire("input");
+  nodes["database-url"].fire("paste");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
   for (let n = 0; n < 5 && nodes.review.hidden; n++) await new Promise((r) => setTimeout(r, 1));
   const before = checks;
   assert.ok(before >= 1);
@@ -1575,4 +1592,52 @@ test("a removal check that is due is dropped when Remove is pressed", async () =
   await press;
   await new Promise((r) => setTimeout(r, 5));
   assert.equal(checks, before, "no check starts under the run");
+});
+
+test("typing the admin string sends nothing until Check is pressed, and a refused string is not sent again by itself", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = "";
+  const calls = [];
+  const fetchFn = async (path, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+    calls.push(body.databaseUrl);
+    return new Response(JSON.stringify({ code: "LOGIN_FAILED", message: "The database refused the login." }), { status: 400 });
+  };
+  await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  nodes["database-url"].value = "postgres://u@";
+  nodes["database-url"].fire("input");
+  assert.equal(nodes.check.disabled, true, "Check is off for a partial string");
+  nodes["database-url"].value = "postgres://u@db.example.com/app";
+  nodes["database-url"].fire("input");
+  assert.equal(nodes.check.disabled, false, "Check is on once the string parses");
+  await tick();
+  assert.deepEqual(calls, [], "typing sends nothing, however long the pause");
+  await nodes.check.click();
+  assert.equal(calls.length, 1);
+  assert.match(nodes.status.textContent, /refused the login/);
+  await tick();
+  nodes["database-url"].fire("blur");
+  await tick();
+  assert.equal(calls.length, 1, "a refused string is not sent again by itself");
+  assert.equal(nodes.review.hidden, true, "the next step stays off");
+  await nodes.check.click();
+  assert.equal(calls.length, 2, "Check sends it again");
+});
+
+test("the engine busy with another setup keeps the string and says to press Check again", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = "";
+  const fetchFn = async (path, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+    return new Response(JSON.stringify({ code: "BUSY", message: "busy" }), { status: 409 });
+  };
+  await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
+  nodes["database-url"].value = "postgres://u@db.example.com/app";
+  nodes["database-url"].fire("input");
+  await nodes.check.click();
+  assert.equal(nodes.status.textContent, "Another setup is running. Wait for it to finish, then press Check.");
+  assert.equal(nodes["database-url"].value, "postgres://u@db.example.com/app", "the string is kept");
 });

@@ -91,6 +91,9 @@ The first release of the 0.1 line, for macOS and Linux (amd64 and arm64). Setup 
 
 ### Fixed
 
+- Every box that takes a database admin connection string (the setup page's, its fix screens' and the connect page's two) is hidden by default and has the eye button that shows or hides it, locked with the box while an action runs. Before, only the connect page's paste box had it.
+- Every admin connection string box has the same Check button, on for a string that parses as a Postgres URL with a user and a host. A pasted string is checked for you 400 ms after the paste; a typed one is checked when you press Check, so typing a password never sends a login attempt. A refused string is not sent again until you press Check. The setup page's and connect page's Continue buttons for the string are now Check.
+- The setup's Done screen for the sample data now says `The sample data is ready: 30 leads and 20 notes.` where it said `demo ready: leads 30, lead_notes 20`.
 - The setup page turns off every other control while a setup, update, removal or fix runs: the Check button, the connection string box, the OS-user box and the replace box stay off until the run ends and come back if it is refused.
 - Every message, page and tool description now calls the product BasaltDB, not Basalt; the sample-schema note on the setup page is one sentence in the same list (The sample schema basalt_demo already exists: its rows stay as they are.).
 - When the engine has left the computer, the removed screen says the basalt command stays where you installed it, and that Homebrew's brew uninstall basaltdb removes it.

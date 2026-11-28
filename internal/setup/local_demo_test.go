@@ -66,7 +66,7 @@ func TestDemoInstallGuardsOnlyTheSample(t *testing.T) {
 	ctx := context.Background()
 	d.Exec(t, `CREATE TABLE public.mine (id integer PRIMARY KEY, v text); INSERT INTO public.mine VALUES (1, 'a')`)
 
-	require.Equal(t, []string{"demo ready: leads 30, lead_notes 20"}, installDemo(t, f, ""))
+	require.Equal(t, []string{"The sample data is ready: 30 leads and 20 notes."}, installDemo(t, f, ""))
 	dsn, err := config.ReadCredential(filepath.Join(filepath.Dir(f.config), "agents", "demo_bot.url"))
 	require.NoError(t, err)
 	ac, err := pgdial.Connect(ctx, dsn)
@@ -101,7 +101,7 @@ func TestDemoInstallAgainKeepsEdits(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, checked.Lines, "The sample schema basalt_demo already exists: its rows stay as they are.")
 	lines := installDemo(t, second, "demo_two")
-	require.Contains(t, lines, "demo ready: leads 30, lead_notes 19")
+	require.Contains(t, lines, "The sample data is ready: 30 leads and 19 notes.")
 	var status string
 	require.NoError(t, f.db.Admin.QueryRow(context.Background(), `SELECT status FROM basalt_demo.leads WHERE id = 2`).Scan(&status))
 	require.Equal(t, "WON", status)
@@ -200,7 +200,7 @@ func TestDemoInstallAfterRemoveAddsThePolicyOnLeftoverTables(t *testing.T) {
 	require.Zero(t, demoPolicies(t, f.db))
 
 	again := fixtureOn(t, f.db)
-	require.Contains(t, installDemo(t, again, ""), "demo ready: leads 30, lead_notes 20")
+	require.Contains(t, installDemo(t, again, ""), "The sample data is ready: 30 leads and 20 notes.")
 	var rls bool
 	require.NoError(t, f.db.Admin.QueryRow(ctx, `SELECT relrowsecurity FROM pg_catalog.pg_class WHERE oid = 'basalt_demo.leads'::regclass`).Scan(&rls))
 	require.True(t, rls, "row-level security is left on")

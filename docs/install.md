@@ -107,8 +107,8 @@ Ask your agent to set up BasaltDB with the sample data.
 
 1. Enter your administrator password when your system asks, once. It copies `basalt` into a folder only root can change (`/usr/local/libexec/basalt` on macOS, `/usr/libexec/basalt` on Linux), creates the engine's OS user (`_basalt` on macOS, `basalt` on Linux) and starts the engine as a service from that copy. `basalt` itself can sit anywhere, a Homebrew prefix or a folder of your own included.
 2. A setup page opens at `http://localhost:8787/setup/`. Your agent shows you the same link if the browser did not open. Port 8787 must be free: `lsof -nP -iTCP:8787 -sTCP:LISTEN` shows what holds it.
-3. Check that the page names the OS user your agent runs as. Paste the admin connection string, press **Check**, read the SQL, and press **Set up**. If the database has no passkey for this page, the browser asks you to register one first.
-4. The page ends with `demo ready: leads 30, lead_notes 20`, the `basalt mcp` line for your agent, and your passkey's check code.
+3. Check that the page names the OS user your agent runs as. Paste the admin connection string (it is checked a moment after the paste; if you type it, press **Check**), read the SQL, and press **Set up**. If the database has no passkey for this page, the browser asks you to register one first.
+4. The page ends with `The sample data is ready: 30 leads and 20 notes.`, the `basalt mcp` line for your agent, and your passkey's check code.
 
 You get the schema `basalt_demo` with `leads` (30 rows) and `lead_notes` (20 rows), the agent `demo_bot` with write access to those two tables and nothing else, the `basalt_meta` guard schema and the `basalt_*` roles. The SQL runs in one transaction. Running setup again keeps the demo rows and the agent's password.
 

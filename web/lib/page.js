@@ -19,7 +19,7 @@ export const controlsOf = (...ids) => [...(globalThis.document?.querySelectorAll
 // taken). controls are the box and the eye, for busy()'s lock list: both are
 // locked together while an action runs.
 export function secretBox(input, eye) {
-  const box = { input, controls: [input, eye], onPaste: null, afterHide: null };
+  const box = { input, controls: [input, eye], afterHide: null };
   const hide = () => {
     input.type = "password";
     eye.setAttribute("aria-pressed", "false");
@@ -34,11 +34,8 @@ export function secretBox(input, eye) {
     eye.setAttribute("aria-pressed", show ? "true" : "false");
     eye.setAttribute("aria-label", show ? "Hide connection string" : "Show connection string");
   });
-  // Every new paste starts hidden; watchString hooks onPaste.
-  input.addEventListener("paste", () => {
-    hide();
-    box.onPaste?.();
-  });
+  // Every new paste starts hidden.
+  input.addEventListener("paste", hide);
   hide();
   return box;
 }
@@ -52,16 +49,34 @@ export const CHECK_DELAY_MS = 400;
 // password is optional) and a host. A partial string is not one yet:
 // it sends nothing and shows no error.
 export function parsesAsPostgresUrl(text) {
-  const m = /^postgres(?:ql)?:\/\/([^/?#\s]*)/i.exec(String(text).trim());
+  const m = /^postgres(?:ql)?:\/\/([^/?#\s]*)([^\s]*)/i.exec(String(text).trim());
   if (!m) return false;
   const at = m[1].lastIndexOf("@");
   if (at < 1) return false; // an admin string always names its user
-  return m[1].slice(at + 1).replace(/:\d*$/, "") !== "";
+  if (m[1].slice(at + 1).replace(/:\d*$/, "") !== "") return true;
+  // The Unix-socket form names its host in the query: postgres://user@/db?host=/path.
+  return /[?&]host=[^&\s]/i.test(m[2]);
+}
+
+// NOT_A_URL is the line under a box after a paste that is not a connection
+// URL BasaltDB can read (keyword/value pairs, jdbc:, mysql://, a password
+// with an unencoded / # or ?). Typing a partial string shows nothing.
+export const NOT_A_URL = "BasaltDB needs a connection URL that starts with postgresql:// and has your user before the @, as your provider shows it, not keyword/value pairs. Encode a / # or ? in the password.";
+
+// resetString empties a string box and puts it back hidden, for a page that
+// is left.
+export function resetString(input, eye) {
+  input.value = "";
+  input.type = "password";
+  eye.setAttribute("aria-pressed", "false");
+  eye.setAttribute("aria-label", "Show connection string");
 }
 
 // watchString wires one admin string box to its Check button, the same on
 // every page. The button is on only while the string parses. A paste is
-// checked for the person, delay ms after it, by pressing the button. Typing
+// checked for the person, delay ms after it, by pressing the button (an
+// input event of type insertFromPaste; one that is no connection URL calls
+// opts.notAUrl with NOT_A_URL, any other paste with ""). Typing
 // sends nothing: the person presses Check (Enter in the box presses it too).
 // A string is never sent again by itself, so a refused one stays refused
 // until Check is pressed. run() is called with the string in the box.
@@ -72,7 +87,6 @@ export function watchString(box, run, opts) {
   const button = opts.button;
   const delay = opts.delay ?? CHECK_DELAY_MS;
   let timer = null;
-  let pasting = false;
   const cancel = () => {
     clearTimeout(timer);
     timer = null;
@@ -85,16 +99,16 @@ export function watchString(box, run, opts) {
     if (button.disabled || !parsesAsPostgresUrl(input.value)) return undefined;
     return run();
   };
-  box.onPaste = () => {
-    pasting = true;
-  };
   box.afterHide = sync;
-  input.addEventListener("input", () => {
+  input.addEventListener("input", (e) => {
     cancel();
     opts.onInput?.();
     sync();
-    if (pasting && parsesAsPostgresUrl(input.value)) timer = setTimeout(press, delay);
-    pasting = false;
+    if (e?.inputType !== "insertFromPaste" && e?.inputType !== "insertFromDrop") return;
+    // A paste that is no connection URL says so; a typed partial one never does.
+    const ok = parsesAsPostgresUrl(input.value);
+    opts.notAUrl?.(!ok && input.value.trim() !== "" ? NOT_A_URL : "");
+    if (ok) timer = setTimeout(press, delay);
   });
   input.addEventListener("keydown", (e) => {
     if (e?.key === "Enter") press();

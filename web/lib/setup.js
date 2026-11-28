@@ -4,7 +4,7 @@
 // install. The string stays in a variable of this page only: never in
 // storage, never in the URL, and cleared after the run.
 import { ALG_ES256, b64urlDecode, CodeError, registrationResponseJson } from "./codec.js";
-import { $, busy as working, CHECK_DELAY_MS, controlsOf, el, secretBox, watchString, webauthnError } from "./page.js";
+import { $, busy as working, CHECK_DELAY_MS, controlsOf, el, resetString, secretBox, watchString, webauthnError } from "./page.js";
 import { answersFor, ENTITY_WORDS, fingerprintText, Labels, MAX_LABELS, restNote, tableName, trustRootFrom } from "./picks.js";
 import { labelRow } from "./pickviews.js";
 import { confirmView, factsDiffer, paintConfirm, sslModeOf, stringFacts, withVerifyFull } from "./confirm.js";
@@ -697,6 +697,10 @@ function list(id, lines) {
   ul.hidden = lines.length === 0;
 }
 
+// BUSY_KEPT is the line when the engine still runs another setup and the string
+// stays in the box.
+const BUSY_KEPT = "Another setup is running. Wait for it to finish, then press Check.";
+
 function showError(err) {
   $("status").textContent = err.message;
 }
@@ -799,6 +803,7 @@ export async function startJob(link, preset, env = {}) {
     $("choice-" + name.toLowerCase()).addEventListener("change", () => {
       job = pickJob(link, name);
       adminBox.hide();
+      $("remove-target").hidden = true;
       checked = null;
       checkedFor = null;
       $("review").hidden = true;
@@ -815,7 +820,7 @@ export async function startJob(link, preset, env = {}) {
   // checking counts the checks in flight: a stale one gives the choices
   // back only when no newer check still holds them.
   let checking = 0;
-  watchString(adminBox, () => runCheck(), { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("check"), onInput: () => {
+  watchString(adminBox, () => runCheck(), { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("check"), notAUrl: (text) => { $("status").textContent = text; }, onInput: () => {
     checked = null;
     $("review").hidden = true;
     $("remove-target").hidden = true;
@@ -826,7 +831,7 @@ export async function startJob(link, preset, env = {}) {
   } });
   const runCheck = async () => {
     if ($("database-url").value === "" || $("run").getAttribute("aria-busy") === "true") return;
-    const done = working($("check"), "Checking…");
+    const done = working($("check"), "Checking…", adminBox.controls);
     if (!done) return;
     const seq = ++checkSeq;
     checking++;
@@ -847,7 +852,7 @@ export async function startJob(link, preset, env = {}) {
         return;
       }
       setChoices(false);
-      showError(err);
+      showError(err.code === "BUSY" ? { message: BUSY_KEPT } : err);
       sync();
       return;
     }
@@ -960,6 +965,7 @@ export function startReal(link, env) {
 
   const go = (name) => {
     screen = name;
+    if (name !== "s-paste") resetString($("paste-url"), $("reveal"));
     for (const id of SCREENS) show(id, id === name);
     const step = PROGRESS[name] ?? 0;
     show("progress", step > 0);
@@ -1041,7 +1047,7 @@ export function startReal(link, env) {
     done();
     listed(answer, false);
   };
-  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("paste-next") });
+  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("paste-next"), notAUrl: (text) => { setText("paste-error", text); show("paste-error", text !== ""); } });
 
   // ---- 2b: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate
@@ -1543,6 +1549,7 @@ export function startUpdate(link, env) {
 
   const go = (name) => {
     screen = name;
+    if (name !== "s-paste") resetString($("paste-url"), $("reveal"));
     for (const id of UPDATE_SCREENS) show(id, id === name);
     show("progress", false);
     show("back", !["u-check", "s-checking", "u-done"].includes(name));
@@ -1733,7 +1740,7 @@ export function startUpdate(link, env) {
       stop();
     }
   };
-  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("paste-next") });
+  watchString(pasteBox, pasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("paste-next"), notAUrl: (text) => problem("paste-error", text) });
   // failed shows a refusal: of the string, on the paste screen with the
   // same fix waiting; there is nothing to fix, the next one; else on the
   // screen at hand (errorId), or the check screen.

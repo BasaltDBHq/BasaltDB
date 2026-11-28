@@ -15,7 +15,7 @@ import { startJob, agentProbe, answerFits, CHECK_PATH, CHOICES, DOCTOR_PATH, don
 // (0 ms in these tests) and the answer run.
 const submit = async (node) => {
   node.fire("paste");
-  node.fire("input");
+  node.fire("input", { inputType: "insertFromPaste" });
   await new Promise((resolve) => setTimeout(resolve, 5));
 };
 
@@ -466,8 +466,8 @@ class Node {
   click() {
     return this.handlers.click?.();
   }
-  fire(type) {
-    return this.handlers[type]?.();
+  fire(type, ev) {
+    return this.handlers[type]?.(ev);
   }
   *walk() {
     yield this;
@@ -1372,13 +1372,12 @@ test("the demo, update and removal page's Check and Set up buttons show their wo
   const release = g.hold();
   await submit(nodes["database-url"]);
   assert.equal(g.calls.length, 1, "the string is checked by itself");
-  await submit(nodes["database-url"]);
-  assert.equal(g.calls.length, 1, "a change while it runs sends nothing: Check is busy; the older answer is dropped");
+  assert.equal(nodes["database-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes["admin-reveal"].disabled, true, "and so is the eye");
   release();
   await settle();
-  assert.equal(nodes.review.hidden, true, "the answer for the string that changed is dropped");
-  await nodes.check.click();
-  await settle();
+  assert.equal(nodes["database-url"].disabled, false);
+  assert.equal(nodes.review.hidden, false);
   assert.equal(nodes.review.hidden, false);
   assert.equal(nodes["run-passkey-note"].hidden, false, "the demo's button asks for a passkey, so the footnote shows");
   assert.equal(nodes["admin-hint"].textContent, "Used once, on this computer, to set up the database. It is never stored, and the agent never sees it.");
@@ -1473,11 +1472,11 @@ test("a string changed while an older check runs is not sent until Check is pres
     const tick = () => new Promise((r) => setTimeout(r, 1));
     nodes["database-url"].value = "postgres://u@a";
     nodes["database-url"].fire("paste");
-    nodes["database-url"].fire("input");
+    nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
     for (let n = 0; n < 5 && checks.length < 1; n++) await tick();
     nodes["database-url"].value = "postgres://u@b";
     nodes["database-url"].fire("paste");
-    nodes["database-url"].fire("input");
+    nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
     for (let n = 0; n < 5; n++) await tick();
     assert.deepEqual(checks, ["postgres://u@a"], `${older}: B waits while A runs`);
     releaseA();
@@ -1508,12 +1507,12 @@ test("a check left stale by a cleared box gives the Update and Remove choices ba
   const tick = () => new Promise((r) => setTimeout(r, 1));
   nodes["database-url"].value = "postgres://u@a";
   nodes["database-url"].fire("paste");
-  nodes["database-url"].fire("input");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
   for (let n = 0; n < 5 && !nodes["choice-update"].disabled; n++) await tick();
   assert.equal(nodes["choice-update"].disabled, true, "locked while the check runs");
   nodes["database-url"].value = "";
   nodes["database-url"].fire("paste");
-  nodes["database-url"].fire("input");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
   release();
   for (let n = 0; n < 5 && nodes["choice-update"].disabled; n++) await tick();
   assert.equal(nodes["choice-update"].disabled, false);
@@ -1547,7 +1546,7 @@ test("a removal is one press: Removing BasaltDB… on the button, no name sent, 
   assert.equal(nodes.check.disabled, true, "Check is off until the string parses");
   nodes["database-url"].value = ADMIN;
   nodes["database-url"].fire("paste");
-  nodes["database-url"].fire("input");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
   for (let n = 0; n < 5 && nodes.review.hidden; n++) await new Promise((r) => setTimeout(r, 1));
   assert.equal(nodes.review.hidden, false, "pasting the string checked it");
   assert.equal(nodes["remove-target"].textContent, "It opens app on db.example.com:5432.");
@@ -1582,7 +1581,7 @@ test("a removal check that is due is dropped when Remove is pressed", async () =
   await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn: g.fetchFn, checkDelayMs: 0 });
   nodes["database-url"].value = ADMIN;
   nodes["database-url"].fire("paste");
-  nodes["database-url"].fire("input");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
   for (let n = 0; n < 5 && nodes.review.hidden; n++) await new Promise((r) => setTimeout(r, 1));
   const before = checks;
   assert.ok(before >= 1);
@@ -1625,4 +1624,20 @@ test("typing the admin string sends nothing until Check is pressed, and a refuse
   assert.equal(nodes.review.hidden, true, "the next step stays off");
   await nodes.check.click();
   assert.equal(calls.length, 2, "Check sends it again");
+});
+
+test("the engine busy with another setup keeps the string and says to press Check again", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = "";
+  const fetchFn = async (path, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+    return new Response(JSON.stringify({ code: "BUSY", message: "busy" }), { status: 409 });
+  };
+  await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
+  nodes["database-url"].value = "postgres://u@db.example.com/app";
+  nodes["database-url"].fire("input");
+  await nodes.check.click();
+  assert.equal(nodes.status.textContent, "Another setup is running. Wait for it to finish, then press Check.");
+  assert.equal(nodes["database-url"].value, "postgres://u@db.example.com/app", "the string is kept");
 });

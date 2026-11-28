@@ -14,7 +14,7 @@
 // after RunSetup whatever its answer, and on every way back to the paste
 // step. The hand-off ticket is kept the same way and never shown.
 import { ALG_ES256, PORTAL, PROD_RP_ID, b64urlDecode, b64urlEncode, hex, sha256, utf8 } from "./codec.js";
-import { busy, CHECK_DELAY_MS, secretBox, watchString } from "./page.js";
+import { busy, CHECK_DELAY_MS, resetString, secretBox, watchString } from "./page.js";
 import { labelRow as sharedLabelRow } from "./pickviews.js";
 import { browserFetch } from "./transport.js";
 import { removalCode, startTabs } from "./remove.js";
@@ -912,6 +912,7 @@ export function start(env) {
 
   const go = (name) => {
     screen = name;
+    if (name !== "s-paste") resetString($("database-url"), $("reveal"));
     showScreen(name);
     const to = name === "s-approve" ? (labelsApply() ? "s-labels" : checkScreen()) : back[name];
     show("back", Boolean(to));
@@ -1101,7 +1102,7 @@ export function start(env) {
     }
     showConfirm("");
   };
-  const watch = watchString(stringBox, checkString, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("check") });
+  watchString(stringBox, checkString, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("check"), notAUrl: (text) => { setText("paste-error", text); show("paste-error", text !== ""); } });
 
   // ---- 3a: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate

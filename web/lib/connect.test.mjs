@@ -2,6 +2,7 @@
 // page against a fake of the connect service: the fixed order, the screens,
 // the requests it sends, what it shows, and that the admin connection
 // string goes only into the CheckSetup and RunSetup bodies.
+import { NOT_A_URL } from "./page.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -41,7 +42,7 @@ import { RemoveFlow, WAIT_MS, computerLine, removalCode, removalItems, removeBut
 // (0 ms in these tests) and the answer run.
 const submit = async (node) => {
   node.fire("paste");
-  node.fire("input");
+  node.fire("input", { inputType: "insertFromPaste" });
   await new Promise((resolve) => setTimeout(resolve, 5));
 };
 
@@ -108,8 +109,8 @@ class Node {
   click() {
     return this.handlers.click?.();
   }
-  fire(type) {
-    return this.handlers[type]?.();
+  fire(type, ev) {
+    return this.handlers[type]?.(ev);
   }
   *walk() {
     yield this;
@@ -622,7 +623,7 @@ test("a connect-only INSTALL: the code, the passkey, the reach check, ticks, lab
   assert.equal(nodes.reveal.getAttribute("aria-label"), "Show connection string");
   await paste(nodes, "mysql://root:pw@db.example.com/app");
   assert.deepEqual(methods(), ["DescribeSetup"], "refused on the page, before any call");
-  assert.equal(nodes["paste-error"].textContent, "", "a string that is not a Postgres URL yet sends nothing and shows no error");
+  assert.equal(nodes["paste-error"].textContent, NOT_A_URL, "a pasted string that is no connection URL says so and sends nothing");
   await nodes.reveal.click();
   await paste(nodes);
   assert.equal(nodes["database-url"].value, "", "the box is emptied as soon as it is read");

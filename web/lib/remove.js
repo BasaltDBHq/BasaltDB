@@ -19,7 +19,7 @@
 //
 // The calls and refusals are connect.js's, handed in (rpc) so this module
 // never loads the page's entry module itself.
-import { busy, CHECK_DELAY_MS, secretBox, watchString } from "./page.js";
+import { busy, CHECK_DELAY_MS, resetString, secretBox, watchString } from "./page.js";
 import { hostOf, trustText } from "./picks.js";
 
 // MAX_URL_CHARS and POSTGRES_URL are the Connect a bot tab's.
@@ -295,6 +295,7 @@ function fill(node, children) {
 let hideString = () => {};
 function showScreen(name) {
   hideString();
+  if (name !== "r-paste") resetString($("r-database-url"), $("r-reveal"));
   for (const id of SCREENS) $(id).hidden = id !== name;
 }
 
@@ -378,7 +379,7 @@ export function startRemove(env) {
     $("r-database-url").value = "";
     return checked(() => flow.checkRemove(url), "r-check", "Checking…");
   };
-  watchString(stringBox, checkPasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("r-check") });
+  watchString(stringBox, checkPasted, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("r-check"), notAUrl: (text) => { $("r-paste-error").textContent = text; $("r-paste-error").hidden = text === ""; } });
   $("r-trust-go").addEventListener("click", () => checked(() => flow.trust(), "r-trust-go", "Checking…"));
   $("r-trust-cancel").addEventListener("click", toPaste);
   $("r-back").addEventListener("click", toPaste);

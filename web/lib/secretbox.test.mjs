@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { busy, parsesAsPostgresUrl, secretBox, watchString } from "./page.js";
+import { busy, NOT_A_URL, parsesAsPostgresUrl, resetString, secretBox, watchString } from "./page.js";
 
 const node = (type = "text") => {
   const n = { type, disabled: false, attrs: {}, listeners: {}, textContent: "", childNodes: [] };
@@ -103,8 +103,8 @@ function watched(delay = 20) {
   const box = secretBox(input, eye);
   const sent = [];
   watchString(box, () => { sent.push(input.value); }, { delay, button });
-  const type = (v) => { input.value = v; input.listeners.input(); };
-  const paste = (v) => { input.listeners.paste(); type(v); };
+  const type = (v) => { input.value = v; input.listeners.input({ inputType: "insertText" }); };
+  const paste = (v) => { input.listeners.paste(); input.value = v; input.listeners.input({ inputType: "insertFromPaste" }); };
   return { input, button, sent, type, paste };
 }
 const FULL = "postgresql://admin@db.example.com/app";
@@ -165,6 +165,8 @@ test("what counts as a Postgres connection URL", () => {
   assert.equal(parsesAsPostgresUrl("postgresql://user"), false, "no @ yet");
   assert.equal(parsesAsPostgresUrl("postgresql://@localhost/app"), false, "no user");
   assert.equal(parsesAsPostgresUrl("postgresql://localhost/app"), false, "no user");
+  assert.equal(parsesAsPostgresUrl("postgres://admin@/app?host=/var/run/postgresql"), true, "the Unix-socket form");
+  assert.equal(parsesAsPostgresUrl("postgres://admin@/app"), false, "no host and no host= parameter");
   assert.equal(parsesAsPostgresUrl("postgresql://"), false);
   assert.equal(parsesAsPostgresUrl("postgresql://user@"), false);
   assert.equal(parsesAsPostgresUrl("https://example.com"), false);
@@ -185,4 +187,39 @@ test("every admin string box has a Check button, off until the string parses and
     assert.match(button[0], /disabled/);
   }
   for (const page of ["setup", "connect"]) assert.doesNotMatch(html(page), /Press Enter/);
+});
+
+test("a paste that is no connection URL says so; typing a partial string shows nothing", () => {
+  const input = node("password");
+  input.value = "";
+  const eye = node();
+  const button = node();
+  const box = secretBox(input, eye);
+  const said = [];
+  watchString(box, () => {}, { delay: 20, button, notAUrl: (text) => said.push(text) });
+  for (const bad of ["host=db user=admin dbname=app", "jdbc:postgresql://db/app", "mysql://u@h/d"]) {
+    input.value = bad;
+    input.listeners.input({ inputType: "insertFromPaste" });
+    assert.equal(said.at(-1), NOT_A_URL, bad);
+  }
+  input.value = FULL;
+  input.listeners.input({ inputType: "insertFromPaste" });
+  assert.equal(said.at(-1), "", "a good paste clears the line");
+  const before = said.length;
+  input.value = "postgresql://adm";
+  input.listeners.input({ inputType: "insertText" });
+  assert.equal(said.length, before, "typing says nothing");
+  assert.match(NOT_A_URL, /BasaltDB/);
+});
+
+test("leaving a paste screen empties the box and hides it again", () => {
+  const input = node("text");
+  input.value = FULL;
+  const eye = node();
+  eye.setAttribute("aria-pressed", "true");
+  resetString(input, eye);
+  assert.equal(input.value, "");
+  assert.equal(input.type, "password");
+  assert.equal(eye.getAttribute("aria-pressed"), "false");
+  assert.equal(eye.getAttribute("aria-label"), "Show connection string");
 });

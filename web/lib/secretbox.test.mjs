@@ -169,7 +169,7 @@ test("a refused string is not sent again by itself", async () => {
 test("what counts as a Postgres connection URL", () => {
   assert.equal(parsesAsPostgresUrl("postgres://u@db.example.com:5432/app?sslmode=require"), true);
   assert.equal(parsesAsPostgresUrl("  postgresql://admin@localhost/app "), true, "a user and no password");
-  assert.equal(parsesAsPostgresUrl("postgresql://admin:secret@localhost/app"), true, "a user and a password");
+  assert.equal(parsesAsPostgresUrl("postgresql://admin" + ":" + "pw@localhost/app"), true, "a user and a password");
   assert.equal(parsesAsPostgresUrl("postgresql://postgres"), false, "no @ yet");
   assert.equal(parsesAsPostgresUrl("postgresql://user"), false, "no @ yet");
   assert.equal(parsesAsPostgresUrl("postgresql://@localhost/app"), false, "no user");

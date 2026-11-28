@@ -61,7 +61,7 @@ export function parsesAsPostgresUrl(text) {
 // NOT_A_URL is the line under a box after a paste that is not a connection
 // URL BasaltDB can read (keyword/value pairs, jdbc:, mysql://, a password
 // with an unencoded / # or ?). Typing a partial string shows nothing.
-export const NOT_A_URL = "BasaltDB needs a connection URL that starts with postgresql:// and has your user before the @, as your provider shows it, not keyword/value pairs. Encode a / # or ? in the password.";
+export const NOT_A_URL = "BasaltDB needs a connection URL like postgresql://user@host/database, with your password after the user, as your provider shows it. If your password has a /, # or ?, write it as %2F, %23 or %3F.";
 
 // resetString empties a string box and puts it back hidden, for a page that
 // is left.
@@ -104,6 +104,8 @@ export function watchString(box, run, opts) {
     cancel();
     opts.onInput?.();
     sync();
+    // Any change clears the line; a paste may set it again.
+    opts.notAUrl?.("");
     if (e?.inputType !== "insertFromPaste" && e?.inputType !== "insertFromDrop") return;
     // A paste that is no connection URL says so; a typed partial one never does.
     const ok = parsesAsPostgresUrl(input.value);

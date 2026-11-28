@@ -205,10 +205,15 @@ test("a paste that is no connection URL says so; typing a partial string shows n
   input.value = FULL;
   input.listeners.input({ inputType: "insertFromPaste" });
   assert.equal(said.at(-1), "", "a good paste clears the line");
-  const before = said.length;
+  input.value = "mysql://u@h/d";
+  input.listeners.input({ inputType: "insertFromPaste" });
+  assert.equal(said.at(-1), NOT_A_URL);
+  input.value = "mysql://u@h/";
+  input.listeners.input({ inputType: "insertText" });
+  assert.equal(said.at(-1), "", "typing clears the line and says nothing new");
   input.value = "postgresql://adm";
   input.listeners.input({ inputType: "insertText" });
-  assert.equal(said.length, before, "typing says nothing");
+  assert.equal(said.at(-1), "", "typing a partial string shows nothing");
   assert.match(NOT_A_URL, /BasaltDB/);
 });
 

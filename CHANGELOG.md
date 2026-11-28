@@ -91,6 +91,7 @@ The first release of the 0.1 line, for macOS and Linux (amd64 and arm64). Setup 
 
 ### Fixed
 
+- The setup's Done screen for the sample data now says `The sample data is ready: 30 leads and 20 notes.` where it said `demo ready: leads 30, lead_notes 20`.
 - The setup page turns off every other control while a setup, update, removal or fix runs: the Check button, the connection string box, the OS-user box and the replace box stay off until the run ends and come back if it is refused.
 - Every message, page and tool description now calls the product BasaltDB, not Basalt; the sample-schema note on the setup page is one sentence in the same list (The sample schema basalt_demo already exists: its rows stay as they are.).
 - When the engine has left the computer, the removed screen says the basalt command stays where you installed it, and that Homebrew's brew uninstall basaltdb removes it.

@@ -393,7 +393,7 @@ func (s *LocalService) run(ctx context.Context, req Request) (RunAnswer, error) 
 			if err != nil {
 				return s.setupFailed("count the sample data", err)
 			}
-			lines = []string{fmt.Sprintf("demo ready: leads %d, lead_notes %d", leads, notes)}
+			lines = []string{demoReadyLine(leads, notes)}
 		} else {
 			lines = []string{fmt.Sprintf("agent %s ready: %d tables it can change, %d it can read", req.Agent, len(p.write), len(p.read))}
 			if p.labeled > 0 {
@@ -608,4 +608,17 @@ func (s *LocalService) grantsNotRevoked(err error, role string) *RefusalError {
 	}
 	return refuse(CodeGrantsNotRevoked, fmt.Sprintf("The agent role %s still has access to tables or sequences that were not picked (%s), from an earlier setup run, and this admin cannot revoke it: another role made those grants. "+
 		"That role, or the owner of the table or sequence, must revoke them (REVOKE ALL ON <table or sequence> FROM %s); then run the setup again on this page. Nothing changed.", role, tables, role))
+}
+
+// demoReadyLine is the Done screen's line for the sample data, in the words
+// a person uses for it, with the counts read from the tables.
+func demoReadyLine(leads, notes int) string {
+	return fmt.Sprintf("The sample data is ready: %s and %s.", countOf(leads, "lead"), countOf(notes, "note"))
+}
+
+func countOf(n int, noun string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", noun)
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }

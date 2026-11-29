@@ -2,6 +2,7 @@
 // page against a fake of the connect service: the fixed order, the screens,
 // the requests it sends, what it shows, and that the admin connection
 // string goes only into the CheckSetup and RunSetup bodies.
+import { NOT_A_URL } from "./page.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -35,7 +36,15 @@ import {
   expiryCountdown,
   openLinkMessage,
 } from "./connect.js";
-import { RemoveFlow, removalItems, removeConfirmed } from "./remove.js";
+import { RemoveFlow, WAIT_MS, computerLine, removalCode, removalItems, removeButtonText } from "./remove.js";
+
+// A string box checks by itself: fire its input and let the page's timer
+// (0 ms in these tests) and the answer run.
+const submit = async (node) => {
+  node.fire("paste");
+  node.fire("input", { inputType: "insertFromPaste" });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+};
 
 const PORTAL = "https://portal.basaltvault.app";
 // Built in parts so no whole credential-shaped URL sits in the source.
@@ -100,8 +109,8 @@ class Node {
   click() {
     return this.handlers.click?.();
   }
-  fire(type) {
-    return this.handlers[type]?.();
+  fire(type, ev) {
+    return this.handlers[type]?.(ev);
   }
   *walk() {
     yield this;
@@ -167,7 +176,7 @@ function challenge() {
     challenge: b64urlEncode(new Uint8Array(32).fill(7)),
     userId: b64urlEncode(new Uint8Array(16).fill(9)),
     userName: "bot@db.example.com",
-    displayName: "Basalt approvals",
+    displayName: "BasaltDB approvals",
     expiresAt: "2026-11-20T10:15:00Z",
     mac: "opaque-mac",
   };
@@ -309,7 +318,7 @@ function clock() {
 
 function env(fetchFn, creds = credentials(), hash = `#${CODE}`) {
   const c = clock();
-  return { location: { origin: PORTAL, hash }, fetch: fetchFn, credentials: creds, sleep: c.sleep, now: c.now, clock: c };
+  return { location: { origin: PORTAL, hash }, fetch: fetchFn, credentials: creds, sleep: c.sleep, now: c.now, clock: c, checkDelayMs: 0 };
 }
 
 // through takes the page from the link to the paste step.
@@ -329,7 +338,7 @@ async function toPaste(nodes, e) {
 // fingerprint under Details, is left for the test to answer).
 async function paste(nodes, value = MARKER) {
   nodes["database-url"].value = value;
-  await nodes.check.click();
+  await submit(nodes["database-url"]);
   if (shown(nodes) === "s-confirm" && nodes["confirm-details"].hidden) await nodes["confirm-go"].click();
 }
 
@@ -614,7 +623,7 @@ test("a connect-only INSTALL: the code, the passkey, the reach check, ticks, lab
   assert.equal(nodes.reveal.getAttribute("aria-label"), "Show connection string");
   await paste(nodes, "mysql://root:pw@db.example.com/app");
   assert.deepEqual(methods(), ["DescribeSetup"], "refused on the page, before any call");
-  assert.equal(nodes["paste-error"].textContent, NOT_POSTGRES);
+  assert.equal(nodes["paste-error"].textContent, NOT_A_URL, "a pasted string that is no connection URL says so and sends nothing");
   await nodes.reveal.click();
   await paste(nodes);
   assert.equal(nodes["database-url"].value, "", "the box is emptied as soon as it is read");
@@ -841,7 +850,7 @@ test("a code with a target: no reach check, the code's tables without ticks, and
     RunSetup: () => ({ body: { warnings: ["row-level security still hides public.notes"], passkeys: [{ credentialId: CRED_ID, checkCode: BASE_POINT_CODE }] } }),
   });
   await toPaste(nodes, env(fetchFn));
-  assert.match(nodes.disclosure.textContent, /^Your database password goes to Basalt Vault's connect service for this one setup and is never stored\.$/);
+  assert.match(nodes.disclosure.textContent, /^Your database password goes to BasaltVault's connect service for this one setup and is never stored\.$/);
   await paste(nodes);
   assert.equal(shown(nodes), "s-tables");
   assert.equal(nodes["db-name"].textContent, "db.example.com");
@@ -1242,7 +1251,7 @@ test("a poll answer that arrives after Back neither brings its ticket back nor o
   });
   const { flow } = await toPaste(nodes, env(fetchFn));
   nodes["database-url"].value = MARKER;
-  await nodes.check.click();
+  await submit(nodes["database-url"]);
   assert.equal(shown(nodes), "s-confirm");
   const checking = nodes["confirm-go"].click();
   for (let i = 0; i < 20 && !methods().includes("HandoffStatus"); i++) await new Promise((r) => setTimeout(r, 1));
@@ -1262,7 +1271,7 @@ test("a poll answer that arrives after Back neither brings its ticket back nor o
 const ROOT = { subject: "CN=Google Cloud SQL Server CA,O=Google\\, Inc,C=US", sha256: "ab".repeat(32), expiresAt: "2035-01-31T00:00:00Z" };
 // A connection string to a database reached by its IP address, as Cloud SQL's often is.
 const BY_IP = ["postgresql://admin", "Marker-7f3a9c@34.120.1.2:5432/app"].join(":");
-const NOT_VERIFIED = "The database's TLS certificate could not be verified, so the password was not sent. Use a host with a certificate from a public authority, or use the laptop command.";
+const NOT_VERIFIED = "The database's TLS certificate could not be verified, so the password was not sent. Use a host with a certificate from a public authority.";
 
 test("a refusal's certificate authority is read only when every part is well formed", () => {
   const r = refusalFrom(400, refusalBody("failed_precondition", "CERTIFICATE_NOT_VERIFIED", NOT_VERIFIED, 0, ROOT));
@@ -1499,7 +1508,7 @@ test("the page has two tabs, Connect a bot first", async () => {
   assert.equal(shown(nodes), "s-bot", "the connect steps are kept");
 });
 
-test("Remove BasaltDB: string, what goes, the typed name, done", async () => {
+test("Remove BasaltDB: string, what goes, one press, done", async () => {
   guardStorage();
   const nodes = fakeDocument();
   const { calls, fetchFn, methods } = service({
@@ -1512,7 +1521,7 @@ test("Remove BasaltDB: string, what goes, the typed name, done", async () => {
   assert.equal(shownRemove(nodes), "r-paste");
 
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
+  await submit(nodes["r-database-url"]);
   assert.equal(nodes["r-database-url"].value, "", "the box is emptied once read");
   assert.deepEqual(calls[0].body, { databaseUrl: REMOVE_URL });
   assert.equal(shownRemove(nodes), "r-review");
@@ -1525,23 +1534,78 @@ test("Remove BasaltDB: string, what goes, the typed name, done", async () => {
   assert.match(items, /Your own tables and their rows stay/);
   assert.match(nodes["r-sql"].textContent, /DROP SCHEMA IF EXISTS basalt_meta CASCADE/);
 
-  // Remove waits for the exact name.
-  assert.equal(nodes["r-remove"].disabled, true);
-  for (const typed of ["sho", "Shop", "shop "]) {
-    nodes["r-confirm"].value = typed;
-    nodes["r-confirm"].fire("input");
-    assert.equal(nodes["r-remove"].disabled, true, typed);
-  }
-  nodes["r-confirm"].value = "shop";
-  nodes["r-confirm"].fire("input");
+  // One button names the database and its host; no typed name.
   assert.equal(nodes["r-remove"].disabled, false);
+  assert.equal(nodes["r-remove"].textContent, "Remove BasaltDB from shop on db.example.com");
   await nodes["r-remove"].click();
   assert.deepEqual(methods(), ["CheckRemove", "RunRemove"]);
-  assert.deepEqual(calls[1].body, { databaseUrl: REMOVE_URL, confirmName: "shop" });
+  assert.deepEqual(calls[1].body, { databaseUrl: REMOVE_URL }, "no typed name and, without a removal link, no code");
   assert.equal(shownRemove(nodes), "r-done");
-  assert.equal(nodes["r-done-db"].textContent, "shop");
+  assert.equal(nodes["r-done-title"].textContent, "BasaltDB is removed from shop");
+  const steps = nodes["r-steps"].textContent;
+  assert.match(steps, /✓ Removed from the database shop/);
+  assert.match(steps, /not opened from your bot's removal link/);
+  assert.match(steps, /The bot's connection/);
   assert.match(nodes["r-done-bots"].textContent, /ops_bot, sales_bot/);
   assert.ok(!everything(nodes).includes("s3cret-pw"), "the string is on the page nowhere");
+});
+
+// A bot's removal link (#remove=<code>): the page names the code's
+// database, sends the code with RunRemove, and ticks the bot's computer
+// once the engine reports that it removed itself.
+test("Remove BasaltDB from a bot's removal link: the bot's computer is ticked on its report", async () => {
+  guardStorage();
+  const nodes = fakeDocument();
+  let polls = 0;
+  const { calls, fetchFn, methods } = service({
+    DescribeSetup: () => ({ body: { summary: { setupId: "s1", kind: "AGENT", target: { host: "db.example.com", port: 5432, database: "shop" } } } }),
+    CheckRemove: () => ({ body: removeCheck() }),
+    RunRemove: () => ({ body: { database: "shop", bots: ["sales_bot"], lines: [], ticket: "t1" } }),
+    HandoffStatus: () => {
+      polls++;
+      if (polls === 1) return { body: { state: "UNKNOWN" } };
+      if (polls === 2) return { body: { state: "COLLECTED", ticket: "t2", phase: "REMOVED" } };
+      return { body: { state: "COLLECTED", ticket: "t3", phase: "REMOVED", removed: { result: "REMOVED", reportedAt: "2026-11-28T10:00:00Z" } } };
+    },
+    OfferAddress: () => ({ body: { state: "HELD" } }),
+  });
+  const { ready } = start(env(fetchFn, credentials(), `#remove=${CODE}`));
+  await ready;
+  assert.equal(nodes.remove.hidden, false, "a removal link opens the Remove tab");
+  assert.deepEqual(calls[0].body, { code: CODE });
+  assert.equal(nodes["r-title"].textContent, "Remove BasaltDB from shop on db.example.com");
+  assert.equal(nodes["r-link"].hidden, false);
+
+  nodes["r-database-url"].value = REMOVE_URL;
+  await submit(nodes["r-database-url"]);
+  assert.equal(shownRemove(nodes), "r-review");
+  await nodes["r-remove"].click();
+  const run = calls.find((c) => c.method === "RunRemove");
+  assert.deepEqual(run.body, { databaseUrl: REMOVE_URL, code: CODE });
+  assert.equal(shownRemove(nodes), "r-done");
+  assert.deepEqual(methods().slice(-4), ["HandoffStatus", "OfferAddress", "HandoffStatus", "HandoffStatus"], "UNKNOWN offers the ticket back once");
+  assert.equal(calls.at(-1).body.ticket, "t2", "each poll uses the newest ticket");
+  assert.equal(nodes["r-done-title"].textContent, "BasaltDB is removed");
+  assert.match(nodes["r-steps"].textContent, /✓ Removed from the bot's computer/);
+  assert.ok(!everything(nodes).includes("s3cret-pw"));
+});
+
+test("RemoveFlow.waitComputer: a KEPT report names its reason, and no report in time says so", async () => {
+  const rpc = { call, Refusal, notPostgres: NOT_POSTGRES };
+  const kept = service({ HandoffStatus: () => ({ body: { state: "COLLECTED", removed: { result: "KEPT", reason: "OTHER_AGENTS" } } }) });
+  const c = clock();
+  let flow = new RemoveFlow({ fetch: kept.fetchFn, rpc, sleep: c.sleep, now: c.now });
+  flow.done = { ticket: "t1" };
+  assert.equal(await flow.waitComputer(), "OTHER_AGENTS");
+  assert.match(computerLine("OTHER_AGENTS"), /serving your other bots/);
+  const silent = service({ HandoffStatus: () => ({ body: { state: "HELD", phase: "REMOVED" } }) });
+  flow = new RemoveFlow({ fetch: silent.fetchFn, rpc, sleep: c.sleep, now: c.now });
+  flow.done = { ticket: "t1" };
+  assert.equal(await flow.waitComputer(), "noAnswer");
+  assert.ok(c.t >= WAIT_MS, "it waits the whole time");
+  assert.equal(removalCode("#remove=" + CODE), CODE);
+  assert.equal(removalCode("#remove"), "");
+  assert.equal(removeButtonText("shop", ""), "Remove BasaltDB from shop");
 });
 
 test("Remove BasaltDB: a refusal drops the string, and the trust step keeps it until answered", async () => {
@@ -1560,7 +1624,7 @@ test("Remove BasaltDB: a refusal drops the string, and the trust step keeps it u
   });
   start(env(fetchFn, credentials(), "#remove"));
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
+  await submit(nodes["r-database-url"]);
   assert.equal(shownRemove(nodes), "r-trust");
   assert.match(nodes["r-trust-text"].textContent, /db\.example\.com.*CN=Example Root/);
   await nodes["r-trust-go"].click();
@@ -1568,29 +1632,26 @@ test("Remove BasaltDB: a refusal drops the string, and the trust step keeps it u
   assert.equal(shownRemove(nodes), "r-review");
 
   // A refused run goes back to the paste step with the message.
-  nodes["r-confirm"].value = "shop";
-  nodes["r-confirm"].fire("input");
   await nodes["r-remove"].click();
   assert.equal(shownRemove(nodes), "r-paste");
   assert.equal(nodes["r-paste-error"].textContent, "Type the database's name exactly.");
 
   // A refused check, too; the next paste starts afresh.
   nodes["r-database-url"].value = REMOVE_URL;
-  await nodes["r-check"].click();
+  await submit(nodes["r-database-url"]);
   assert.equal(shownRemove(nodes), "r-paste");
   assert.equal(nodes["r-paste-error"].textContent, "The database refused the login.");
   assert.ok(!everything(nodes).includes("s3cret-pw"));
 });
 
-test("RemoveFlow refuses a name that is not the database's without a call", async () => {
+test("RemoveFlow refuses a string that is not Postgres without a call, and removes only from the review step", async () => {
   const { fetchFn, methods } = service({ CheckRemove: () => ({ body: removeCheck() }) });
   const flow = new RemoveFlow({ fetch: fetchFn, rpc: { call, Refusal, notPostgres: NOT_POSTGRES } });
   await assert.rejects(flow.checkRemove("mysql://x"), (e) => e.reason === "NOT_POSTGRES");
+  await assert.rejects(flow.remove(), /not at the review step/);
   await flow.checkRemove(REMOVE_URL);
-  await assert.rejects(flow.remove("shop2"), (e) => e.reason === "ANSWERS_INVALID");
+  assert.equal(flow.check.host, "db.example.com");
   assert.deepEqual(methods(), ["CheckRemove"]);
-  assert.equal(removeConfirmed("shop", "shop"), true);
-  assert.equal(removeConfirmed("", ""), false);
   assert.deepEqual(removalItems(removeCheck({ bots: [] })).map((i) => i.kind), ["gone", "gone", "gone", "stays"]);
 });
 
@@ -1727,7 +1788,7 @@ test("the passkey list: Manage, Remove with RevokePasskey, the browser told, the
   assert.deepEqual(rv.body, { code: CODE, databaseUrl: MARKER, credentialId: PORTAL_KEY.credentialId });
   assert.deepEqual(signals, [{ rpId: "basaltvault.app", credentialId: PORTAL_KEY.credentialId }]);
   assert.equal(shown(nodes), "s-addpk");
-  assert.equal(nodes["addpk-lead"].textContent, "Add a passkey so your agents can be approved again.");
+  assert.equal(nodes["addpk-lead"].textContent, "Add a passkey so your agents' writes and undos can be approved again.");
   assert.equal(flow.holdsConnectionString, true, "the string stays for the fixes that follow");
   await nodes["addpk-go"].click();
   assert.equal(shown(nodes), "s-doctor");
@@ -1833,4 +1894,227 @@ test("a code without a readable pin asks the plain question", async () => {
   assert.equal(shown(nodes), "s-confirm");
   assert.equal(nodes["confirm-ok"].hidden, true);
   assert.match(nodes["confirm-sub"].textContent, /Your provider signs its own security certificate/);
+});
+const working = (n, label) => {
+  assert.equal(n.getAttribute("aria-busy"), "true");
+  assert.equal(n.textContent, label);
+  assert.equal(n.disabled, true);
+};
+const rested = (n, label) => {
+  assert.notEqual(n.getAttribute("aria-busy"), "true");
+  assert.equal(n.textContent, label);
+  assert.equal(n.disabled, false);
+};
+
+function held() {
+  let gate = Promise.resolve();
+  return {
+    wait: () => gate,
+    hold() {
+      let release;
+      gate = new Promise((r) => { release = r; });
+      return release;
+    },
+  };
+}
+
+function prompting() {
+  const creds = credentials();
+  const out = { creates: 0, gets: 0, creds };
+  creds.create = () => {
+    out.creates++;
+    return new Promise((resolve, reject) => { out.answer = { resolve, reject }; });
+  };
+  creds.get = () => {
+    out.gets++;
+    return new Promise((resolve, reject) => { out.answer = { resolve, reject }; });
+  };
+  out.ok = () => credentials().create({});
+  out.cancel = () => Object.assign(new Error("x"), { name: "NotAllowedError" });
+  return out;
+}
+
+test("the connect page's code, passkey, check, confirm and approve buttons show a spinner and a working label, and a second press sends nothing", async () => {
+  guardStorage();
+  const nodes = fakeDocument();
+  const h = held();
+  let polls = 0;
+  const { calls, fetchFn } = service({
+    DescribeSetup: async () => {
+      await h.wait();
+      return { body: { summary: connectOnly(), challenge: challenge() } };
+    },
+    CheckSetup: async () => {
+      await h.wait();
+      return { body: connectOnlyCheck() };
+    },
+    HandoffStatus: () => {
+      polls++;
+      return { body: { state: "HELD", phase: "PREVIEW", ticket: `${PREVIEW_TICKET}${polls}`, reach: { result: "REACHABLE", reportedAt: "2026-11-20T10:00:15Z" } } };
+    },
+    RunSetup: async () => {
+      await h.wait();
+      return { status: 500, body: refusalBody("failed_precondition", "LOGIN_FAILED", "The database refused the login.") };
+    },
+  });
+  const p = prompting();
+  start(env(fetchFn, p.creds, ""));
+  assert.equal(shown(nodes), "s-code");
+
+  nodes["code-read"].textContent = "Continue";
+  nodes["code-paste"].value = CODE;
+  let release = h.hold();
+  const read = nodes["code-read"].click();
+  working(nodes["code-read"], "Checking…");
+  nodes["code-paste"].value = CODE;
+  await nodes["code-read"].click();
+  assert.equal(calls.length, 1, "a second press sends nothing");
+  release();
+  await read;
+  rested(nodes["code-read"], "Continue");
+  assert.equal(shown(nodes), "s-bot");
+  await nodes["same-code"].click();
+
+  const create = nodes["passkey-go"].textContent;
+  const first = nodes["passkey-go"].click();
+  working(nodes["passkey-go"], "Waiting for your passkey…");
+  await nodes["passkey-go"].click();
+  assert.equal(p.creates, 1, "a second press opens no second prompt");
+  p.answer.reject(p.cancel());
+  await first;
+  rested(nodes["passkey-go"], create);
+  assert.match(nodes["passkey-status"].textContent, /cancelled or timed out/);
+  const second = nodes["passkey-go"].click();
+  working(nodes["passkey-go"], "Waiting for your passkey…");
+  p.answer.resolve(await p.ok());
+  await second;
+  rested(nodes["passkey-go"], create);
+  assert.equal(shown(nodes), "s-paste");
+
+  nodes["database-url"].value = MARKER;
+  release = h.hold();
+  await submit(nodes["database-url"]);
+  assert.equal(nodes["database-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes.reveal.disabled, true, "and so is the eye");
+  nodes["database-url"].value = MARKER;
+  const before = calls.length;
+  await submit(nodes["database-url"]);
+  assert.equal(calls.length, before, "a second change sends nothing");
+  release();
+  await submit(nodes["database-url"]);
+  assert.equal(nodes["database-url"].disabled, false);
+  assert.equal(nodes.reveal.disabled, false);
+  assert.equal(shown(nodes), "s-confirm");
+  const yes = nodes["confirm-go"].textContent;
+  const go = nodes["confirm-go"].click();
+  working(nodes["confirm-go"], "Checking…");
+  await go;
+  rested(nodes["confirm-go"], yes);
+  assert.equal(shown(nodes), "s-tables");
+  await nodes["tables-next"].click();
+  await nodes["labels-next"].click();
+  if (shown(nodes) === "s-labels") {
+    nodes["rest-mark"].checked = false;
+    await nodes["labels-next"].click();
+  }
+  assert.equal(shown(nodes), "s-approve");
+
+  nodes.approve.textContent = "Approve with passkey";
+  release = h.hold();
+  const approve = nodes.approve.click();
+  working(nodes.approve, "Setting up…");
+  const runs = calls.filter((c) => c.method === "RunSetup").length;
+  await nodes.approve.click();
+  assert.equal(calls.filter((c) => c.method === "RunSetup").length, runs, "a second press sends nothing");
+  release();
+  await approve;
+  rested(nodes.approve, "Approve with passkey");
+  assert.match(nodes["paste-error"].textContent, /refused the login/);
+});
+
+test("the Remove tab's Continue and Remove buttons show their working labels and come back on a refusal", async () => {
+  guardStorage();
+  const nodes = fakeDocument();
+  const h = held();
+  let refuse = true;
+  const { calls, fetchFn } = service({
+    CheckRemove: async () => {
+      await h.wait();
+      return refuse ? { status: 400, body: refusalBody("invalid_argument", "LOGIN_FAILED", "The database refused the login.") } : { body: removeCheck() };
+    },
+    RunRemove: async () => {
+      await h.wait();
+      return { status: 500, body: refusalBody("failed_precondition", "LOGIN_FAILED", "The database refused the login.") };
+    },
+  });
+  start(env(fetchFn, credentials(), "#remove"));
+  nodes["r-database-url"].value = REMOVE_URL;
+  let release = h.hold();
+  await submit(nodes["r-database-url"]);
+  assert.equal(nodes["r-database-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes["r-reveal"].disabled, true, "and so is the eye");
+  nodes["r-database-url"].value = REMOVE_URL;
+  await submit(nodes["r-database-url"]);
+  assert.equal(calls.length, 1, "a second change sends nothing");
+  release();
+  await submit(nodes["r-database-url"]);
+  assert.equal(nodes["r-database-url"].disabled, false);
+  assert.equal(nodes["r-reveal"].disabled, false);
+  assert.equal(shownRemove(nodes), "r-paste");
+  assert.match(nodes["r-paste-error"].textContent, /refused the login/);
+
+  refuse = false;
+  nodes["r-database-url"].value = REMOVE_URL;
+  await submit(nodes["r-database-url"]);
+  assert.equal(shownRemove(nodes), "r-review");
+  nodes["r-remove"].textContent = "Remove BasaltDB";
+  release = h.hold();
+  const remove = nodes["r-remove"].click();
+  working(nodes["r-remove"], "Removing BasaltDB…");
+  await nodes["r-remove"].click();
+  assert.equal(calls.filter((c) => c.method === "RunRemove").length, 1, "a second press sends nothing");
+  release();
+  await remove;
+  assert.notEqual(nodes["r-remove"].getAttribute("aria-busy"), "true");
+  assert.equal(nodes["r-remove"].textContent, "Remove BasaltDB");
+  assert.equal(shownRemove(nodes), "r-paste");
+});
+
+test("the passkey list's Remove and Create passkey buttons show their working labels, and a refusal or a cancelled prompt puts them back", async () => {
+  const nodes = fakeDocument();
+  const h = held();
+  const { fetchFn } = updateService({
+    revoke: async () => {
+      await h.wait();
+      return { status: 400, body: refusalBody("invalid_argument", "ANSWERS_INVALID", "This passkey is not active any more. Nothing changed.") };
+    },
+    remaining: 0,
+  });
+  const p = prompting();
+  const e = env(fetchFn, p.creds);
+  await toCheck(nodes, e);
+  find(nodes["doc-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Manage").click();
+  find(nodes["pk-list"].children[0], (n) => n.textContent === "Remove").click();
+  nodes["revoke-go"].textContent = "Remove passkey";
+  const release = h.hold();
+  const press = nodes["revoke-go"].click();
+  working(nodes["revoke-go"], "Removing…");
+  await nodes["revoke-go"].click();
+  release();
+  await press;
+  rested(nodes["revoke-go"], "Remove passkey");
+  assert.equal(nodes["revoke-error"].textContent, "This passkey is not active any more. Nothing changed.");
+
+  nodes["revoke-cancel"].click();
+  nodes["pk-add"].click();
+  assert.equal(shown(nodes), "s-addpk");
+  const label = nodes["addpk-go"].textContent;
+  const add = nodes["addpk-go"].click();
+  working(nodes["addpk-go"], "Waiting for your passkey…");
+  await nodes["addpk-go"].click();
+  assert.equal(p.creates, 1, "a second press opens no second prompt");
+  p.answer.reject(p.cancel());
+  await add;
+  rested(nodes["addpk-go"], label);
+  assert.match(nodes["addpk-status"].textContent, /cancelled or timed out/);
 });

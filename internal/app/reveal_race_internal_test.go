@@ -15,14 +15,16 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval/approvaltest"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
+	"github.com/basaltdbhq/basaltdb/internal/core/approvalstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
 	postgres "github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
 )
 
@@ -35,6 +37,11 @@ import (
 // grants a row lock to its waiters in turn.
 
 const dropLeadSQL = `DELETE FROM public.leads WHERE id = $1`
+
+// ignoreReturned is a store-only test's Returned: no agent gets the rows.
+func ignoreReturned(context.Context, sqlport.Port, []action.Column, []map[string]any) error {
+	return nil
+}
 
 // raceEnv: bot may read and write leads only; its held deletes cascade to
 // notes it cannot read. Calls go through the engine's Postgres store.
@@ -60,7 +67,7 @@ func newRaceEnv(t *testing.T) raceEnv {
 type heldDelete struct {
 	in     action.Intent
 	params []any
-	held   action.Held
+	held   approvalstore.Held
 }
 
 func (e raceEnv) hold(t *testing.T, lead int) heldDelete {
@@ -69,9 +76,10 @@ func (e raceEnv) hold(t *testing.T, lead int) heldDelete {
 	in := action.Intent{RunID: uuid.Must(uuid.NewV7()), Text: "Drop lead " + strconv.Itoa(lead)}
 	require.NoError(t, e.store.StartRun(ctx, in))
 	params := []any{json.Number(strconv.Itoa(lead))}
-	lines, err := e.store.Preview(ctx, in, dropLeadSQL, params, []string{})
+	req := action.Request{Text: dropLeadSQL, Params: params}
+	p, err := e.store.Preview(ctx, in, req)
 	require.NoError(t, err)
-	held, err := e.store.Hold(ctx, in, action.HoldRequest{Statement: dropLeadSQL, Params: params, Assigned: []string{}, Lines: lines})
+	held, err := e.store.Hold(ctx, in, approvalstore.HoldRequest{Op: action.OpDelete, Request: req, Assigned: p.Assigned, Lines: p.Lines})
 	require.NoError(t, err)
 	return heldDelete{in: in, params: params, held: held}
 }
@@ -79,7 +87,7 @@ func (e raceEnv) hold(t *testing.T, lead int) heldDelete {
 // signature is the person's signature of a held write; sign relays it.
 func (e raceEnv) signature(t *testing.T, h heldDelete) passkey.Assertion {
 	t.Helper()
-	as, err := e.person.Sign(approval.Challenge(h.held.BindingText), passkeytest.FlagsUPUV, nil)
+	as, err := e.person.Sign(passkeytest.Challenge(h.held.BindingText), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	return as
 }
@@ -90,7 +98,7 @@ func (e raceEnv) sign(h heldDelete, as passkey.Assertion) error {
 }
 
 func (e raceEnv) apply(h heldDelete) error {
-	_, err := e.store.WriteApproved(context.Background(), h.in, h.held.ApprovalID, action.OpDelete, dropLeadSQL, h.params)
+	_, err := e.store.WriteApproved(context.Background(), h.in, h.held.ApprovalID, action.OpDelete, dropLeadSQL, h.params, ignoreReturned)
 	return err
 }
 
@@ -122,11 +130,11 @@ func hexOf(b []byte) string {
 // revealApproval is the engine's approval reveal with the person's proof:
 // open_reveal (which locks the approval row), then the re-run preview.
 func (e raceEnv) revealApproval(h heldDelete, as passkey.Assertion, key []byte) ([]approval.RevealedRow, error) {
-	ticket, err := e.store.OpenReveal(context.Background(), h.held.ApprovalID, as, key)
-	if err != nil {
-		return nil, err
+	req := approval.HeldRequest{Kind: approval.RequestSQL, Statement: dropLeadSQL}
+	for _, p := range h.params {
+		req.Params = append(req.Params, json.RawMessage(p.(json.Number)))
 	}
-	return e.store.RevealPreview(context.Background(), h.in, action.OpDelete, dropLeadSQL, h.params, h.held.ApprovalID, ticket)
+	return e.store.RevealHeld(context.Background(), h.held.ApprovalID, approvalstore.HeldRun{Intent: h.in, Request: req}, as, key)
 }
 
 // lockRow locks one row of a basalt_meta table in a transaction on its own
@@ -181,7 +189,7 @@ func (e raceEnv) race(t *testing.T, release func(), first, second func() error) 
 	return err1, err2
 }
 
-func requireRefused(t *testing.T, err error, code guardmodel.Code, detail string) {
+func requireRefused(t *testing.T, err error, code guard.Code, detail string) {
 	t.Helper()
 	got, ok := guard.CodeOf(err)
 	require.True(t, ok, "%v", err)
@@ -226,7 +234,7 @@ func TestRevealRacesTheApproval(t *testing.T) {
 	if errReveal == nil {
 		require.Len(t, rows, 2, "notes 39 and 40")
 	} else {
-		requireRefused(t, errReveal, guardmodel.CodeApprovalInvalid, "approval already approved")
+		requireRefused(t, errReveal, guard.CodeApprovalInvalid, "approval already approved")
 	}
 	require.NoError(t, errSign)
 	require.NoError(t, e.apply(h), "the signed write applies")
@@ -240,7 +248,7 @@ func TestRevealRacesTheApproval(t *testing.T) {
 		return err
 	})
 	require.NoError(t, errSign)
-	requireRefused(t, errReveal, guardmodel.CodeApprovalInvalid, "approval already approved")
+	requireRefused(t, errReveal, guard.CodeApprovalInvalid, "approval already approved")
 
 	// A signed approval: its apply first, the reveal after it is refused
 	// as used.
@@ -251,7 +259,7 @@ func TestRevealRacesTheApproval(t *testing.T) {
 		return err
 	})
 	require.NoError(t, errApply, "APPLIED")
-	requireRefused(t, errReveal, guardmodel.CodeApprovalInvalid, "approval already used")
+	requireRefused(t, errReveal, guard.CodeApprovalInvalid, "approval already used")
 
 	// The reveal first: refused (the approval is signed), and the apply
 	// after it still lands.
@@ -261,7 +269,7 @@ func TestRevealRacesTheApproval(t *testing.T) {
 		_, err := e.revealApproval(h, as, key)
 		return err
 	}, func() error { return e.apply(h) })
-	requireRefused(t, errReveal, guardmodel.CodeApprovalInvalid, "approval already approved")
+	requireRefused(t, errReveal, guard.CodeApprovalInvalid, "approval already approved")
 	require.NoError(t, errApply, "APPLIED")
 	var left int
 	require.NoError(t, e.d.Admin.QueryRow(context.Background(),
@@ -274,11 +282,11 @@ func TestRevealRacesTheApproval(t *testing.T) {
 func TestRevealRacesTheRevertSignature(t *testing.T) {
 	t.Parallel()
 	e := newRaceEnv(t)
-	prepared := func(lead int) action.PreparedRevert {
+	prepared := func(lead int) revertstore.PreparedRevert {
 		h := e.hold(t, lead)
 		require.NoError(t, e.sign(h, e.signature(t, h)))
 		require.NoError(t, e.apply(h))
-		prep, err := e.store.PrepareRevert(context.Background(), action.Scope{Kind: revert.ScopeRun, ID: h.in.RunID}, "Undo it", time.Minute)
+		prep, err := e.store.PrepareRevert(context.Background(), revertstore.Scope{Kind: revert.ScopeRun, ID: h.in.RunID}, "Undo it", time.Minute)
 		require.NoError(t, err)
 		return prep
 	}
@@ -288,26 +296,28 @@ func TestRevealRacesTheRevertSignature(t *testing.T) {
 		key   []byte
 		sig   passkey.Assertion
 	}
-	made := func(prep action.PreparedRevert) signed {
+	made := func(prep revertstore.PreparedRevert) signed {
 		as, key := e.proof(t, approval.KindRevert, prep.RevertID, "reverts", "revert_id")
-		sig, err := e.person.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+		sig, err := e.person.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 		require.NoError(t, err)
 		return signed{proof: as, key: key, sig: sig}
 	}
-	reveal := func(prep action.PreparedRevert, m signed) (action.RevealedRevert, error) {
+	reveal := func(prep revertstore.PreparedRevert, m signed) (revertstore.RevealedRevert, error) {
 		return e.store.RevealRevertRows(context.Background(), prep.RevertID, m.proof, m.key)
 	}
-	signRevert := func(prep action.PreparedRevert, m signed) error {
+	signRevert := func(prep revertstore.PreparedRevert, m signed) error {
 		_, err := e.store.ApplyRevert(context.Background(), prep.RevertID, m.sig)
 		return err
 	}
-	lock := func(prep action.PreparedRevert) func() { return e.lockRow(t, "reverts", "revert_id", prep.RevertID) }
+	lock := func(prep revertstore.PreparedRevert) func() {
+		return e.lockRow(t, "reverts", "revert_id", prep.RevertID)
+	}
 
 	// The reveal first: it shows the rows; the signature after it runs the
 	// revert.
 	prep := prepared(20)
 	m := made(prep)
-	var out action.RevealedRevert
+	var out revertstore.RevealedRevert
 	errReveal, errSign := e.race(t, lock(prep), func() error {
 		var err error
 		out, err = reveal(prep, m)
@@ -326,5 +336,5 @@ func TestRevealRacesTheRevertSignature(t *testing.T) {
 		return err
 	})
 	require.NoError(t, errSign)
-	requireRefused(t, errReveal, guardmodel.CodeRevertInvalid, "revert already applied")
+	requireRefused(t, errReveal, guard.CodeRevertInvalid, "revert already applied")
 }

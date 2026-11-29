@@ -15,17 +15,24 @@ import (
 type ChangeListParams struct {
 	pagination.Params
 	RunID uuid.UUID
+	// From and To (both or neither; To exclusive) list the agent's reads
+	// outside any run in that period instead of a run's changes: one
+	// LOOSE_READS item of list_runs. RunID is then uuid.Nil.
+	From, To *time.Time
 }
 
 // Change is one change record (CONTRACT.md "The change record").
 type Change struct {
-	ID           uuid.UUID
-	At           time.Time
-	Agent        string
-	RunID        uuid.NullUUID
-	TaskID       uuid.NullUUID
-	Intent       string
-	Op           string
+	ID     uuid.UUID
+	At     time.Time
+	Agent  string
+	RunID  uuid.NullUUID
+	TaskID uuid.NullUUID
+	Intent string
+	Op     string
+	// Verb is the store's own word for the request's operation (CONTRACT.md,
+	// Stores, Operations), "" on REVERT and on an OTHER with no command.
+	Verb         string
 	Table        string
 	Statement    string
 	Params       json.RawMessage
@@ -68,9 +75,6 @@ type RowChange struct {
 	// the images left out whole: absent on the wire, never null.
 	LargeValues                             []largevalue.Entry
 	KeyLeftOut, BeforeLeftOut, AfterLeftOut bool
-	// Marks summarize the values over 1 MiB of the person's read, for the
-	// CLI to print after them (largevalue.Summary).
-	Marks largevalue.Marks
 }
 
 // BasedOn is the row version a write was based on (CONTRACT.md).
@@ -85,8 +89,7 @@ type Approval struct {
 	RunID       uuid.UUID
 	TaskID      uuid.NullUUID
 	Intent      string
-	Statement   string
-	Params      json.RawMessage
+	Request     HeldRequest
 	Assigned    []string
 	Rows        int
 	Status      string
@@ -95,8 +98,13 @@ type Approval struct {
 	ApprovedAt  *time.Time
 	BindingText string
 	Lines       []string
-	// LargeValues names the statement or params left out of an agent's
-	// list (CONTRACT.md, Large values): Statement is then empty, Params nil.
+	// WithdrawnAt and WithdrawReason are set on a WITHDRAWN approval: when
+	// the agent withdrew it, and the reason it gave.
+	WithdrawnAt    *time.Time
+	WithdrawReason string
+	// LargeValues names the request's text or params left out of an
+	// agent's list (CONTRACT.md, Large values): Request.Text is then empty,
+	// Request.Params nil.
 	LargeValues []largevalue.Entry
 	// LinesLeftOut says an agent's read left the lines out because the
 	// request is too large for a link (withRequest): Lines are then the
@@ -106,13 +114,12 @@ type Approval struct {
 	LinesCost    int64
 }
 
-// ApprovalListParams lists held writes that can still be approved or
-// applied. RunID uuid.Nil means every run; Status "" means PENDING and
-// APPROVED.
-type ApprovalListParams struct {
-	pagination.Params
-	RunID  uuid.UUID
-	Status string
+// HeldRequest is the request a write was held for, as the store holds it:
+// its family (the binding's request.kind), its text and its parameters.
+type HeldRequest struct {
+	Kind   string
+	Text   string
+	Params json.RawMessage
 }
 
 // Revert is a revert the calling role prepared (basalt_meta.agent_reverts).
@@ -146,6 +153,10 @@ type Revert struct {
 	// none).
 	RejectedAt *time.Time
 	RejectNote string
+	// WithdrawnAt and WithdrawReason are set on a WITHDRAWN revert: when
+	// the agent withdrew it, and the reason it gave.
+	WithdrawnAt    *time.Time
+	WithdrawReason string
 	// CreatedAt is when the revert was prepared.
 	CreatedAt time.Time
 	// LinesLeftOut and LinesCost are as on Approval: an agent's read left
@@ -166,25 +177,6 @@ type RevertProgress struct {
 type RevertListParams struct {
 	pagination.Params
 	Status string
-}
-
-// RevertLine is one line of a batched plan: its number (execution order),
-// the signed text, and what happened to it. Batch is nil while pending.
-type RevertLine struct {
-	No       int
-	Text     string
-	Outcome  string
-	Conflict string
-	SQLState string
-	Batch    *int
-}
-
-// RevertLineParams lists a batched plan's lines in number order. Outcome
-// "" lists every line.
-type RevertLineParams struct {
-	pagination.Params
-	RevertID uuid.UUID
-	Outcome  string
 }
 
 // RunListParams lists the calling agent's own runs (list_runs). StartTime

@@ -91,7 +91,7 @@ const (
 	noticeVia       = " (via Vault: %s)"
 	noticeNoRecord  = "This database's ledger was recreated or restored outside basalt init (no install record), first reported %s."
 	noticePrevious  = " Previous ledger ended at entry %d (hash %s), as reported with the credential of %s." +
-		" If nobody on your team reinstalled Basalt, treat this as tampering."
+		" If nobody on your team reinstalled BasaltDB, treat this as tampering."
 	noticeAlso        = "Also reported with the credential of %s: entry %d (hash %s)%s."
 	noticeMoreReports = ", and %d more reports"
 	noticeMoreAgents  = "and %d more agents"
@@ -142,6 +142,23 @@ func ReinstallNotice(r guard.Reinstall) []string {
 		out = append(out, fmt.Sprintf(noticeMoreAgents, r.MoreAgents))
 	}
 	return out
+}
+
+// ReinstallReader reads the reinstalls the guard and the engine's kept copy
+// record.
+type ReinstallReader interface {
+	Reinstalls(ctx context.Context) (guard.Reinstalls, error)
+}
+
+// ReadReinstallMessage is the status problem's personMessage of the
+// reinstalls r reads (ReinstallPersonMessage); false when there is none.
+func ReadReinstallMessage(ctx context.Context, r ReinstallReader, limit int) (string, bool, error) {
+	rs, err := r.Reinstalls(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	msg, ok := ReinstallPersonMessage(rs, limit)
+	return msg, ok, nil
 }
 
 // ReinstallPersonMessage is the status problem's personMessage: the newest

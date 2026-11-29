@@ -9,7 +9,15 @@ import { readFileSync } from "node:fs";
 import { b64urlEncode, utf8 } from "./codec.js";
 import { Labels, restNote } from "./picks.js";
 // Imported before any document exists, so the page's main() does not run.
-import { agentProbe, answerFits, CHECK_PATH, CHOICES, DOCTOR_PATH, doneText, Install, labelFields, startUpdate, UpdateCheck, JOB_TEXT, JOBS, labelWords, localOrigin, parseSetupLink, pickJob, postSetup, RUN_PATH, removeConfirmed, REMOVE_LAST_STEP, ENGINE_PATH, NOT_MINE_PATH, SetupError, setupRequest, startReal, suggestionOf } from "./setup.js";
+import { startJob, agentProbe, answerFits, CHECK_PATH, CHOICES, DOCTOR_PATH, doneText, Install, labelFields, startUpdate, UpdateCheck, JOB_TEXT, JOBS, labelWords, localOrigin, parseSetupLink, pickJob, postSetup, RUN_PATH, removeConfirmed, removeButtonText, removalSteps, engineGone, HEALTHZ_PATH, isMac, showRemoved, REPLACE_RUN, REPLACE_TITLE, replaceLines, replaceOf, ENGINE_PATH, NOT_MINE_PATH, SetupError, setupRequest, startReal, suggestionOf } from "./setup.js";
+
+// A string box checks by itself: fire its input and let the page's timer
+// (0 ms in these tests) and the answer run.
+const submit = async (node) => {
+  node.fire("paste");
+  node.fire("input", { inputType: "insertFromPaste" });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+};
 
 const link = (job) => "#1." + b64urlEncode(utf8(JSON.stringify(job)));
 const job = { job: "INSTALL", agent: "demo_bot", osUser: "alice", demo: true };
@@ -139,6 +147,14 @@ test("the agent is checked before the admin string is asked for", async () => {
 });
 
 // ---- The install of a real database ----
+
+
+test("a link with no demo field is a link with demo false, and one with demo false still reads", () => {
+  const frag = (o) => "#1." + Buffer.from(JSON.stringify(o)).toString("base64url");
+  assert.deepEqual(parseSetupLink(frag({ job: "CHANGE", agent: "bot", osUser: "alice" })), { job: "CHANGE", agent: "bot", osUser: "alice", demo: false });
+  assert.deepEqual(parseSetupLink(frag({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false })), { job: "REMOVE", agent: "bot", osUser: "alice", demo: false });
+  assert.throws(() => parseSetupLink(frag({ job: "CHANGE", agent: "bot", osUser: "alice", extra: 1 })));
+});
 
 const real = { job: "INSTALL", agent: "bot", osUser: "alice", demo: false };
 // Split so no whole admin string with a password sits in the source.
@@ -450,8 +466,8 @@ class Node {
   click() {
     return this.handlers.click?.();
   }
-  fire(type) {
-    return this.handlers[type]?.();
+  fire(type, ev) {
+    return this.handlers[type]?.(ev);
   }
   *walk() {
     yield this;
@@ -487,6 +503,11 @@ function fakePage() {
       return nodes[id];
     },
     createElement: (tag) => new Node(tag),
+    // Only the form busy()'s lock list uses: "#id button, #id input, ...".
+    querySelectorAll: (selector) => selector.split(",").flatMap((part) => {
+      const [id, tag] = part.trim().split(" ");
+      return [...nodes[id.slice(1)].walk()].filter((n) => n.tagName === tag.toUpperCase());
+    }),
   };
   return nodes;
 }
@@ -503,7 +524,7 @@ const find = (root, pred) => {
 const settle = () => new Promise((r) => setImmediate(r));
 
 async function toTables(nodes, e) {
-  const install = startReal(real, { fetchFn: e.fetchFn, makePasskey: async () => ({ credentialId: "aWQ" }) });
+  const install = startReal(real, { checkDelayMs: 0, fetchFn: e.fetchFn, makePasskey: async () => ({ credentialId: "aWQ" }) });
   assert.equal(screenOf(nodes), "s-user");
   assert.equal(nodes["user-name"].textContent, "alice");
   assert.equal(nodes["user-next"].disabled, true, "the OS user is confirmed first");
@@ -512,7 +533,7 @@ async function toTables(nodes, e) {
   nodes["user-next"].click();
   assert.equal(screenOf(nodes), "s-paste");
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   assert.equal(nodes["paste-url"].value, "", "the box is emptied once read");
   // The confirm step, when the engine signed in: Yes goes on to the tables.
   if (screenOf(nodes) === "s-confirm" && nodes["confirm-details"].hidden) await nodes["confirm-go"].click();
@@ -525,12 +546,12 @@ const facts = (nodes) => nodes["confirm-facts"].children.map((r) => r.children.m
 test("after the string, one confirm step: database, host, who it signs in as and the certificate", async () => {
   const nodes = fakePage();
   const e = fakeEngine();
-  startReal(real, { fetchFn: e.fetchFn, makePasskey: async () => ({}) });
+  startReal(real, { checkDelayMs: 0, fetchFn: e.fetchFn, makePasskey: async () => ({}) });
   nodes["user-confirm"].checked = true;
   nodes["user-confirm"].fire("change");
   nodes["user-next"].click();
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   assert.equal(screenOf(nodes), "s-confirm");
   assert.equal(nodes["confirm-title"].textContent, "Is this your database?");
   assert.equal(nodes["confirm-sub"].textContent, "Check these, then continue.");
@@ -545,7 +566,7 @@ test("after the string, one confirm step: database, host, who it signs in as and
   assert.equal(screenOf(nodes), "s-paste", "No, go back drops the string");
   assert.equal(e.bodies.length, 1, "and sends nothing");
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await nodes["confirm-go"].click();
   assert.equal(screenOf(nodes), "s-tables");
   assert.ok(e.bodies.every((b) => b.body.trustRoot === undefined), "a public authority is never trusted by the page");
@@ -635,7 +656,7 @@ test("the provider's own certificate: the same confirm step trusts it on Yes, th
   assert.equal(e.bodies[0].body.trustRoot, undefined);
 
   nodes["paste-url"].value = ADMIN;
-  await nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   assert.equal(e.bodies.at(-1).body.trustRoot, undefined, "nothing trusted before the click");
   await nodes["confirm-go"].click();
   assert.equal(screenOf(nodes), "s-tables", "no second confirm once the person confirmed and trusted");
@@ -670,7 +691,7 @@ test("a run refused because the tables changed goes back to the string", async (
   assert.equal(nodes.back.hidden, false, "Back is offered again");
 });
 
-test("a removal runs only once the database name is typed exactly as the check named it", () => {
+test("an install that replaces an old one runs only once the database name is typed exactly as the check named it", () => {
   const checked = { database: "app" };
   assert.equal(removeConfirmed("app", checked), true);
   for (const typed of ["", "App", "app ", " app", "ap"]) assert.equal(removeConfirmed(typed, checked), false, typed);
@@ -757,11 +778,67 @@ test("the restPublic note counts every unlabeled column when more than 500 label
   assert.deepEqual(restNote({ count: 501, forced: true, personal: ["orders.email"] }), ["All 501 unlabeled columns will be marked not personal, including these that look personal:", "orders.email"]);
 });
 
-test("a removal that removed the engine's last agent ends with the last step", () => {
-  const job = { job: "REMOVE", agent: "demo_bot" };
-  assert.ok(doneText(job, { agent: "demo_bot", engineRemoved: true }).endsWith(REMOVE_LAST_STEP));
-  assert.ok(!doneText(job, { agent: "demo_bot", engineRemoved: false }).includes("Last step"));
-  assert.ok(!doneText({ job: "UPDATE", agent: "demo_bot" }, { engineRemoved: true }).includes("Last step"));
+test("a removal is confirmed by its admin string: the button names the database and its host", () => {
+  assert.equal(removeButtonText({ database: "app", host: "db.example.com:5432" }), "Remove BasaltDB from app on db.example.com:5432");
+  assert.equal(removeButtonText({ database: "app" }), "Remove BasaltDB from app");
+  assert.doesNotMatch(HTML, /To confirm, type the database name <strong id="remove-name">/, "no typed name for a removal");
+  assert.match(HTML, /The admin connection string you typed is the confirmation\./);
+  assert.ok(!JOBS.includes("REMOVED"), "no second choice page after a removal");
+});
+
+test("the removal's checklist: the database, this computer, the agent's connection", () => {
+  assert.deepEqual(removalSteps("app", "removing"), ["✓ Removed from the database app", "Removing from this computer…", "Agent connection: your agent drops it the next time you talk to it."]);
+  assert.equal(removalSteps("app", "removed")[1], "✓ Removed from this computer");
+  assert.match(removalSteps("app", "notAsked")[1], /serving no agent/);
+  assert.match(removalSteps("app", "stuck")[1], /still running/);
+  assert.match(removalSteps("app", "kept")[1], /serving your other agents/);
+  assert.doesNotMatch(removalSteps("app", "kept")[2], /drops it/, "other agents stay: no agent drops its connection");
+  assert.ok(isMac({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" }));
+  assert.ok(!isMac({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }));
+});
+
+test("engineGone: true once the engine's health route stops answering, false when the wait is up", async () => {
+  let calls = 0;
+  const stops = async (path, init) => {
+    assert.equal(path, HEALTHZ_PATH);
+    assert.equal(init.body, undefined, "it sends nothing");
+    calls++;
+    if (calls < 3) return new Response("ok", { status: 200 });
+    throw new TypeError("Failed to fetch");
+  };
+  assert.equal(await engineGone(stops, { sleep: async () => {} }), true);
+  assert.equal(calls, 3);
+  let t = 0;
+  const up = async () => new Response("ok", { status: 200 });
+  assert.equal(await engineGone(up, { sleep: async (ms) => { t += ms; }, now: () => t, waitMs: 5000 }), false);
+  assert.equal(t, 5000);
+});
+
+test("after a removal of the engine's last agent the page ticks this computer when the engine stops, with the macOS note", async () => {
+  const nodes = fakePage();
+  const gone = async () => {
+    throw new TypeError("Failed to fetch");
+  };
+  const done = { agent: "demo_bot", lines: ["BasaltDB removed from the database app"], warnings: [], passkeys: [], engineRemoved: true, engineRemoving: true };
+  await showRemoved({ job: "REMOVE", agent: "demo_bot" }, done, "app", gone, { sleep: async () => {}, navigator: { userAgent: "Macintosh" } });
+  assert.equal(nodes["done-title"].textContent, "BasaltDB is removed");
+  assert.equal(nodes["done-text"].textContent, "From the database app and from this computer. You can close this tab.");
+  assert.deepEqual(nodes["removal-steps"].children.map((c) => c.textContent), removalSteps("app", "removed"));
+  assert.equal(nodes["removal-mac"].hidden, false, "macOS keeps the engine's account: one line, no command");
+  assert.equal(nodes["removal-command"].hidden, false, "the removed screen says the basalt command stays");
+  assert.match(HTML, /<p id="removal-command" class="muted" hidden>The basalt command stays where you installed it\. If you installed it with Homebrew, brew uninstall basaltdb removes it\.<\/p>/);
+  assert.doesNotMatch(HTML, /sysadminctl|dscl/, "the page gives no command");
+  assert.equal(nodes["done-lines"].hidden, true);
+
+  const other = fakePage();
+  await showRemoved({ job: "REMOVE", agent: "demo_bot" }, { ...done, engineRemoved: false, engineRemoving: false }, "app", gone, { navigator: { userAgent: "Macintosh" } });
+  assert.deepEqual(other["removal-steps"].children.map((c) => c.textContent), removalSteps("app", "kept"));
+  assert.equal(other["removal-mac"].hidden, true, "the engine stays: nothing is kept behind");
+  assert.equal(other["removal-command"].hidden, true, "other agents stay: they still need the command");
+  const failed = fakePage();
+  await showRemoved({ job: "REMOVE", agent: "demo_bot" }, { ...done, engineRemoving: false, warnings: ["this engine could not ask to be removed"] }, "app", gone, {});
+  assert.deepEqual(failed["removal-steps"].children.map((c) => c.textContent), removalSteps("app", "notAsked"));
+  assert.equal(failed["removal-command"].hidden, true, "the warning says to run basalt init --remove, which needs the command");
 });
 
 // ---- The Update check: a CHANGE link opens on doctor ----
@@ -834,29 +911,36 @@ test("the labels fix sends what the install sends, for the unlabeled columns onl
   assert.deepEqual(labelFields(l, false, false), { columnClasses: [{ table: "public.orders", column: "phone", class: "SECRET", was: { class: "UNCLASSIFIED" } }] });
 });
 
-test("the Update check shows what needs the person, then Fix these walks the fixes", async () => {
+test("the Update check shows what needs the person, each critical row fixes itself, then Done ends on All set", async () => {
   const nodes = fakePage();
-  const e = updateEngine([needs, { ...allGood, labels: { state: "UNLABELED", count: 1, columns: ["public.orders.phone"] } }, allGood], {
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const unlabeled = { ...allGood, labels: { state: "UNLABELED", count: 1, columns: ["public.orders.phone"] } };
+  const e = updateEngine([needs, unlabeled, unlabeled, unlabeled], {
     TRUST: (path, body) => {
       if (!body.trustRoot) return { code: "CERTIFICATE_NOT_VERIFIED", message: "x", trustRoot: ROOT, pinned: FP };
       return path === RUN_PATH ? { agent: "bot", lines: ["done"] } : { database: "shop_db", lines: ["This replaces…"], sql: "SELECT …" };
     },
     LABELS: () => ({ database: "shop_db", lines: [], sql: "", columns: [{ table: "public.orders", column: "phone", class: "UNCLASSIFIED", dataType: "text" }] }),
   });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
   await settle();
   assert.deepEqual(shown(nodes), ["u-check"]);
   assert.equal(nodes["u-title"].textContent, "1 thing needs you");
   assert.equal(nodes["u-sub"].textContent, "The rest is checked once BasaltDB can connect.");
   assert.match(nodes["u-rows"].textContent, /shop_db renewed its security certificate.*Your agents are paused until you confirm\.Check/);
   assert.match(nodes["u-rows"].textContent, /Checked once BasaltDB can connect\./);
-  assert.equal(nodes["u-fix"].hidden, false);
+  assert.equal(nodes["u-end"].getAttribute("aria-disabled"), "true", "Done waits while something critical is open");
+  assert.equal(nodes["u-end-why"].hidden, false);
+  assert.equal(nodes["u-end-why"].textContent, "Confirm the certificate to finish. Until then, your agents are paused.");
+  nodes["u-end"].click();
+  assert.deepEqual(shown(nodes), ["u-check"], "a disabled Done does nothing");
   assert.ok(e.bodies.every((b) => !("databaseUrl" in b.body)), "nothing asks for the string to show the check");
 
-  await nodes["u-fix"].click();
+  await find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Check").click();
   assert.deepEqual(shown(nodes), ["s-paste"], "the string is asked at the first fix");
   nodes["paste-url"].value = ADMIN;
-  nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await settle();
   assert.deepEqual(shown(nodes), ["s-confirm"]);
   assert.equal(nodes["confirm-title"].textContent, "Is this still your database?");
@@ -876,17 +960,35 @@ test("the Update check shows what needs the person, then Fix these walks the fix
   assert.equal(nodes["u-done-title"].textContent, "Security certificate trusted");
   assert.equal(nodes["u-done-text"].textContent, "Your agents reconnect.");
   nodes["u-done-next"].click();
-  // Doctor again: the labels now read, and Fix these goes on with them.
+  // Doctor again: the unlabeled columns it now reads are a warning; the walk does not go on to them.
   await settle();
+  await settle();
+  assert.equal(e.bodies.filter((b) => b.body.job === "LABELS").length, 0, "no labels fix is started on its own");
+  assert.deepEqual(shown(nodes), ["u-check"]);
+  assert.equal(nodes["u-title"].textContent, "Ready");
+  assert.match(nodes["u-rows"].textContent, /1 column has no label.*orders\.phone.*Label/);
+  assert.equal(nodes["u-end"].getAttribute("aria-disabled"), "false");
+
+  // Label opens the labels page; leaving them unlabeled is saved and returns to the check.
+  await find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Label").click();
   await settle();
   assert.deepEqual(shown(nodes), ["s-labels"]);
-  assert.equal(e.bodies.filter((b) => b.body.job === "LABELS").at(-1).body.databaseUrl, ADMIN, "the string is kept for the fixes that follow");
   await nodes["labels-next"].click();
   await settle();
   await settle();
   assert.equal(e.bodies.filter((b) => b.path === RUN_PATH && b.body.job === "LABELS").length, 0, "leaving them unlabeled sends no run");
   assert.deepEqual(shown(nodes), ["u-check"]);
-  assert.equal(nodes["u-title"].textContent, "All good");
+  assert.equal(nodes["u-title"].textContent, "Ready");
+  assert.match(nodes["u-rows"].textContent, /orders\.phone · you chose to leave them for now/);
+  delete globalThis.localStorage;
+
+  // Done: the All set screen says what is left for later.
+  nodes["u-end"].click();
+  assert.deepEqual(shown(nodes), ["u-allset"]);
+  assert.equal(nodes["u-allset-title"].textContent, "All set");
+  assert.equal(nodes["u-allset-text"].textContent, "Close this tab and go back to your agent. It can work now.");
+  assert.match(nodes["u-allset-lines"].textContent, /✓ Passkeys: 1 device can approve/);
+  assert.equal(nodes["u-allset-later"].textContent, "Left for later: 1 column has no label. To change this, ask your agent to run basalt init.");
 });
 
 test("a certificate from a new issuer: the cautious words, Trust it anyway the weaker button, Stop here trusts nothing", async () => {
@@ -895,11 +997,11 @@ test("a certificate from a new issuer: the cautious words, Trust it anyway the w
   const e = updateEngine([other, allGood], {
     TRUST: (path, body) => (body.trustRoot ? { database: "shop_db", lines: [], sql: "" } : { code: "CERTIFICATE_NOT_VERIFIED", message: "x", trustRoot: ROOT, pinned: FP }),
   });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Check").click();
   nodes["paste-url"].value = ADMIN;
-  nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await settle();
   assert.deepEqual(shown(nodes), ["s-confirm"]);
   assert.equal(nodes["confirm-title"].textContent, "Is this still your database?");
@@ -923,10 +1025,10 @@ test("Manage lists the passkeys, and removing the last one asks for a new one", 
   const e = updateEngine([allGood], {
     PASSKEY_REMOVE: (path) => (path === RUN_PATH ? { agent: "bot", lines: [], remaining: 0 } : { database: "shop_db", lines: ["This removes the passkey MacBook Pro, added 3 Nov 2026."], sql: "SELECT basalt_meta.revoke_passkey('\\x6b6579'::bytea, true);" }),
   });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
   await settle();
-  assert.equal(nodes["u-title"].textContent, "All good");
-  assert.match(nodes["u-rows"].textContent, /Every column has a label/);
+  assert.equal(nodes["u-title"].textContent, "Ready");
+  assert.match(nodes["u-rows"].textContent, /Database certificate checked/);
   assert.match(nodes["u-rows"].textContent, /Passkeys1 device can approveManage/);
   const manage = find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Manage");
   manage.click();
@@ -937,7 +1039,7 @@ test("Manage lists the passkeys, and removing the last one asks for a new one", 
   remove.click();
   assert.deepEqual(shown(nodes), ["s-paste"]);
   nodes["paste-url"].value = ADMIN;
-  nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await settle();
   assert.deepEqual(shown(nodes), ["u-confirm"]);
   assert.equal(nodes["u-confirm-go"].textContent, "Remove passkey");
@@ -945,7 +1047,7 @@ test("Manage lists the passkeys, and removing the last one asks for a new one", 
   await nodes["u-confirm-go"].click();
   assert.deepEqual(signals, [{ rpId: "localhost", credentialId: "a2V5MQ" }], "the browser is told the passkey is gone");
   assert.deepEqual(shown(nodes), ["u-done"]);
-  assert.equal(nodes["u-done-text"].textContent, "Add a passkey so your agents can be approved again.");
+  assert.equal(nodes["u-done-text"].textContent, "Add a passkey so your agents' writes and undos can be approved again.");
 });
 
 test("a ledger that names another certificate is recorded with the pin the check showed", async () => {
@@ -954,11 +1056,11 @@ test("a ledger that names another certificate is recorded with the pin the check
   const e = updateEngine([mismatch, allGood], {
     TRUST: (path) => (path === RUN_PATH ? { agent: "bot", lines: [] } : { database: "shop_db", lines: ["This records…"], sql: "SELECT …", pinned: FP, recorded: NEW_FP }),
   });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Check").click();
   nodes["paste-url"].value = ADMIN;
-  nodes["paste-next"].click();
+  await submit(nodes["paste-url"]);
   await settle();
   assert.deepEqual(shown(nodes), ["u-mismatch"]);
   assert.equal(nodes["u-mm-pinned"].textContent, "AB:".repeat(31) + "AB");
@@ -974,7 +1076,7 @@ const engineDb = { agents: ["bot"], databases: [{ database: "shop_db", host: "db
 test("before the check the page asks whose database the engine serves; Yes shows the check", async () => {
   const nodes = fakePage();
   const e = updateEngine([allGood], { [ENGINE_PATH]: () => engineDb, [NOT_MINE_PATH]: () => assert.fail("no No") });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   assert.deepEqual(shown(nodes), ["s-confirm"]);
   assert.deepEqual(e.bodies, [{ path: ENGINE_PATH, body: {} }], "the question names no agent and no string");
@@ -986,7 +1088,7 @@ test("before the check the page asks whose database the engine serves; Yes shows
   await nodes["confirm-go"].click();
   await settle();
   assert.deepEqual(shown(nodes), ["u-check"]);
-  assert.equal(nodes["u-title"].textContent, "All good");
+  assert.equal(nodes["u-title"].textContent, "Ready");
   assert.deepEqual(e.bodies.map((b) => b.path), [ENGINE_PATH, DOCTOR_PATH]);
 });
 
@@ -994,7 +1096,7 @@ test("No, this isn't mine: the page only tells the engine and says the password 
   const nodes = fakePage();
   const theirs = { agents: ["other_bot"], databases: [{ database: "agent_db", host: "10.0.0.9", port: 6543 }] };
   const e = updateEngine([{ code: "INVALID_ARGUMENT", message: "This engine has no agent bot." }], { [ENGINE_PATH]: () => theirs, [NOT_MINE_PATH]: () => ({}) });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   assert.deepEqual(facts(nodes), ["Database: agent_db", "Host: 10.0.0.9:6543"]);
   await nodes["confirm-back"].click();
@@ -1009,8 +1111,533 @@ test("No, this isn't mine: the page only tells the engine and says the password 
 test("a refused engine check goes straight to the check", async () => {
   const nodes = fakePage();
   const e = updateEngine([allGood], { [ENGINE_PATH]: () => ({ code: "JOB_UNAVAILABLE", message: "x" }) });
-  startUpdate(change, { fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
+  startUpdate(change, { checkDelayMs: 0, fetchFn: e.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date(), onPick: () => {} });
   await settle();
   await settle();
   assert.deepEqual(shown(nodes), ["u-check"]);
+});
+
+// An install on a database whose BasaltDB install is too old to update:
+// the engine's check answers replace with its data, and the page's words
+// come from that data only (release known, or not).
+const replaceKnown = { guardVersion: 14, floor: 15, release: "0.1.0-alpha", this: "0.2.0-alpha", lines: ["ignored"] };
+const replaceUnknown = { guardVersion: 1, floor: 2, this: "0.1.0-alpha", lines: [] };
+
+test("the replace's first screen says what the engine found, from its data", () => {
+  assert.deepEqual(replaceLines(replaceOf(replaceKnown)), [
+    "It was set up by BasaltDB 0.1.0-alpha (guard version 14).",
+    "BasaltDB 0.2.0-alpha needs guard version 15 or later.",
+    "Setting up removes the old install first: its agents' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
+  ]);
+  assert.deepEqual(replaceLines(replaceOf(replaceUnknown)).slice(0, 2), ["It has guard version 1.", "BasaltDB 0.1.0-alpha needs guard version 2 or later."]);
+  for (const bad of [null, {}, { guardVersion: "1", floor: 2, this: "x" }, { guardVersion: 1, floor: 2 }]) assert.equal(replaceOf(bad), null, JSON.stringify(bad));
+});
+
+// replaceEngine is fakeEngine whose listing and full check say the install
+// replaces replace.
+const replaceEngine = (replace) =>
+  fakeEngine({
+    answer: (path, body) => {
+      if (path !== CHECK_PATH) return null;
+      if (!body.tables) return new Response(JSON.stringify({ ...listing, replace }), { status: 200 });
+      return new Response(JSON.stringify({ database: "app", lines: ["It first removes the old BasaltDB install"], sql: "DROP SCHEMA …", questions: [], notes: [], passkeyNeeded: true, challenge, replace, columns: [] }), { status: 200 });
+    },
+  });
+
+for (const [name, replace, said] of [
+  ["release known", replaceKnown, "It was set up by BasaltDB 0.1.0-alpha (guard version 14)."],
+  ["release unknown", replaceUnknown, "It has guard version 1."],
+]) {
+  test(`a replace, ${name}: its first screen, then the normal steps, then the typed name and one run`, async () => {
+    const nodes = fakePage();
+    const e = replaceEngine(replace);
+    await toTables(nodes, e);
+    assert.equal(screenOf(nodes), "s-replace");
+    assert.equal(nodes["replace-title"].textContent, REPLACE_TITLE);
+    assert.deepEqual(nodes["replace-lines"].children.map((n) => n.textContent).slice(0, 2), [said, replaceLines(replaceOf(replace))[1]]);
+    await nodes["replace-next"].click();
+    assert.equal(screenOf(nodes), "s-tables");
+    await nodes["tables-next"].click();
+    if (screenOf(nodes) === "s-labels") await nodes["labels-next"].click();
+    assert.equal(screenOf(nodes), "s-approve");
+    assert.equal(nodes.approve.textContent, REPLACE_RUN);
+    assert.equal(nodes["ap-replace"].hidden, false);
+    assert.equal(nodes["ap-confirm-name"].textContent, "app");
+    assert.equal(nodes.approve.disabled, true, "the database's name is typed first");
+    nodes["ap-confirm"].value = "ap";
+    nodes["ap-confirm"].fire("input");
+    assert.equal(nodes.approve.disabled, true);
+    nodes["ap-confirm"].value = "app";
+    nodes["ap-confirm"].fire("input");
+    assert.equal(nodes.approve.disabled, false);
+    const checkBody = e.bodies.at(-1).body;
+    await nodes.approve.click();
+    const run = e.bodies.at(-1);
+    assert.equal(run.path, RUN_PATH);
+    assert.deepEqual(run.body, { ...checkBody, challenge, passkey: { credentialId: "aWQ" }, confirmName: "app" });
+  });
+}
+
+test("a replace never runs without the database's name, and an install that replaces nothing sends none", async () => {
+  const e = replaceEngine(replaceUnknown);
+  const i = new Install(e.fetchFn, real);
+  await i.list(ADMIN);
+  await i.check();
+  await assert.rejects(i.run(async () => ({ credentialId: "aWQ" }), "other"), (err) => err.code === "ANSWERS_INVALID");
+  assert.equal(e.bodies.length, 2, "nothing was run");
+
+  const plain = fakeEngine();
+  const p = new Install(plain.fetchFn, real);
+  await p.list(ADMIN);
+  await p.check();
+  await p.run(async () => ({ credentialId: "aWQ" }), "app");
+  assert.equal(plain.bodies.at(-1).body.confirmName, undefined);
+});
+
+test("Check the certificate sends the same string with only its sslmode replaced; a refusal keeps the pasted one", async () => {
+  const supa = "postgresql://postgres" + ":" + "p%40ss@db.abcdefghijklmnopqrst.supabase.co:5432/postgres?sslmode=require&application_name=x";
+  const notChecked = { ...listing, certificate: { kind: "NOT_VERIFIED", provider: "Supabase" } };
+  const verified = { ...listing, certificate: { kind: "PROVIDER", issuer: "Supabase" } };
+  let fail = false;
+  const refusal = { code: "CERTIFICATE_NOT_VERIFIED", message: "The database's TLS certificate could not be verified for its host name." };
+  const e = fakeEngine({
+    answer: (path, body) => {
+      if (body.tables || path !== CHECK_PATH) return null;
+      if (!body.databaseUrl.includes("verify-full")) return new Response(JSON.stringify(notChecked), { status: 200 });
+      return fail ? new Response(JSON.stringify(refusal), { status: 412 }) : new Response(JSON.stringify(verified), { status: 200 });
+    },
+  });
+  const i = new Install(e.fetchFn, real);
+  await i.list(supa);
+  assert.equal(i.sslMode, "require");
+  assert.equal(i.listing.certificate.provider, "Supabase");
+
+  fail = true;
+  await assert.rejects(i.checkCertificate(), (err) => err.code === "CERTIFICATE_NOT_VERIFIED");
+  assert.equal(e.bodies[1].body.databaseUrl, supa.replace("sslmode=require", "sslmode=verify-full"), "only the sslmode changes, the password's encoding too");
+  assert.equal(i.sslMode, "require", "the pasted string stays");
+  assert.equal(i.listing.certificate.kind, "NOT_VERIFIED", "and its listing");
+  await i.check();
+  assert.equal(e.bodies.at(-1).body.databaseUrl, supa, "Continue without checking keeps the pasted sslmode");
+
+  fail = false;
+  await i.checkCertificate();
+  assert.equal(i.listing.certificate.kind, "PROVIDER");
+  await i.check();
+  await i.run(async () => ({}));
+  assert.equal(e.bodies.at(-1).path, RUN_PATH);
+  assert.equal(e.bodies.at(-1).body.databaseUrl, supa.replace("sslmode=require", "sslmode=verify-full"), "the run writes the agent's string with verify-full");
+});
+
+// ---- A pressed button says it is working ----
+
+// working: the button is busy, with its working label and off. rested: it is
+// back as it was.
+const working = (n, label) => {
+  assert.equal(n.getAttribute("aria-busy"), "true");
+  assert.equal(n.textContent, label);
+  assert.equal(n.disabled, true);
+};
+const rested = (n, label) => {
+  assert.notEqual(n.getAttribute("aria-busy"), "true");
+  assert.equal(n.textContent, label);
+  assert.equal(n.disabled, false);
+};
+
+// gated holds every call of fetchFn until released.
+function gated(fetchFn) {
+  let gate = null;
+  const calls = [];
+  return {
+    calls,
+    fetchFn: async (path, init) => {
+      calls.push(path);
+      if (gate) await gate;
+      return fetchFn(path, init);
+    },
+    hold() {
+      let release;
+      gate = new Promise((r) => { release = r; });
+      return () => { gate = null; release(); };
+    },
+  };
+}
+
+const refusedRun = () => fakeEngine({ answer: (path) => (path === RUN_PATH ? new Response(JSON.stringify({ code: "BOOM", message: "The engine said no." }), { status: 500 }) : null) });
+const cancelled = () => Object.assign(new Error("x"), { name: "NotAllowedError" });
+
+async function toApprove(nodes, e, makePasskey) {
+  startReal(real, { checkDelayMs: 0, fetchFn: e.fetchFn, makePasskey });
+  nodes["user-confirm"].checked = true;
+  nodes["user-confirm"].fire("change");
+  nodes["user-next"].click();
+  nodes["paste-url"].value = ADMIN;
+  await submit(nodes["paste-url"]);
+  if (screenOf(nodes) === "s-confirm") await nodes["confirm-go"].click();
+  await nodes["tables-next"].click();
+  await nodes["labels-next"].click();
+  assert.equal(screenOf(nodes), "s-approve");
+}
+
+test("the real install's Continue buttons show a spinner and a working label, and a second press sends nothing", async () => {
+  const nodes = fakePage();
+  const g = gated(fakeEngine().fetchFn);
+  startReal(real, { checkDelayMs: 0, fetchFn: g.fetchFn, makePasskey: async () => ({ credentialId: "aWQ" }) });
+  nodes["user-confirm"].checked = true;
+  nodes["user-confirm"].fire("change");
+  nodes["user-next"].click();
+  nodes["paste-url"].value = ADMIN;
+  let release = g.hold();
+  await submit(nodes["paste-url"]);
+  assert.equal(nodes["paste-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes.reveal.disabled, true, "and so is the eye");
+  nodes["paste-url"].value = ADMIN;
+  await submit(nodes["paste-url"]);
+  assert.equal(g.calls.length, 1, "a second change sends nothing");
+  release();
+  await submit(nodes["paste-url"]);
+  assert.equal(nodes["paste-url"].disabled, false);
+  assert.equal(nodes.reveal.disabled, false);
+  if (screenOf(nodes) === "s-confirm") await nodes["confirm-go"].click();
+
+  nodes["tables-next"].textContent = "Continue";
+  release = g.hold();
+  const before = g.calls.length;
+  const next = nodes["tables-next"].click();
+  working(nodes["tables-next"], "Checking…");
+  await nodes["tables-next"].click();
+  assert.equal(g.calls.length, before + 1, "a second press sends nothing");
+  release();
+  await next;
+  rested(nodes["tables-next"], "Continue");
+});
+
+test("a failed check puts the install's Continue back, with the engine's words shown", async () => {
+  const nodes = fakePage();
+  const refused = gated(async () => new Response(JSON.stringify({ code: "LOGIN_FAILED", message: "The database refused the login." }), { status: 400 }));
+  startReal(real, { checkDelayMs: 0, fetchFn: refused.fetchFn, makePasskey: async () => ({}) });
+  nodes["user-confirm"].checked = true;
+  nodes["user-confirm"].fire("change");
+  nodes["user-next"].click();
+  nodes["paste-url"].value = ADMIN;
+  await submit(nodes["paste-url"]);
+  assert.equal(nodes["paste-url"].disabled, false, "the box comes back");
+  assert.equal(nodes["paste-error"].textContent, "The database refused the login.");
+});
+
+test("the real install's Set up waits for the passkey, then says Setting up…, and a cancelled prompt or a refusal puts the button back", async () => {
+  const nodes = fakePage();
+  const e = fakeEngine();
+  let prompts = 0;
+  let answer;
+  await toApprove(nodes, e, () => {
+    prompts++;
+    return new Promise((resolve, reject) => { answer = { resolve, reject }; });
+  });
+  const label = nodes.approve.textContent;
+  assert.equal(label, "Set up with passkey");
+  const first = nodes.approve.click();
+  working(nodes.approve, "Waiting for your passkey…");
+  await nodes.approve.click();
+  assert.equal(prompts, 1, "a second press opens no second prompt");
+  answer.reject(cancelled());
+  await first;
+  rested(nodes.approve, label);
+  assert.match(nodes["approve-status"].textContent, /cancelled or timed out/);
+
+  const second = nodes.approve.click();
+  working(nodes.approve, "Waiting for your passkey…");
+  answer.resolve({ credentialId: "aWQ" });
+  await second;
+  rested(nodes.approve, label);
+  assert.equal(nodes.done.hidden, false);
+
+  const nodes2 = fakePage();
+  await toApprove(nodes2, refusedRun(), async () => ({ credentialId: "aWQ" }));
+  await nodes2.approve.click();
+  assert.equal(nodes2["approve-status"].textContent, "The engine said no.");
+  rested(nodes2.approve, "Set up with passkey");
+});
+
+test("the demo, update and removal page's Check and Set up buttons show their working labels, and a cancelled prompt puts them back", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = ADMIN;
+  const check = { database: "app", lines: ["a line"], notes: [], sql: "SELECT 1", passkeyNeeded: true, challenge };
+  const g = gated(async (path) => new Response(JSON.stringify(path === CHECK_PATH ? check : { code: "BOOM", message: "The engine said no." }), { status: path === CHECK_PATH ? 200 : 500 }));
+  let prompt;
+  const demo = { job: "INSTALL", agent: "demo_bot", osUser: "alice", demo: true };
+  await startJob(demo, "", { checkDelayMs: 0, fetchFn: g.fetchFn, makePasskey: () => new Promise((resolve, reject) => { prompt = { resolve, reject }; }) });
+  nodes["confirm-os-user"].checked = true;
+  nodes["confirm-os-user"].fire("change");
+  const release = g.hold();
+  await submit(nodes["database-url"]);
+  assert.equal(g.calls.length, 1, "the string is checked by itself");
+  assert.equal(nodes["database-url"].disabled, true, "the box is locked while the check runs");
+  assert.equal(nodes["admin-reveal"].disabled, true, "and so is the eye");
+  release();
+  await settle();
+  assert.equal(nodes["database-url"].disabled, false);
+  assert.equal(nodes.review.hidden, false);
+  assert.equal(nodes.review.hidden, false);
+  assert.equal(nodes["run-passkey-note"].hidden, false, "the demo's button asks for a passkey, so the footnote shows");
+  assert.equal(nodes["admin-hint"].textContent, "Used once, on this computer, to set up the database. It is never stored, and the agent never sees it.");
+
+  nodes.run.textContent = "Set up";
+  const run = nodes.run.click();
+  working(nodes.run, "Waiting for your passkey…");
+  await nodes.run.click();
+  prompt.reject(cancelled());
+  await run;
+  rested(nodes.run, "Set up");
+  assert.match(nodes.status.textContent, /cancelled or timed out/);
+  for (const id of ["database-url", "admin-reveal", "confirm-os-user", "confirm-replace"]) assert.equal(nodes[id].disabled, false, `${id} comes back after the refusal`);
+
+  const again = nodes.run.click();
+  working(nodes.run, "Waiting for your passkey…");
+  for (const id of ["database-url", "admin-reveal", "confirm-os-user", "confirm-replace"]) assert.equal(nodes[id].disabled, true, `${id} is off while the run works`);
+  const sent = g.calls.length;
+  assert.equal((await submit(nodes["database-url"]), g.calls.length), sent, "the string sends nothing mid-run");
+  prompt.resolve({ credentialId: "aWQ" });
+  await settle();
+  await again;
+  rested(nodes.run, "Set up");
+});
+
+test("the Update check's fix, paste and confirm buttons show their working labels and come back, with the refusal shown", async () => {
+  const nodes = fakePage();
+  const store = new Map();
+  globalThis.localStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) };
+  const e = updateEngine([needs, allGood], {
+    TRUST: (path, body) => {
+      if (!body.trustRoot) return { code: "CERTIFICATE_NOT_VERIFIED", message: "x", trustRoot: ROOT, pinned: FP };
+      return path === RUN_PATH ? { code: "BOOM", message: "The engine said no." } : { database: "shop_db", lines: [], sql: "" };
+    },
+  });
+  const g = gated(e.fetchFn);
+  startUpdate(change, { checkDelayMs: 0, fetchFn: g.fetchFn, origin: ORIGIN, makePasskey: async () => ({}), pkc: null, now: () => new Date("2026-11-22T12:00:00Z"), onPick: () => {} });
+  await settle();
+  const fix = find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n.textContent === "Check");
+  const peer = find(nodes["u-rows"], (n) => n.tagName === "BUTTON" && n !== fix) ?? nodes["u-pick"];
+  const press = fix.click();
+  working(fix, "Checking the certificate…");
+  if (peer !== nodes["u-pick"]) assert.equal(peer.disabled, true, "another fix is off while this one works");
+  await press;
+  rested(fix, "Check");
+  if (peer !== nodes["u-pick"]) assert.equal(peer.disabled, false, "and back after it");
+  assert.deepEqual(shown(nodes), ["s-paste"]);
+
+  nodes["paste-url"].value = ADMIN;
+  let release = g.hold();
+  await submit(nodes["paste-url"]);
+  assert.equal(nodes["paste-url"].disabled, true, "the box is locked while the check runs");
+  const before = g.calls.length;
+  nodes["paste-url"].value = ADMIN;
+  await submit(nodes["paste-url"]);
+  assert.equal(g.calls.length, before, "a second change sends nothing");
+  release();
+  await settle();
+  assert.equal(nodes["paste-url"].disabled, false);
+  assert.deepEqual(shown(nodes), ["s-confirm"]);
+
+  const yes = nodes["confirm-go"].textContent;
+  release = g.hold();
+  const trust = nodes["confirm-go"].click();
+  working(nodes["confirm-go"], "Updating…");
+  release();
+  await trust;
+  rested(nodes["confirm-go"], yes);
+  assert.equal(nodes["confirm-error"].textContent, "The engine said no.");
+  delete globalThis.localStorage;
+});
+
+test("a string changed while an older check runs is not sent until Check is pressed again, and the older answer or refusal is dropped", async () => {
+  for (const older of ["answer", "refusal"]) {
+    const nodes = fakePage();
+    nodes["database-url"].value = "";
+    let releaseA;
+    const heldA = new Promise((r) => { releaseA = r; });
+    const checks = [];
+    const fetchFn = async (path, init) => {
+      const body = JSON.parse(init.body);
+      if (path === CHECK_PATH && !body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+      checks.push(body.databaseUrl);
+      if (body.databaseUrl === "postgres://u@a") {
+        await heldA;
+        if (older === "refusal") return new Response(JSON.stringify({ code: "LOGIN_FAILED", message: "A was refused." }), { status: 409 });
+        return new Response(JSON.stringify({ database: "a_db", host: "a:5432", lines: [], notes: [], sql: "", passkeyNeeded: false }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ database: "b_db", host: "b:5432", lines: [], notes: [], sql: "", passkeyNeeded: false }), { status: 200 });
+    };
+    await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
+    const tick = () => new Promise((r) => setTimeout(r, 1));
+    nodes["database-url"].value = "postgres://u@a";
+    nodes["database-url"].fire("paste");
+    nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
+    for (let n = 0; n < 5 && checks.length < 1; n++) await tick();
+    nodes["database-url"].value = "postgres://u@b";
+    nodes["database-url"].fire("paste");
+    nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
+    for (let n = 0; n < 5; n++) await tick();
+    assert.deepEqual(checks, ["postgres://u@a"], `${older}: B waits while A runs`);
+    releaseA();
+    for (let n = 0; n < 5; n++) await tick();
+    assert.equal(nodes.review.hidden, true, `${older}: A's late answer is dropped`);
+    await nodes.check.click();
+    for (let n = 0; n < 5 && nodes.review.hidden; n++) await tick();
+    assert.deepEqual(checks, ["postgres://u@a", "postgres://u@b"], `${older}: Check sends B`);
+    assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432");
+    assert.equal(nodes.run.textContent, "Remove BasaltDB from b_db on b:5432", `${older}: A's late answer is dropped`);
+    assert.equal(nodes["remove-target"].textContent, "It opens b_db on b:5432.");
+    assert.doesNotMatch(nodes.status.textContent, /A was refused/, `${older}: A's refusal is not shown against B`);
+  }
+});
+
+test("a check left stale by a cleared box gives the Update and Remove choices back", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = "";
+  let release;
+  const held = new Promise((r) => { release = r; });
+  const fetchFn = async (path, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+    await held;
+    return new Response(JSON.stringify({ database: "a_db", host: "a:5432", lines: [], notes: [], sql: "", passkeyNeeded: false }), { status: 200 });
+  };
+  await startJob({ job: "CHANGE", agent: "bot", osUser: "alice", demo: false }, "REMOVE", { fetchFn, checkDelayMs: 0 });
+  const tick = () => new Promise((r) => setTimeout(r, 1));
+  nodes["database-url"].value = "postgres://u@a";
+  nodes["database-url"].fire("paste");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
+  for (let n = 0; n < 5 && !nodes["choice-update"].disabled; n++) await tick();
+  assert.equal(nodes["choice-update"].disabled, true, "locked while the check runs");
+  nodes["database-url"].value = "";
+  nodes["database-url"].fire("paste");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
+  release();
+  for (let n = 0; n < 5 && nodes["choice-update"].disabled; n++) await tick();
+  assert.equal(nodes["choice-update"].disabled, false);
+  assert.equal(nodes["choice-remove"].disabled, false);
+  assert.equal(nodes.review.hidden, true, "the stale answer is dropped");
+});
+
+test("a removal is one press: Removing BasaltDB… on the button, no name sent, then the checklist ticks this computer once the engine stops", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = ADMIN;
+  const check = { database: "app", host: "db.example.com:5432", lines: ["a line"], notes: [], sql: "DROP SCHEMA IF EXISTS basalt_meta CASCADE", passkeyNeeded: false };
+  let engineUp = true;
+  const runs = [];
+  const g = gated(async (path, init) => {
+    if (path === HEALTHZ_PATH) {
+      if (engineUp) return new Response("ok", { status: 200 });
+      throw new TypeError("Failed to fetch");
+    }
+    const body = JSON.parse(init.body);
+    if (path === CHECK_PATH && !body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+    if (path === CHECK_PATH) return new Response(JSON.stringify(check), { status: 200 });
+    runs.push(body);
+    engineUp = false;
+    return new Response(JSON.stringify({ agent: "bot", lines: [], warnings: [], passkeys: [], mcpCommand: "", engineRemoved: true, engineRemoving: true }), { status: 200 });
+  });
+  nodes["database-url"].value = "";
+  await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn: g.fetchFn, checkDelayMs: 0 });
+  assert.equal(nodes["remove-note"].hidden, false);
+  assert.equal(nodes["admin-hint"].textContent, "Used once, on this computer, to remove BasaltDB from the database. It is never stored, and the agent never sees it.", "the box hint names the removal, not a setup");
+  assert.equal(nodes["os-user-panel"].hidden, true, "no OS-user question on a removal");
+  assert.equal(nodes.check.disabled, true, "Check is off until the string parses");
+  nodes["database-url"].value = ADMIN;
+  nodes["database-url"].fire("paste");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
+  for (let n = 0; n < 5 && nodes.review.hidden; n++) await new Promise((r) => setTimeout(r, 1));
+  assert.equal(nodes.review.hidden, false, "pasting the string checked it");
+  assert.equal(nodes["remove-target"].textContent, "It opens app on db.example.com:5432.");
+  assert.equal(nodes.run.textContent, "Remove BasaltDB from app on db.example.com:5432");
+  assert.equal(nodes.run.disabled, false, "no name to type: the admin string is the confirmation");
+  assert.equal(nodes["run-passkey-note"].hidden, true, "no passkey footnote under Remove: it asks for no passkey");
+  const release = g.hold();
+  const press = nodes.run.click();
+  working(nodes.run, "Removing BasaltDB…");
+  await nodes.run.click();
+  release();
+  await press;
+  assert.equal(runs.length, 1, "a second press sends nothing");
+  assert.equal(runs[0].confirmName, undefined, "no typed name is sent");
+  for (let n = 0; n < 5 && nodes["done-title"].textContent !== "BasaltDB is removed"; n++) await settle();
+  assert.equal(nodes["done-title"].textContent, "BasaltDB is removed");
+  assert.deepEqual(nodes["removal-steps"].children.map((c) => c.textContent), removalSteps("app", "removed"));
+});
+
+test("a removal check that is due is dropped when Remove is pressed", async () => {
+  const nodes = fakePage();
+  const check = { database: "app", host: "db.example.com:5432", lines: ["a line"], notes: [], sql: "SELECT 1", passkeyNeeded: false };
+  let checks = 0;
+  const g = gated(async (path) => {
+    if (path === HEALTHZ_PATH) throw new TypeError("Failed to fetch");
+    if (path === CHECK_PATH) {
+      checks++;
+      return new Response(JSON.stringify(check), { status: 200 });
+    }
+    return new Response(JSON.stringify({ agent: "bot", lines: [], warnings: [], passkeys: [], mcpCommand: "", engineRemoved: false, engineRemoving: false }), { status: 200 });
+  });
+  await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn: g.fetchFn, checkDelayMs: 0 });
+  nodes["database-url"].value = ADMIN;
+  nodes["database-url"].fire("paste");
+  nodes["database-url"].fire("input", { inputType: "insertFromPaste" });
+  for (let n = 0; n < 5 && nodes.review.hidden; n++) await new Promise((r) => setTimeout(r, 1));
+  const before = checks;
+  assert.ok(before >= 1);
+  const release = g.hold();
+  const press = nodes.run.click();
+  assert.equal(nodes["database-url"].disabled, true);
+  release();
+  await press;
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(checks, before, "no check starts under the run");
+});
+
+test("typing the admin string sends nothing until Check is pressed, and a refused string is not sent again by itself", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = "";
+  const calls = [];
+  const fetchFn = async (path, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+    calls.push(body.databaseUrl);
+    return new Response(JSON.stringify({ code: "LOGIN_FAILED", message: "The database refused the login." }), { status: 400 });
+  };
+  await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
+  const tick = () => new Promise((r) => setTimeout(r, 10));
+  nodes["database-url"].value = "postgres://u@";
+  nodes["database-url"].fire("input");
+  assert.equal(nodes.check.disabled, true, "Check is off for a partial string");
+  nodes["database-url"].value = "postgres://u@db.example.com/app";
+  nodes["database-url"].fire("input");
+  assert.equal(nodes.check.disabled, false, "Check is on once the string parses");
+  await tick();
+  assert.deepEqual(calls, [], "typing sends nothing, however long the pause");
+  await nodes.check.click();
+  assert.equal(calls.length, 1);
+  assert.match(nodes.status.textContent, /refused the login/);
+  await tick();
+  nodes["database-url"].fire("blur");
+  await tick();
+  assert.equal(calls.length, 1, "a refused string is not sent again by itself");
+  assert.equal(nodes.review.hidden, true, "the next step stays off");
+  await nodes.check.click();
+  assert.equal(calls.length, 2, "Check sends it again");
+});
+
+test("the engine busy with another setup keeps the string and says to press Check again", async () => {
+  const nodes = fakePage();
+  nodes["database-url"].value = "";
+  const fetchFn = async (path, init) => {
+    const body = JSON.parse(init.body);
+    if (!body.databaseUrl) return new Response(JSON.stringify({ code: "CONNECTION_STRING_REFUSED", message: "x" }), { status: 400 });
+    return new Response(JSON.stringify({ code: "BUSY", message: "busy" }), { status: 409 });
+  };
+  await startJob({ job: "REMOVE", agent: "bot", osUser: "alice", demo: false }, "", { fetchFn, checkDelayMs: 0 });
+  nodes["database-url"].value = "postgres://u@db.example.com/app";
+  nodes["database-url"].fire("input");
+  await nodes.check.click();
+  assert.equal(nodes.status.textContent, "Another setup is running. Wait for it to finish, then press Check.");
+  assert.equal(nodes["database-url"].value, "postgres://u@db.example.com/app", "the string is kept");
 });

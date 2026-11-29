@@ -61,7 +61,7 @@ func requireApprovalReceipt(t *testing.T, env agentEnv, r channel.Receipt, id st
 	require.Equal(t, channel.ReceiptApproved, r.Status)
 	require.Equal(t, fmt.Sprintf("Update %d rows in public.leads", rows), r.Headline)
 	require.Equal(t, postgresBinding(t, env, id).RowsHash, r.RowsHash, "the rows the passkey signed, from Postgres")
-	require.Equal(t, "bot", r.Agent)
+	require.Equal(t, "agent:bot", r.Agent)
 	require.Equal(t, env.keys.EngineID(), r.EngineID)
 	require.Empty(t, r.ChangeID)
 }
@@ -143,7 +143,7 @@ func TestApprovalWithoutReceiptOnKeyError(t *testing.T) {
 	require.Equal(t, "closed", leadStatus(t, d, 21), "the approval applies all the same")
 	require.NotContains(t, body, "receipt")
 	require.Equal(t, "KEY_ERROR", body["noReceipt"])
-	require.Equal(t, "No receipt: the engine's key file is refused (Basalt's status reports KEY_ERROR), so nothing confirms what was signed.", body["personMessage"])
+	require.Equal(t, "No receipt: the engine's key file is refused (BasaltDB's status reports KEY_ERROR), so nothing confirms what was signed.", body["personMessage"])
 }
 
 func requireRevertReceipt(t *testing.T, env agentEnv, r channel.Receipt, id, changeID string) {
@@ -157,13 +157,13 @@ func requireRevertReceipt(t *testing.T, env agentEnv, r channel.Receipt, id, cha
 	require.Equal(t, channel.ReceiptApplied, r.Status)
 	require.Equal(t, b.RowsHash, r.RowsHash, "the rows the passkey signed, from Postgres")
 	require.True(t, strings.HasPrefix(r.Headline, "Revert of run "), r.Headline)
-	require.Equal(t, "bot", r.Agent)
+	require.Equal(t, "agent:bot", r.Agent)
 	require.Equal(t, env.keys.EngineID(), r.EngineID)
 	require.Equal(t, changeID, r.ChangeID)
 }
 
 // After a revert is relayed, the page's answer and request_revert's result
-// carry a receipt from Postgres's record, with the revert's change.
+// carry a receipt from the store's record, with the revert's change.
 func TestRevertReceipt(t *testing.T) {
 	t.Parallel()
 	d := guardtest.New(t).WithDemo(t)

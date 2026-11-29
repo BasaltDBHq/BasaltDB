@@ -56,9 +56,10 @@
           "APPLYING",
           "APPLIED",
           "EXPIRED",
-          "REJECTED"
+          "REJECTED",
+          "WITHDRAWN"
         ],
-        "description": "PENDING until the person signs; APPLYING while lines are pending; APPLIED when none is; EXPIRED when not signed within 1 hour or not finished within 24 hours of the signature. REJECTED when the person rejected it on the signing page; nothing was reverted, and you do not request it again unless the person asks."
+        "description": "PENDING until the person signs; APPLYING while lines are pending; APPLIED when none is; EXPIRED when not signed within 1 hour or not finished within 24 hours of the signature. REJECTED when the person rejected it on the signing page; nothing was reverted, and you do not request it again unless the person asks. WITHDRAWN when you withdrew it with withdraw before the person signed; nothing was reverted."
       },
       "scope": {
         "type": "string",
@@ -144,7 +145,7 @@
               "type": "string",
               "enum": [
                 "CHANGED_AFTER",
-                "ROW_GONE",
+                "TARGET_GONE",
                 "KEY_TAKEN",
                 "ALREADY_REVERTED",
                 "VALUES_PRUNED",
@@ -154,7 +155,7 @@
               ],
               "description": "Why the line was skipped. Set on SKIPPED only."
             },
-            "sqlState": {
+            "storeCode": {
               "type": "string",
               "description": "Set on CONSTRAINT conflicts only."
             },
@@ -172,7 +173,7 @@
       "revertUrl": {
         "type": "string",
         "format": "uri",
-        "description": "Only while PENDING and not widened: the revert page, the short link http://localhost:<port>/reverts/<revertId>#s=<secret> when the engine serves the local pages (newly issued by this call; the earlier one stops working), else <base>/reverts/<revertId>#1.<request>. When that long link is over the link budget: the hash link <base>/reverts/<revertId>#h=<h>, with requestFile beside it."
+        "description": "Only while PENDING and not widened: the revert page, the short link http://localhost:<port>/reverts/<revertId>#s=<secret> when the engine serves the local pages (newly issued by this call; the earlier one stops working), else <base>/reverts/<revertId>#2.<request>. When that long link is over the link budget: the hash link <base>/reverts/<revertId>#h=<h>, with requestFile beside it."
       },
       "requestFile": {
         "$ref": "../links/request-file.schema.json",
@@ -203,11 +204,11 @@
       "revertLine": {
         "type": "object",
         "additionalProperties": false,
-        "description": "The signed revert line as an object (CONTRACT.md, Revert); the fields are those of preview_revert items.",
+        "description": "The signed revert line as an object (CONTRACT.md, Revert); the fields are those of preview_revert items: the signed line's store.code is a flat storeCode.",
         "required": [
           "action",
           "op",
-          "table",
+          "resource",
           "cascaded",
           "changeIds"
         ],
@@ -227,7 +228,7 @@
               "DELETE"
             ]
           },
-          "table": {
+          "resource": {
             "type": "string"
           },
           "key": {
@@ -249,7 +250,7 @@
             "type": "string",
             "enum": [
               "CHANGED_AFTER",
-              "ROW_GONE",
+              "TARGET_GONE",
               "KEY_TAKEN",
               "ALREADY_REVERTED",
               "VALUES_PRUNED",
@@ -258,7 +259,7 @@
               "CONSTRAINT"
             ]
           },
-          "sqlState": {
+          "storeCode": {
             "type": "string"
           },
           "cascaded": {

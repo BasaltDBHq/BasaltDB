@@ -21,7 +21,9 @@ Tags are semver with a leading `v`. Release tags **MUST** start with `v` (e.g. `
 
 A release candidate is not a version of its own: `v1.0.0-rc.1` is the candidate for `v1.0.0`, and `v0.1.0-alpha-rc.1` the candidate for `v0.1.0-alpha`. The release tag (alpha, beta or stable, "the release" below) and its candidates sit on the same commit.
 
-`go install …@latest` **ignores prereleases**. Once a release exists, pin its tag, for example `@v0.1.0-alpha`. `install.sh` with no argument (`latest`) includes prereleases but never a release candidate; GitHub `/releases/latest` includes neither.
+In Go module order a candidate sorts **above** its release (`v0.1.0-alpha-rc.1` > `v0.1.0-alpha`), so `go.mod` retracts the candidates (`retract [v0.1.0-alpha-rc.1, v0.1.0-alpha-rc.99]`) and `go install …@latest` picks the release once it exists. A new release line adds its own candidates' range to that `retract`. Pin a release tag when you can, for example `@v0.1.0-alpha`. `install.sh` with no argument (`latest`) includes prereleases but never a release candidate; GitHub `/releases/latest` includes neither.
+
+The deb and apk versions of a candidate (`0.1.0~alpha-rc.10`, `0.1.0_alpha-rc.10`) also sort above the release's. Candidates are draft releases that only maintainers see, so only a tester can have one installed: remove it (`apt remove basaltdb`, `apk del basaltdb`) before installing the release, since the package manager will not treat the release as an upgrade.
 
 ## How to cut a release
 
@@ -29,7 +31,7 @@ A release is two pushes on the same commit: a release candidate, which is built 
 
 On a machine with push access, after `master` is the commit you want:
 
-1. Run `make check-provider-roots`. It downloads each built-in trust profile's `source` (Supabase's and Amazon RDS's published roots) and compares each with the file the binary embeds. It needs the network and is not part of CI. When it fails, check that the provider only added roots, replace the file under `pkg/trustprofile/profiles/`, update its `sha256` in the profile and its pin in `pkg/trustprofile/builtin_test.go`, and merge that first.
+1. Run `make check-provider-roots`. It downloads each built-in trust profile's `source` (Supabase's and Amazon RDS's published roots) and compares each with the file the binary embeds. It needs the network and is not part of CI. When it fails, check that the provider only added roots, replace the file under `internal/core/trustprofile/profiles/`, update its `sha256` in the profile and its pin in `internal/core/trustprofile/builtin_test.go`, and merge that first.
 2. Make sure `CHANGELOG.md` on that commit has a `## [<version>] - <date>` section for the release (the tag without its `v`, for example `## [0.1.0-alpha] - 2026-11-24`). Its body becomes the release notes; the candidate fails at once without it.
 3. Push the release candidate:
 
@@ -164,8 +166,17 @@ A release tag publishes the GitHub Release (binaries, packages, `SHA256SUMS`, `p
 
 | Channel | Variable | Secret it needs | Notes |
 |---------|----------|-----------------|-------|
-| Homebrew | `PUBLISH_HOMEBREW` | `HOMEBREW_TAP_GITHUB_TOKEN_BASALTDB` (write access to the tap) | Tap defaults to `BasaltDBHq/homebrew-tap`; override with the variables `HOMEBREW_TAP_OWNER` / `HOMEBREW_TAP_NAME`. Install: `brew install basaltdbhq/tap/basaltdb`. |
+| Homebrew | `PUBLISH_HOMEBREW` | `HOMEBREW_TAP_GITHUB_TOKEN_BASALTDB` (write access to the tap) | Tap defaults to `BasaltDBHq/homebrew-tap`; override with the variables `HOMEBREW_TAP_OWNER` / `HOMEBREW_TAP_NAME`. Install: `brew install basaltdbhq/tap/basaltdb`. The release publishes a cask (`Casks/basaltdb.rb`), not a formula. |
 | npm | `PUBLISH_NPM` | `NPM_TOKEN` | Scope `@basaltdb`, owned by the personal npm account `basaltdb` (unscoped `basaltdb` is a different product). Publishes `@basaltdb/cli` and `@basaltdb/{linux-x64,linux-arm64,darwin-x64,darwin-arm64}` with `--access public`. Prereleases use the dist-tag `alpha`/`beta`/`rc`, not `latest`. |
 | MCP registry | `PUBLISH_MCP_REGISTRY` | `MCP_REGISTRY_TOKEN` | `server.json` name and npm `mcpName` are `io.github.basaltdbhq/basaltdb`. Runs after the npm job when npm is on, and alone when npm is off; the registry entry points at the npm package, so that package must already exist. |
 
-With `PUBLISH_NPM` or `PUBLISH_MCP_REGISTRY` on but its secret empty, the script exits 0 and publishes nothing. With `PUBLISH_HOMEBREW` on but no tap token, the release job fails at the formula upload.
+With `PUBLISH_NPM` or `PUBLISH_MCP_REGISTRY` on but its secret empty, the script exits 0 and publishes nothing. With `PUBLISH_HOMEBREW` on but no tap token, the release job fails at the cask upload.
+
+### Moving the tap from the formula to the cask
+
+Releases before 0.1.0-alpha published `Formula/basaltdb.rb`; the release now publishes `Casks/basaltdb.rb`. Once, right after the first release that publishes the cask, commit to the tap in one commit:
+
+- delete `Formula/basaltdb.rb`;
+- add `tap_migrations.json` at the tap's root: `{ "basaltdb": "basaltdb" }`.
+
+Do it after the cask is in the tap, not before: Homebrew moves an installed formula to a cask only when the cask exists. While both are in the tap, `brew install basaltdbhq/tap/basaltdb` still installs the old formula. On the next `brew update`, a person with the formula installed gets the cask, or, when they have not trusted the tap, the `brew trust` and `brew install --cask` commands to run.

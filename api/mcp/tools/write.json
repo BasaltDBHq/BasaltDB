@@ -115,7 +115,7 @@
       },
       "personMessage": {
         "type": "string",
-        "description": "with approvalId, the receipt line to show the person verbatim (CONTRACT.md, Vault channel, Receipts): what the person approved, as Postgres records it, or why there is no receipt. Absent on a write that was not held."
+        "description": "with approvalId, the receipt line to show the person verbatim (CONTRACT.md, Vault channel, Receipts): what the person approved, as the store records it, or why there is no receipt. Absent on a write that was not held."
       },
       "links": {
         "type": "array",
@@ -127,7 +127,7 @@
         "type": "string",
         "maxLength": 4096,
         "pattern": "^basalt-receipt\\.1\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$",
-        "description": "with approvalId, the engine-signed receipt basalt-receipt.1.<payload>.<sig> of the approval this write applied (api/mcp/vault/receipt.schema.json), built from Postgres's record of it. Absent with noReceipt."
+        "description": "with approvalId, the engine-signed receipt basalt-receipt.1.<payload>.<sig> of the approval this write applied (api/mcp/vault/receipt.schema.json), built from the store's record of it. Absent with noReceipt."
       },
       "noReceipt": {
         "type": "string",
@@ -150,7 +150,7 @@
     "QUERY_TIMEOUT",
     "PERMISSION_DENIED",
     "NOT_FOUND",
-    "SQL_ERROR",
+    "STORE_ERROR",
     "UNAVAILABLE",
     "INTERNAL"
   ]

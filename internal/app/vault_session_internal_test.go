@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval/approvaltest"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
@@ -30,6 +29,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	linksvc "github.com/basaltdbhq/basaltdb/internal/links"
 	"github.com/basaltdbhq/basaltdb/internal/platform/pageserver"
@@ -105,8 +105,8 @@ func (a *heldAgent) RevealRevert(context.Context, uuid.UUID, string, linksvc.Rev
 	return approval.RevealAnswer{}, linksvc.ErrNotThisAgent
 }
 
-func (a *heldAgent) RelayRevert(context.Context, revert.Response) (action.AppliedRevert, linksvc.Receipt, error) {
-	return action.AppliedRevert{}, linksvc.Receipt{}, linksvc.ErrNotThisAgent
+func (a *heldAgent) RelayRevert(context.Context, revert.Response) (revertstore.AppliedRevert, linksvc.Receipt, error) {
+	return revertstore.AppliedRevert{}, linksvc.Receipt{}, linksvc.ErrNotThisAgent
 }
 
 func (a *heldAgent) CheckLink(id uuid.UUID, secret string) bool { return a.secrets.Check(id, secret) }
@@ -118,10 +118,10 @@ func (a *heldAgent) PageFailure(err error) *toolresult.ToolError { return AgentE
 const intentMarker = "raise-the-price-of-every-lead"
 
 func heldBinding(id uuid.UUID, lines []string) string {
-	return fmt.Sprintf(`{"kind":"APPROVE","approvalId":%q,"database":"app","agent":"demo_bot","runId":%q,"taskId":null,`+
-		`"intent":%q,"statement":"UPDATE leads SET price = price * 2","params":[],"assignedColumns":["price"],`+
-		`"rows":1,"rowsHash":%q,"expiresAt":"2026-11-13T09:00:00Z"}`,
-		id, uuid.Must(uuid.NewV7()), intentMarker, approval.RowsHash(lines))
+	return fmt.Sprintf(`{"kind": "APPROVE", "rows": 1, "agent": "agent:demo_bot", "runId": %q, "store": {"kind": "POSTGRES", "name": "app"}, `+
+		`"intent": %q, "taskId": null, "request": {"kind": "SQL", "params": [], "statement": "UPDATE leads SET price = price * 2"}, `+
+		`"rowsHash": %q, "expiresAt": "2026-11-13T09:00:00.000000Z", "approvalId": %q, "assignedFields": ["price"]}`,
+		uuid.Must(uuid.NewV7()), intentMarker, approval.RowsHash(lines), id)
 }
 
 // wire records every message that crosses the fake Vault: session bytes
@@ -171,7 +171,7 @@ func newVaultSessionWith(t *testing.T, w *wire, opts vaulttest.Options) *vaultSe
 	person, err := passkeytest.New(passkey.Production)
 	require.NoError(t, err)
 	id := uuid.Must(uuid.NewV7())
-	lines := []string{`{"op":"UPDATE","table":"public.leads","cascaded":false}`}
+	lines := []string{`{"op": "UPDATE", "shape": "RECORD", "store": {"kind": "POSTGRES", "verb": "UPDATE"}, "cascaded": false, "resource": "public.leads"}`}
 	store := links.NewSecrets(time.Now, rand.Reader)
 	held := &heldAgent{
 		secrets: store, id: id, binding: heldBinding(id, lines), lines: lines, cred: person.Credential(),
@@ -242,7 +242,7 @@ func (s *vaultSession) approvalPath() string { return "/api/v1/approvals/" + s.a
 // over the binding the page was shown.
 func signed(t *testing.T, signer *passkeytest.Authenticator, req approval.Request) string {
 	t.Helper()
-	as, err := signer.Sign(approval.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
+	as, err := signer.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	body, err := json.Marshal(approvaltest.NewResponse(req.ApprovalID, as))
 	require.NoError(t, err)

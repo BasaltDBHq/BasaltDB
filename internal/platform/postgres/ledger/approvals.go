@@ -11,9 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/approvalstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
 )
 
 // Approval statuses (basalt_meta.agent_approvals).
@@ -22,6 +24,9 @@ const (
 	ApprovalApproved = "APPROVED"
 	ApprovalApplied  = "APPLIED"
 	ApprovalExpired  = "EXPIRED"
+	// ApprovalWithdrawn is a held write the agent withdrew (basalt_meta
+	// version 15): nothing was written.
+	ApprovalWithdrawn = "WITHDRAWN"
 )
 
 // ErrApprovalNotFound is an approval id that is not one of the calling
@@ -35,10 +40,14 @@ var ApprovalSortSpec = ChangeSortSpec
 // colApprovalID is the approval id column of basalt_meta.agent_approvals.
 const colApprovalID = "approval_id"
 
+// requestKind is the held request's family, as the binding names it
+// (request.kind); empty once the binding is pruned.
+const requestKind = "coalesce(binding_text::jsonb #>> '{request,kind}', '') AS request_kind"
+
 func approvalSelect(ctx context.Context) sq.SelectBuilder {
-	return withRequest(ctx, psql.Select(colApprovalID, colRunID, "task_id", "intent", "coalesce(statement, '') AS statement", "params",
+	return withRequest(ctx, sqlport.Builder.Select(colApprovalID, colRunID, "task_id", "intent", requestKind, "coalesce(statement, '') AS statement", "params",
 		"assigned_columns", "rows", "status", "created_at", "expires_at", "approved_at",
-		"coalesce(binding_text, '') AS binding_text").
+		"coalesce(binding_text, '') AS binding_text", "withdrawn_at", "coalesce(withdraw_reason, '') AS withdraw_reason").
 		From("basalt_meta.agent_approvals"))
 }
 
@@ -50,8 +59,8 @@ func scanApproval(row pgx.CollectableRow) (action.Approval, error) {
 
 func approvalDest(a *action.Approval) []any {
 	return []any{
-		&a.ID, &a.RunID, &a.TaskID, &a.Intent, &a.Statement, &a.Params, &a.Assigned, &a.Rows, &a.Status,
-		&a.CreatedAt, &a.ExpiresAt, &a.ApprovedAt, &a.BindingText, &a.Lines, &a.LinesLeftOut, &a.LinesCost,
+		&a.ID, &a.RunID, &a.TaskID, &a.Intent, &a.Request.Kind, &a.Request.Text, &a.Request.Params, &a.Assigned, &a.Rows, &a.Status,
+		&a.CreatedAt, &a.ExpiresAt, &a.ApprovedAt, &a.BindingText, &a.WithdrawnAt, &a.WithdrawReason, &a.Lines, &a.LinesLeftOut, &a.LinesCost,
 	}
 }
 
@@ -74,9 +83,9 @@ func markedApprovals(page string, desc bool, limit int) string {
 	if desc {
 		order += descending
 	}
-	return markedPage(page, colApprovalID, order, limit, "p.approval_id", "p.run_id", "p.task_id", "p.intent", markedStatement,
+	return markedPage(page, colApprovalID, order, limit, "p.approval_id", "p.run_id", "p.task_id", "p.intent", "p.request_kind", markedStatement,
 		markedParams, "p.assigned_columns", "p.rows", "p.status", "p.created_at", "p.expires_at", "p.approved_at",
-		pageOnly("p.binding_text", "''"), pageOnly("p.lines", "'{}'::text[]"), "p.lines_left_out", "p.lines_cost", markedLarge)
+		pageOnly("p.binding_text", "''"), "p.withdrawn_at", "p.withdraw_reason", pageOnly("p.lines", "'{}'::text[]"), "p.lines_left_out", "p.lines_cost", markedLarge)
 }
 
 // FindApproval returns one of the calling agent's approvals.
@@ -100,7 +109,7 @@ func FindApproval(ctx context.Context, q guard.Querier, id uuid.UUID) (action.Ap
 // are waiting for the person (PENDING) or approved and not yet applied
 // (APPROVED). Only list_pending reads it: a statement or params too large
 // for the agent is left out and named in LargeValues.
-func ListOpenApprovals(ctx context.Context, q guard.Querier, p action.ApprovalListParams) (pagination.Page[action.Approval], error) {
+func ListOpenApprovals(ctx context.Context, q guard.Querier, p approvalstore.ApprovalListParams) (pagination.Page[action.Approval], error) {
 	switch p.Status {
 	case "", ApprovalPending, ApprovalApproved:
 	default:
@@ -134,19 +143,9 @@ type Passkey struct {
 	LastUsedAt *time.Time
 }
 
-// Unused reports whether no approval or revert was signed with the passkey
-// for PasskeyUnusedAfter (counted from registration when never used).
-func (k Passkey) Unused(now time.Time) bool {
-	last := k.CreatedAt
-	if k.LastUsedAt != nil {
-		last = *k.LastUsedAt
-	}
-	return now.Sub(last) >= PasskeyUnusedAfter
-}
-
 // ListPasskeys returns the active passkeys (at most 100), oldest first.
 func ListPasskeys(ctx context.Context, q guard.Querier) ([]Passkey, error) {
-	sql, args, err := psql.Select("credential_id", "public_key_x", "public_key_y", "rp_id", "origin", "sign_count",
+	sql, args, err := sqlport.Builder.Select("credential_id", "public_key_x", "public_key_y", "rp_id", "origin", "sign_count",
 		"label", "created_at", "last_used_at").
 		From("basalt_meta.agent_passkeys").OrderBy("created_at", "credential_id").Limit(maxPasskeys).ToSql()
 	if err != nil {

@@ -30,10 +30,10 @@ linters:
     - errname
     - errorlint
     - exhaustive
+    - forbidigo
     - gocheckcompilerdirectives
     - goconst
     - gocritic
-    - gocyclo
     - goprintffuncname
     - gosec
     - grouper
@@ -74,6 +74,11 @@ linters:
           - revive
           - testifylint
           - errcheck
+          - forbidigo
+
+      - path: internal/lib/uniqueid/
+        linters:
+          - forbidigo
 
       - path: cmd/
         linters:
@@ -104,7 +109,6 @@ linters:
     - paralleltest
     - funlen
     - cyclop
-    - forbidigo
     - godox
     - nonamedreturns
     - testifylint
@@ -122,54 +126,16 @@ linters:
   settings:
     depguard:
       rules:
-        # vaulttest is the fake vault for tests; it must never be linked into
-        # the engine binary, so only _test.go files may import it.
-        no-fake-vault-in-production:
-          files:
-            - "!$test"
-          deny:
-            - pkg: github.com/basaltdbhq/basaltdb/internal/platform/vault/vaulttest
-              desc: vaulttest is a test fake; import it from _test.go files only
         # Test helper packages (fakes, fixtures and the core test oracles) are
-        # linked into test binaries only: no production file imports one.
-        # The helpers themselves (directories ending in "test") and the smoke
-        # test programs under scripts/ may.
-        no-test-helpers-in-production:
-          files:
-            - "!$test"
-            - "!**/*test/**"
-            - "!**/scripts/**"
+        # linked into test binaries only. TestArchitecture in
+        # internal/testkit/archtest fails a non-test file that imports one; it
+        # finds them by name (<x>test, internal/testkit), so there is no list
+        # to keep here.
+        # Tests use testify/require (AGENTS.md): a failed check stops the test.
+        require-not-assert:
           deny:
-            - pkg: github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/platform/vault/pagetest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/platform/vault/vaulttest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/plugin/out/plugintransport/adaptertest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/core/approval/approvaltest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/core/channel/channeltest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/core/linkcodec/linkcodectest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/core/links/linkstest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/core/revert/reverttest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/testkit/agenttest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/testkit/connecttest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/internal/testkit/stepcatalogtest
-              desc: a test helper package; import it from _test.go files only
-            - pkg: github.com/basaltdbhq/basaltdb/pkg/trustprofile/trustprofiletest
-              desc: a test helper package; import it from _test.go files only
+            - pkg: github.com/stretchr/testify/assert
+              desc: use github.com/stretchr/testify/require
         # The Go plugin SDK is its own module, with its own generated copy of
         # the plugin service. Only the programs that are plugins import it: a
         # binary that also links the engine's copy would not start.
@@ -182,8 +148,8 @@ linters:
               desc: only the test notifier and the systemd smoke probe import the plugin SDK
         # The agent service, its MCP tools and the agent service's code in
         # internal/app (agent_*.go) talk to the store only through the store
-        # ports (internal/agent: Store, WriteStore; app: Store, SQLStore): no
-        # database driver, SQL policy or adapter in them. The rest of
+        # ports (internal/agent: the StoreSet; app: Store, SQLStore): no
+        # database driver, statement check or adapter in them. The rest of
         # internal/app, which wires the adapters, is outside it.
         agent-through-store-ports:
           files:
@@ -193,7 +159,7 @@ linters:
           deny:
             - pkg: github.com/jackc/pgx
               desc: the agent service reaches Postgres only through the store ports
-            - pkg: github.com/basaltdbhq/basaltdb/internal/core/sqlguard
+            - pkg: github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgstatement
               desc: statements are checked by the store (SQLStore.Check)
             - pkg: github.com/basaltdbhq/basaltdb/internal/platform/postgres/store
               desc: the run.go wiring picks the adapter; the service sees ports only
@@ -217,7 +183,7 @@ linters:
             - pkg: github.com/basaltdbhq/basaltdb/internal/agent
               desc: the ledger and PII code do not depend on the agent service
         # internal/core/action is the store-neutral vocabulary: the standard
-        # library, uuid, pagination and the signed-message codecs only.
+        # library, uuid, pagination and the large-value rules only.
         action-is-neutral:
           files:
             - "**/internal/core/action/**"
@@ -227,11 +193,28 @@ linters:
             - $gostd
             - github.com/google/uuid
             - github.com/basaltdbhq/basaltdb/internal/lib/pagination
-            - github.com/basaltdbhq/basaltdb/internal/core/approval
             - github.com/basaltdbhq/basaltdb/internal/core/largevalue
+        # The approval's and the revert's store port types are store-neutral
+        # too: the standard library, uuid, pagination, the action types and
+        # the signed-message codecs only.
+        store-port-types-are-neutral:
+          files:
+            - "**/internal/core/approvalstore/**"
+            - "**/internal/core/revertstore/**"
+            - "!$test"
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/google/uuid
+            - github.com/basaltdbhq/basaltdb/internal/lib/pagination
+            - github.com/basaltdbhq/basaltdb/internal/core/action
+            - github.com/basaltdbhq/basaltdb/internal/core/approval
             - github.com/basaltdbhq/basaltdb/internal/core/passkey
             - github.com/basaltdbhq/basaltdb/internal/core/revert
-        # The codecs action imports never import it back.
+        # The signed-message codecs sit below the action types and the
+        # approval's and revert's store port types. core/action no longer
+        # imports them, so the compiler no longer refuses that import: this
+        # rule does, for all three.
         codecs-below-action:
           files:
             - "**/internal/core/approval/**"
@@ -239,7 +222,19 @@ linters:
             - "**/internal/core/revert/**"
           deny:
             - pkg: github.com/basaltdbhq/basaltdb/internal/core/action
-              desc: internal/core/action imports the codecs; they must not import it
+              desc: the signed-message codecs sit below the action types; they must not import them
+            - pkg: github.com/basaltdbhq/basaltdb/internal/core/approvalstore
+              desc: the signed-message codecs sit below the approval's store port types; they must not import them
+            - pkg: github.com/basaltdbhq/basaltdb/internal/core/revertstore
+              desc: the signed-message codecs sit below the revert's store port types; they must not import them
+    # Every id BasaltDB generates comes from internal/lib/uniqueid: a UUIDv7,
+    # or a UUIDv4 (NewRandom) for an id that must not reveal when it was made.
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^uuid\.New
+          pkg: ^github\.com/google/uuid$
+          msg: generate ids with internal/lib/uniqueid
     errcheck:
       check-type-assertions: true
       check-blank: false
@@ -253,9 +248,6 @@ linters:
       disable:
         - fieldalignment
         - shadow
-
-    gocyclo:
-      min-complexity: 15
 
     dupl:
       threshold: 100

@@ -2,6 +2,8 @@ package ledger_test
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +43,7 @@ func TestReinstallNoticeWording(t *testing.T) {
 	require.Equal(t, []string{
 		"This database's ledger was reinstalled on 2026-11-14T08:30:00Z by postgres (via Vault: alice@example.com). " +
 			"Previous ledger ended at entry 42 (hash " + hashHex + "), as reported with the credential of basalt_agent_bot. " +
-			"If nobody on your team reinstalled Basalt, treat this as tampering.",
+			"If nobody on your team reinstalled BasaltDB, treat this as tampering.",
 		"Also reported with the credential of basalt_agent_two: entry 40 (hash " + hashHex + "), and 2 more reports.",
 		"Also reported with the credential of basalt_agent_three: entry 41 (hash " + hashHex + ").",
 		"and 4 more agents",
@@ -57,7 +59,7 @@ func TestReinstallNoticeWithoutAnInstallRecord(t *testing.T) {
 	require.Equal(t, []string{
 		"This database's ledger was recreated or restored outside basalt init (no install record), first reported 2026-11-14T09:30:00Z. " +
 			"Previous ledger ended at entry 7 (hash " + hashHex + "), as reported with the credential of basalt_agent_bot. " +
-			"If nobody on your team reinstalled Basalt, treat this as tampering.",
+			"If nobody on your team reinstalled BasaltDB, treat this as tampering.",
 	}, ledger.ReinstallNotice(r))
 }
 
@@ -107,4 +109,29 @@ func TestReinstallNoticeReplacesControlCharacters(t *testing.T) {
 	line := ledger.ReinstallNotice(r)[0]
 	require.NotContains(t, line, "\x1b")
 	require.NotContains(t, line, "\n")
+}
+
+type reinstallsOf struct {
+	rs  guard.Reinstalls
+	err error
+}
+
+func (r reinstallsOf) Reinstalls(context.Context) (guard.Reinstalls, error) { return r.rs, r.err }
+
+// ReadReinstallMessage is the person message of what the reader reads, and
+// its error when it cannot read.
+func TestReadReinstallMessage(t *testing.T) {
+	t.Parallel()
+	installed := noticeAt
+	r := guard.Reinstall{Install: testInstall, InstalledAt: &installed, InstalledBy: "postgres", Reports: []guard.ReinstallReport{report("bot", 7, 0)}}
+	rs := guard.Reinstalls{List: []guard.Reinstall{r}}
+	want, _ := ledger.ReinstallPersonMessage(rs, personMessageLimit)
+	msg, ok, err := ledger.ReadReinstallMessage(context.Background(), reinstallsOf{rs: rs}, personMessageLimit)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, want, msg)
+
+	_, ok, err = ledger.ReadReinstallMessage(context.Background(), reinstallsOf{err: errors.New("down")}, personMessageLimit)
+	require.EqualError(t, err, "down")
+	require.False(t, ok)
 }

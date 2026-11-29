@@ -34,12 +34,11 @@ type changeHistory = action.History[action.Change, action.RowChange]
 // is required and NewService refuses a Deps without it.
 type Deps struct {
 	Core     coreDeps
-	Write    agentsvc.WriteDeps
-	Approval approvalsvc.Deps
-	Revert   revertsvc.Deps
+	Agent    agentDeps
+	Approval approvalDeps
+	Revert   revertDeps
 	Delivery linksvc.Deps
 	Status   statussvc.Deps
-	Describe agentsvc.DescribeDeps
 	Plugin   pluginsvc.Deps
 }
 
@@ -128,26 +127,46 @@ func NewService(d Deps) *Service {
 }
 
 // wire builds the use cases over the service's dependencies. Each holds a
-// reference to its own group of s.deps and to the shared core group.
+// reference to its own group of s.deps and to the shared core group, and
+// takes the other use cases it asks in its constructor: delivery reads the
+// approval records from the store, so it comes first, then revert, approval
+// and the agent.
 func (s *Service) wire() {
-	s.status = statussvc.NewService(s.statusCore(), &s.deps.Status)
-	s.agent = agentsvc.New(s.agentCore(), &s.deps.Describe, &s.deps.Write, s.status.UpdateInfo)
-	// approval and delivery read each other: approval is built first and is
-	// given the delivery and revert use cases once they exist.
-	s.approval = approvalsvc.New(s.approvalCore(), &s.deps.Approval, liveWrites{&s.deps.Write}, runChecker{s.deps.Core.Store}, s)
-	s.delivery = linksvc.New(s.linksCore(), &s.deps.Delivery, s.approval, s.Failure)
-	s.revert = revertsvc.New(s.revertCore(), &s.deps.Revert, s.deps.Core.Store, s.delivery, s.agent, s)
-	s.approval.SetDelivery(s.delivery)
-	s.approval.SetReverts(s.revert)
-	s.plugin = pluginsvc.NewService(s.pluginCore(), &s.deps.Plugin, s.delivery, s.status, s)
+	s.status = statussvc.New(s.statusCore(), &s.deps.Status)
+	s.delivery = linksvc.New(s.linksCore(), &s.deps.Delivery, s.approvalReads(), s.Failure)
+	s.revert = revertsvc.New(s.heldCore(), s.revertStoreSet(), &s.deps.Revert.Deps, s.deps.Core.Store, s.delivery, storeStatementLimit(s.deps.Agent), s)
+	s.approval = approvalsvc.New(s.heldCore(), s.approvalStoreSet(), &s.deps.Approval.Deps, s.delivery, s.revert, runChecker{s.deps.Core.Store}, s)
+	s.agent = agentsvc.New(s.agentCore(), s.agentStoreSet(), s.deps.Agent.PII, s.status.UpdateInfo, s.delivery, s.approval, s.status, s, s)
+	s.plugin = pluginsvc.New(s.pluginCore(), &s.deps.Plugin, s.delivery, s.status, s)
 	s.ledger = ledgersvc.NewReads(s.deps.Core.Store)
-	s.agent.SetPorts(s.delivery, s.approval, s.status, s, s)
 }
+
+// approvalReads is what the delivery use case reads of the approval
+// records: the approval's store and its column order.
+func (s *Service) approvalReads() approvalReads {
+	return approvalReads{records: s.approvalStoreSet().Records, columns: s.deps.Approval.Columns}
+}
+
+// storeStatementLimit is the agent's statement timeout, which a revert's
+// answer names: the store's limits, or 0 for an agent served without store
+// data.
+func storeStatementLimit(a agentDeps) statementLimit {
+	if a.Data == nil {
+		return 0
+	}
+	return statementLimit(a.Limits.StatementTimeout)
+}
+
+// statementLimit answers the revert use case's read of the agent's statement
+// timeout.
+type statementLimit time.Duration
+
+func (l statementLimit) StatementTimeout() time.Duration { return time.Duration(l) }
 
 // agentCore is the part of the shared settings the agent use cases read.
 func (s *Service) agentCore() agentsvc.Core {
 	c := s.deps.Core
-	return agentsvc.Core{Name: c.Name, Store: c.Store, Log: c.Log, Now: c.Now, Commands: c.Commands, Errors: c.Errors}
+	return agentsvc.Core{Name: c.Name, Log: c.Log, Now: c.Now, Commands: c.Commands, Errors: c.Errors}
 }
 
 // statusCore is the part of the shared settings the status use case reads.
@@ -162,24 +181,18 @@ func (s *Service) pluginCore() pluginsvc.Core {
 	return pluginsvc.Core{Name: c.Name, Now: c.Now, Commands: c.Commands, Errors: c.Errors, PagesOrigin: c.PagesOrigin}
 }
 
-// revertCore is the part of the shared settings the revert use case reads.
-func (s *Service) revertCore() revertsvc.Core {
+// heldCore is the part of the shared settings the approval and revert use
+// cases read.
+func (s *Service) heldCore() guidance.HeldCore {
 	c := s.deps.Core
-	return revertsvc.Core{Name: c.Name, Log: c.Log, Now: c.Now, Commands: c.Commands, Errors: c.Errors, PagesBase: c.PagesBase, LinkBudget: c.LinkBudget}
-}
-
-// approvalCore is the part of the shared settings the approval use case reads.
-func (s *Service) approvalCore() approvalsvc.Core {
-	c := s.deps.Core
-	return approvalsvc.Core{Name: c.Name, Log: c.Log, Now: c.Now, Commands: c.Commands, Errors: c.Errors, PagesBase: c.PagesBase, LinkBudget: c.LinkBudget}
+	return guidance.HeldCore{Name: c.Name, Log: c.Log, Now: c.Now, Commands: c.Commands, Errors: c.Errors, PagesBase: c.PagesBase, LinkBudget: c.LinkBudget}
 }
 
 // runChecker answers whether a run is one of the agent's, from its ledger.
 type runChecker struct{ store agentStore }
 
 func (r runChecker) CheckRun(ctx context.Context, id uuid.UUID) error {
-	_, err := ledgersvc.FindRun(ctx, r.store, id)
-	return err
+	return ledgersvc.CheckRun(ctx, r.store, id)
 }
 
 // linksCore is the part of the shared settings the delivery use case reads.
@@ -204,18 +217,24 @@ func (d Deps) missing() []string {
 	need("Core.Errors.InvalidIntent", d.Core.Errors.InvalidIntent == nil)
 	need("Core.Errors.RowTooLarge", d.Core.Errors.RowTooLarge == nil)
 	need("Core.ServiceManager", d.Core.ServiceManager.StartCommand == nil || d.Core.ServiceManager.RestartArgs == nil)
-	need("Write.Store", d.Write.Store == nil)
-	need("Write.Record", d.Write.Record == nil)
+	need("Agent.Data", d.Agent.Data == nil)
+	need("Agent.Record", d.Agent.Record == nil)
 	need("Approval.Store", d.Approval.Store == nil)
-	need("Approval.ErrNotFound", d.Approval.ErrNotFound == nil)
+	// The approval service relays the person's signed approval to the store,
+	// which must check the signature itself until the engine has a verifier
+	// of its own.
+	need("Approval.SignatureCheck", d.Core.Store != nil && !d.Core.Store.Capabilities().InStoreSignatureCheck)
 	need("Revert.Store", d.Revert.Store == nil)
-	need("Revert.ErrNotFound", d.Revert.ErrNotFound == nil)
+	// The revert service hands the person's proofs to the store, which must
+	// check the signature itself until the engine has a verifier of its own.
+	need("Revert.SignatureCheck", d.Core.Store != nil && !d.Core.Store.Capabilities().InStoreSignatureCheck)
 	need("Revert.AfterAnswer", d.Revert.AfterAnswer == nil)
 	need("Revert.RotateSession", d.Revert.RotateSession == nil)
 	need("Delivery.VaultConflict", d.Delivery.VaultConflict == nil)
 	need("Delivery.ErrVaultNotConnected", d.Delivery.ErrVaultNotConnected == nil)
 	need("Status.Passkeys", d.Status.Passkeys == nil)
 	need("Status.CrashReports", d.Status.CrashReports == nil)
+	need("Status.CrashFile", d.Status.CrashFile == nil)
 	need("Status.LatestGuardVersion", d.Status.LatestGuardVersion == nil)
 	need("Status.UpdateMessage", d.Status.UpdateMessage == nil)
 	need("Status.StartHoldOffUntil", d.Status.StartHoldOffUntil == nil)

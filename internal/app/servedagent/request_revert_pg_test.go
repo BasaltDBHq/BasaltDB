@@ -12,15 +12,13 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
-	"github.com/basaltdbhq/basaltdb/internal/core/approval"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/links/linkstest"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert/reverttest"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
@@ -88,11 +86,11 @@ func TestRequestRevertOfARunWithTheLocalPages(t *testing.T) {
 	require.Equal(t, "Undo yesterday's lead status merge.", b.Intent, "the agent's intent is in the binding the person signs")
 
 	// The person signs on the page and the page relays it.
-	as, err := env.person.Sign(approval.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
+	as, err := env.person.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	signed, err := json.Marshal(reverttest.NewResponse(b.RevertID, as))
 	require.NoError(t, err)
-	var out action.AppliedRevert
+	var out revertstore.AppliedRevert
 	require.Equal(t, http.StatusOK, p.post("/api/v1/reverts/"+id+"/apply", pageOrigin, secret, signed, &out))
 	require.Equal(t, 2, out.Rows)
 	require.Equal(t, "open", leadStatus(t, d, 71))
@@ -124,7 +122,7 @@ func TestRequestRevertOfAChangeWithoutLocalPages(t *testing.T) {
 	frag := link[strings.Index(link, "#")+1:]
 	req, b, err := reverttest.ParseRequest(frag)
 	require.NoError(t, err)
-	as, err := env.person.Sign(approval.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
+	as, err := env.person.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	_, err = guard.ApplyRevert(context.Background(), env.a.Conn, b.RevertID, as)
 	require.NoError(t, err)
@@ -230,7 +228,7 @@ func TestRequestRevertOfOwnTask(t *testing.T) {
 	_, b, err := reverttest.ParseRequest(link[strings.Index(link, "#")+1:])
 	require.NoError(t, err)
 	require.Equal(t, revert.ScopeTask, b.Select.Scope)
-	require.Equal(t, []string{env.a.Role}, b.Select.Agents, "the proposal holds only the requesting agent")
+	require.Equal(t, []string{env.a.Name}, b.Select.Agents, "the proposal holds only the requesting agent")
 	require.Equal(t, "won", leadStatus(t, d, 81), "a request reverts nothing")
 }
 
@@ -349,13 +347,13 @@ func TestRequestedRevertNeedsThePersonsSignature(t *testing.T) {
 	forger, err := passkeytest.New(passkey.Production)
 	require.NoError(t, err)
 	forger.ID = env.person.ID
-	forged, err := forger.Sign(approval.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
+	forged, err := forger.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	_, err = guard.ApplyRevert(ctx, env.a.Conn, b.RevertID, forged)
 	requireRevertInvalid(t, err)
 	require.Equal(t, "won", leadStatus(t, env.d, 79), "a forged signature writes nothing")
 
-	as, err := env.person.Sign(approval.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
+	as, err := env.person.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	_, err = guard.ApplyRevert(ctx, env.a.Conn, b.RevertID, as)
 	require.NoError(t, err)
@@ -419,5 +417,5 @@ func requireRevertInvalid(t *testing.T, err error) {
 	t.Helper()
 	code, ok := guard.CodeOf(err)
 	require.True(t, ok, "%v", err)
-	require.Equal(t, guardmodel.CodeRevertInvalid, code, "%v", err)
+	require.Equal(t, guard.CodeRevertInvalid, code, "%v", err)
 }

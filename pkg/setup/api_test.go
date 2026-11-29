@@ -142,8 +142,8 @@ const importer = `package main
 
 import (
 	"context"
-	"crypto/rand"
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -158,6 +158,12 @@ func main() {
 	desc, err := setup.Describe(req)
 	var refused *setup.Error
 	fmt.Println(desc.Fingerprint, err, refused)
+	// What the connect service shares with the engine.
+	ip, err := setup.PickAddress(ctx, setup.SystemResolver{}, "db.example.com")
+	fmt.Println(ip, setup.AddressRefused(err), setup.AddressAllowed(netip.Addr{}), setup.RefusedPrefixes(), setup.CheckCode(nil, nil), setup.PasskeyRegistrationPrefix)
+	fmt.Println(setup.SupabaseRef("h", "u"), setup.Target{}.Canonical(), setup.ConnectCollectContext, setup.ConnectReachContext, setup.ConnectAudience)
+	fmt.Println(setup.VerifyConnectCollect(nil, nil, "", "", ""), setup.VerifyConnectReach(nil, nil, "", "", "", setup.Target{}, "", ""), setup.ConnectCollectBody("", "", ""), setup.ConnectReachBody("", "", "", setup.Target{}, "", ""))
+	fmt.Println(setup.ConnectRemovedContext, setup.ConnectRemovedBody("", "", "", "", ""), setup.VerifyConnectRemoved(nil, nil, "", "", "", "", ""))
 	var conn *pgx.Conn
 	if conn == nil {
 		return
@@ -178,12 +184,6 @@ func main() {
 		Passkey: &pk,
 	})
 	fmt.Println(res.Ran, err, setup.Codes())
-	// The laptop's way: asked for after the setup committed.
-	laptopReq, _ := setup.NewPasskeyRequest(rand.Reader, "label", "db")
-	_, err = setup.Run(ctx, conn, req, setup.RunInput{
-		AskPasskey: func(context.Context) (setup.Passkey, error) { return laptopReq.Verify("basalt-passkey.1.x") },
-	})
-	fmt.Println(err)
 }
 `
 

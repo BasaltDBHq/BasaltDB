@@ -13,10 +13,10 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
-	"github.com/basaltdbhq/basaltdb/internal/lib/pgquerier"
-	"github.com/basaltdbhq/basaltdb/internal/lib/sqlport"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/demo"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgquerier"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
 )
 
 // Store has no state: it runs on the connection each call is given.
@@ -41,6 +41,10 @@ func (Store) InstalledVersion(ctx context.Context, q sqlport.Port) (int, error) 
 
 func (Store) CheckUsable(ctx context.Context, q sqlport.Port) error {
 	return guard.CheckUsable(ctx, pgquerier.Unwrap(q))
+}
+
+func (Store) ReadOldInstall(ctx context.Context, q sqlport.Port) (guardmodel.OldInstall, bool, error) {
+	return guard.ReadOldInstall(ctx, pgquerier.Unwrap(q))
 }
 func (Store) UnusableInstall(err error) bool { return errors.Is(err, guard.ErrUnusableInstall) }
 func (Store) RemoveOldInstallDoc() string    { return guard.RemoveOldInstallDoc }

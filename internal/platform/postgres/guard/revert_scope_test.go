@@ -12,11 +12,9 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
-	"github.com/basaltdbhq/basaltdb/internal/core/approval"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
@@ -58,8 +56,8 @@ func newScopeTask(t *testing.T) scopeTask {
 	return e
 }
 
-func (e scopeTask) taskScope() action.Scope {
-	return action.Scope{Kind: revert.ScopeTask, ID: e.task}
+func (e scopeTask) taskScope() revertstore.Scope {
+	return revertstore.Scope{Kind: revert.ScopeTask, ID: e.task}
 }
 
 // scopeErrorText is err as the caller reads it (message, detail and hint),
@@ -105,9 +103,9 @@ func TestRevertScopeOwnWorkOnly(t *testing.T) {
 		theirs uuid.UUID
 		detail string
 	}{
-		{revert.ScopeChange, helperChange, guardmodel.ScopeNotOwnChange},
-		{revert.ScopeRun, e.helperOutside.RunID, guardmodel.ScopeNotOwnRun},
-		{revert.ScopeTask, uuid.Must(uuid.NewV7()), guardmodel.ScopeNotOwnTask},
+		{revert.ScopeChange, helperChange, guard.ScopeNotOwnChange},
+		{revert.ScopeRun, e.helperOutside.RunID, guard.ScopeNotOwnRun},
+		{revert.ScopeTask, uuid.Must(uuid.NewV7()), guard.ScopeNotOwnTask},
 	}
 	// The helper's own task, which bot never ran in.
 	helperTask := uuid.Must(uuid.NewV7())
@@ -117,8 +115,8 @@ func TestRevertScopeOwnWorkOnly(t *testing.T) {
 	cases[2].theirs = helperTask
 
 	for _, tc := range cases {
-		theirs := action.Scope{Kind: tc.kind, ID: tc.theirs}
-		none := action.Scope{Kind: tc.kind, ID: unknown}
+		theirs := revertstore.Scope{Kind: tc.kind, ID: tc.theirs}
+		none := revertstore.Scope{Kind: tc.kind, ID: unknown}
 		_, errTheirs := guard.PreviewRevert(ctx, e.bot.Conn, theirs)
 		requireScopeRefused(t, errTheirs, tc.detail)
 		_, errNone := guard.PreviewRevert(ctx, e.bot.Conn, none)
@@ -133,15 +131,15 @@ func TestRevertScopeOwnWorkOnly(t *testing.T) {
 
 	// Straight to the functions as the agent role, naming the other agent in
 	// agents, or every agent: refused before anything is read.
-	for _, agents := range []string{fmt.Sprintf(`[%q]`, e.helper.Role), `null`, fmt.Sprintf(`[%q, %q]`, e.bot.Role, e.helper.Role)} {
-		sel := fmt.Sprintf(`{"scope": "TASK", "scopeId": %q, "agents": %s, "runs": null, "tables": null}`, e.task, agents)
-		requireScopeRefused(t, rawPreview(e.bot.Conn, sel), guardmodel.ScopeFilter)
-		requireScopeRefused(t, rawPrepare(e.bot.Conn, sel), guardmodel.ScopeFilter)
+	for _, agents := range []string{fmt.Sprintf(`[%q]`, e.helper.Name), `null`, fmt.Sprintf(`[%q, %q]`, e.bot.Name, e.helper.Name)} {
+		sel := fmt.Sprintf(`{"scope": "TASK", "scopeId": %q, "agents": %s, "runs": null, "resources": null}`, e.task, agents)
+		requireScopeRefused(t, rawPreview(e.bot.Conn, sel), guard.ScopeFilter)
+		requireScopeRefused(t, rawPrepare(e.bot.Conn, sel), guard.ScopeFilter)
 	}
 	// A select naming another agent's work in its runs, under a task bot
 	// never ran in, is refused for the task first: nothing about the run.
-	sel := fmt.Sprintf(`{"scope": "TASK", "scopeId": %q, "agents": [%q], "runs": [%q], "tables": null}`, helperTask, e.bot.Role, in.RunID)
-	requireScopeRefused(t, rawPreview(e.bot.Conn, sel), guardmodel.ScopeNotOwnTask)
+	sel := fmt.Sprintf(`{"scope": "TASK", "scopeId": %q, "agents": [%q], "runs": [%q], "resources": null}`, helperTask, e.bot.Name, in.RunID)
+	requireScopeRefused(t, rawPreview(e.bot.Conn, sel), guard.ScopeNotOwnTask)
 }
 
 // A task proposal holds only the caller's own lines, and the person-only
@@ -159,7 +157,7 @@ func TestRevertScopeTaskOwnLines(t *testing.T) {
 	require.NoError(t, err)
 	b, err := revert.ParseBinding(prep.BindingText)
 	require.NoError(t, err)
-	require.Equal(t, revert.Select{Scope: revert.ScopeTask, ScopeID: e.task, Agents: []string{e.bot.Role}}, b.Select)
+	require.Equal(t, revert.Select{Scope: revert.ScopeTask, ScopeID: e.task, Agents: []string{e.bot.Name}}, b.Select)
 	require.False(t, b.Widened)
 	require.Equal(t, 3, b.Rows)
 	var widened bool
@@ -184,20 +182,20 @@ func TestRevertScopeFilters(t *testing.T) {
 	require.Len(t, lines, 2, "lead 31 and owner 1, run B only")
 
 	ownerOnly := onlyB
-	ownerOnly.Tables = []string{"public.lead_owner"}
+	ownerOnly.Resources = []string{"public.lead_owner"}
 	lines, err = guard.PreviewRevert(ctx, e.bot.Conn, ownerOnly)
 	require.NoError(t, err)
 	require.Len(t, lines, 1)
 	l, err := revert.ParseLine(lines[0])
 	require.NoError(t, err)
-	require.Equal(t, "public.lead_owner", l.Table)
+	require.Equal(t, "public.lead_owner", l.Resource)
 
 	prep, err := guard.PrepareRevert(ctx, e.bot.Conn, ownerOnly, "Undo the owner only")
 	require.NoError(t, err)
 	b, err := revert.ParseBinding(prep.BindingText)
 	require.NoError(t, err)
 	require.Equal(t, []uuid.UUID{e.botB.RunID}, b.Select.Runs)
-	require.Equal(t, []string{"public.lead_owner"}, b.Select.Tables)
+	require.Equal(t, []string{"public.lead_owner"}, b.Select.Resources)
 
 	// Runs: the helper's run in the task, bot's run outside it and an
 	// unknown run all read the same.
@@ -206,7 +204,7 @@ func TestRevertScopeFilters(t *testing.T) {
 		s := e.taskScope()
 		s.Runs = []uuid.UUID{run}
 		_, err := guard.PreviewRevert(ctx, e.bot.Conn, s)
-		requireScopeRefused(t, err, guardmodel.ScopeFilter)
+		requireScopeRefused(t, err, guard.ScopeFilter)
 		_, perr := guard.PrepareRevert(ctx, e.bot.Conn, s, "x")
 		require.Equal(t, scopeErrorText(t, err, run), scopeErrorText(t, perr, run))
 		return scopeErrorText(t, err, run)
@@ -220,9 +218,9 @@ func TestRevertScopeFilters(t *testing.T) {
 	// that does not exist all read the same.
 	tableText := func(table string) string {
 		s := e.taskScope()
-		s.Tables = []string{table}
+		s.Resources = []string{table}
 		_, err := guard.PreviewRevert(ctx, e.bot.Conn, s)
-		requireScopeRefused(t, err, guardmodel.ScopeFilter)
+		requireScopeRefused(t, err, guard.ScopeFilter)
 		return strings.ReplaceAll(scopeErrorText(t, err), table, "<table>")
 	}
 	unknownTable := tableText("public.nope")
@@ -230,12 +228,17 @@ func TestRevertScopeFilters(t *testing.T) {
 	require.Equal(t, unknownTable, tableText("public.lead_notes"))
 	require.Contains(t, unknownTable, "<table> has no change of yours in this scope")
 	// lead_owner in run A: bot wrote it in the task (run B), so it is
-	// inside the scope; a filter that leaves no line is NOTHING_TO_REVERT.
+	// inside the scope; a filter that leaves no line is NOTHING_TO_REVERT,
+	// typed READS_ONLY with the sentence as its hint (version 11).
 	empty := e.taskScope()
 	empty.Runs = []uuid.UUID{e.botA.RunID}
-	empty.Tables = []string{"public.lead_owner"}
+	empty.Resources = []string{"public.lead_owner"}
 	_, err = guard.PreviewRevert(ctx, e.bot.Conn, empty)
-	requireCode(t, err, guardmodel.CodeNothingToRevert)
+	requireCode(t, err, guard.CodeNothingToRevert)
+	var pg *pgconn.PgError
+	require.ErrorAs(t, err, &pg)
+	require.Equal(t, guard.NothingReadsOnly, pg.Detail)
+	require.Contains(t, pg.Hint, "changed no rows that a revert could restore")
 }
 
 // The descriptor's shape is checked from the descriptor alone: the
@@ -256,20 +259,21 @@ func TestRevertScopeShape(t *testing.T) {
 		return string(b)
 	}
 	base := func(scope, runs, tables string) string {
-		return fmt.Sprintf(`{"scope": %q, "scopeId": %q, "agents": [%q], "runs": %s, "tables": %s}`, scope, e.task, e.bot.Role, runs, tables)
+		return fmt.Sprintf(`{"scope": %q, "scopeId": %q, "agents": [%q], "runs": %s, "resources": %s}`, scope, e.task, e.bot.Name, runs, tables)
 	}
 	cases := map[string]struct{ sel, detail string }{
-		"the reserved store key": {strings.Replace(base("TASK", "null", "null"), `{`, `{"store": "db1", `, 1), guardmodel.ScopeStoreReserved},
-		"21 runs":                {base("TASK", list(runs), "null"), guardmodel.ScopeFilterCap},
-		"21 tables":              {base("TASK", "null", list(tables)), guardmodel.ScopeFilterCap},
-		"runs on a run scope":    {base("RUN", list(runs[:1]), "null"), guardmodel.ScopeShape},
-		"an empty list":          {base("TASK", "[]", "null"), guardmodel.ScopeShape},
-		"an unknown key":         {strings.Replace(base("TASK", "null", "null"), `{`, `{"database": "x", `, 1), guardmodel.ScopeShape},
-		"a missing key":          {fmt.Sprintf(`{"scope": "TASK", "scopeId": %q, "agents": [%q], "runs": null}`, e.task, e.bot.Role), guardmodel.ScopeShape},
-		"an unknown scope":       {base("DATABASE", "null", "null"), guardmodel.ScopeShape},
-		"a bad run id":           {base("TASK", `["x"]`, "null"), guardmodel.ScopeShape},
-		"a bad table name":       {base("TASK", "null", `["leads"]`), guardmodel.ScopeShape},
-		"not an object":          {`[]`, guardmodel.ScopeShape},
+		"the reserved store key": {strings.Replace(base("TASK", "null", "null"), `{`, `{"store": "db1", `, 1), guard.ScopeStoreReserved},
+		"21 runs":                {base("TASK", list(runs), "null"), guard.ScopeFilterCap},
+		"21 tables":              {base("TASK", "null", list(tables)), guard.ScopeFilterCap},
+		"runs on a run scope":    {base("RUN", list(runs[:1]), "null"), guard.ScopeShape},
+		"an empty list":          {base("TASK", "[]", "null"), guard.ScopeShape},
+		"an unknown key":         {strings.Replace(base("TASK", "null", "null"), `{`, `{"database": "x", `, 1), guard.ScopeShape},
+		"a missing key":          {fmt.Sprintf(`{"scope": "TASK", "scopeId": %q, "agents": [%q], "runs": null}`, e.task, e.bot.Role), guard.ScopeShape},
+		"an unknown scope":       {base("DATABASE", "null", "null"), guard.ScopeShape},
+		"a bad run id":           {base("TASK", `["x"]`, "null"), guard.ScopeShape},
+		"a bad table name":       {base("TASK", "null", `["leads"]`), guard.ScopeName},
+		"a table not a string":   {base("TASK", "null", `[1]`), guard.ScopeShape},
+		"not an object":          {`[]`, guard.ScopeShape},
 	}
 	for name, tc := range cases {
 		err := rawPreview(e.bot.Conn, tc.sel)
@@ -278,12 +282,67 @@ func TestRevertScopeShape(t *testing.T) {
 	}
 }
 
+// A tables entry that is not one schema.table name is refused as NAME, its
+// hint naming the first such entry in the caller's order (version 9).
+func TestRevertScopeBadTableNameNamed(t *testing.T) {
+	t.Parallel()
+	e := newScopeTask(t)
+	sel := func(tables string) string {
+		return fmt.Sprintf(`{"scope": "TASK", "scopeId": %q, "agents": [%q], "runs": null, "resources": %s}`, e.task, e.bot.Name, tables)
+	}
+	long := strings.Repeat("x", 200)
+	cases := map[string]struct{ tables, hint string }{
+		"one bad name":          {`["leads"]`, "leads is not a schema.table name"},
+		"the first is named":    {`["public.leads", "b.c.d", "leads"]`, "b.c.d is not a schema.table name"},
+		"in the caller's order": {`["public.leads", "zz", "aa"]`, "zz is not a schema.table name"},
+		"a space":               {`["public.lead s"]`, "public.lead s is not a schema.table name"},
+		"a long name is cut":    {fmt.Sprintf("[%q]", long), long[:127] + "... is not a schema.table name"},
+	}
+	for name, tc := range cases {
+		for call, err := range map[string]error{"preview": rawPreview(e.bot.Conn, sel(tc.tables)), "prepare": rawPrepare(e.bot.Conn, sel(tc.tables))} {
+			requireScopeRefused(t, err, guard.ScopeName)
+			_, hint, _ := guard.ScopeRefusal(err)
+			require.Equal(t, tc.hint, hint, "%s: %s", name, call)
+		}
+	}
+}
+
+// A refusal for an agents, runs or resources entry of the wrong kind names
+// the first such entry in the caller's order, a non-string as JSON, cut to
+// 127 characters (version 11). The detail stays SHAPE.
+func TestRevertScopeBadEntryNamed(t *testing.T) {
+	t.Parallel()
+	e := newScopeTask(t)
+	sel := func(agents, runs, resources string) string {
+		return fmt.Sprintf(`{"scope": "TASK", "scopeId": %q, "agents": %s, "runs": %s, "resources": %s}`, e.task, agents, runs, resources)
+	}
+	bot := fmt.Sprintf("%q", e.bot.Name)
+	run := fmt.Sprintf("%q", e.botA.RunID)
+	long := strings.Repeat("x", 200)
+	cases := map[string]struct{ sel, hint string }{
+		"a bad agent":             {sel(`["bot"]`, "null", "null"), "bot is not an agent:<name> name"},
+		"the first agent":         {sel("["+bot+`, "zz", "aa"]`, "null", "null"), "zz is not an agent:<name> name"},
+		"an agent not a string":   {sel(`[7]`, "null", "null"), "7 is not an agent:<name> name"},
+		"a bad run":               {sel("["+bot+"]", "["+run+`, "x"]`, "null"), "x is not a run id"},
+		"a run not a string":      {sel("["+bot+"]", `[{"id": 1}]`, "null"), `{"id": 1} is not a run id`},
+		"a long run is cut":       {sel("["+bot+"]", fmt.Sprintf("[%q]", long), "null"), long[:127] + "... is not a run id"},
+		"a resource not a string": {sel("["+bot+"]", "null", `["public.leads", 1]`), "1 is not a schema.table name"},
+	}
+	for name, tc := range cases {
+		for call, err := range map[string]error{"preview": rawPreview(e.bot.Conn, tc.sel), "prepare": rawPrepare(e.bot.Conn, tc.sel)} {
+			requireScopeRefused(t, err, guard.ScopeShape)
+			_, hint, _ := guard.ScopeRefusal(err)
+			require.Equal(t, tc.hint, hint, "%s: %s", name, call)
+		}
+	}
+}
+
 // The descriptor is normalized: the same choice is the same text.
 func TestRevertScopeNormalized(t *testing.T) {
 	t.Parallel()
 	e := newScopeTask(t)
-	sel := fmt.Sprintf(`{"tables": ["public.leads", "public.lead_owner", "public.leads"], "runs": [%q, %q], "agents": [%q], "scopeId": %q, "scope": "TASK"}`,
-		strings.ToUpper(e.botB.RunID.String()), e.botA.RunID, e.bot.Role, strings.ToUpper(e.task.String()))
+	sel := fmt.Sprintf(`{"resources": ["public.leads", "public.lead_owner", "public.leads"], "runs": [%q, %q], "agents": [%q], "scopeId": %q, "scope": "TASK"}`,
+		strings.ToUpper(e.botB.RunID.String()), e.botA.RunID, e.bot.Name, strings.ToUpper(e.task.String()))
 	var stored string
 	err := e.bot.Conn.QueryRow(context.Background(), `SELECT binding_text FROM basalt_meta.prepare_revert($1::jsonb, 'x')`, sel).Scan(&stored)
 	require.NoError(t, err)
@@ -294,11 +353,11 @@ func TestRevertScopeNormalized(t *testing.T) {
 		want[0], want[1] = want[1], want[0]
 	}
 	require.Equal(t, revert.Select{
-		Scope: revert.ScopeTask, ScopeID: e.task, Agents: []string{e.bot.Role}, Runs: want,
-		Tables: []string{"public.lead_owner", "public.leads"},
+		Scope: revert.ScopeTask, ScopeID: e.task, Agents: []string{e.bot.Name}, Runs: want,
+		Resources: []string{"public.lead_owner", "public.leads"},
 	}, b.Select)
-	require.Contains(t, stored, fmt.Sprintf(`"select": {"runs": [%q, %q], "scope": "TASK", "agents": [%q], "tables": ["public.lead_owner", "public.leads"], "scopeId": %q}`,
-		want[0], want[1], e.bot.Role, e.task))
+	require.Contains(t, stored, fmt.Sprintf(`"select": {"runs": [%q, %q], "scope": "TASK", "agents": [%q], "scopeId": %q, "resources": ["public.lead_owner", "public.leads"]}`,
+		want[0], want[1], e.bot.Name, e.task))
 }
 
 // A task the caller ran in with no line of its own: preview has nothing to
@@ -314,7 +373,7 @@ func TestRevertScopeEmptyTaskProposal(t *testing.T) {
 	p := person(t, e.d)
 
 	_, err := guard.PreviewRevert(ctx, other.Conn, e.taskScope())
-	requireCode(t, err, guardmodel.CodeNothingToRevert)
+	requireCode(t, err, guard.CodeNothingToRevert)
 	prep, err := guard.PrepareRevert(ctx, other.Conn, e.taskScope(), "Undo the task")
 	require.NoError(t, err)
 	require.Empty(t, prep.Lines)
@@ -322,14 +381,14 @@ func TestRevertScopeEmptyTaskProposal(t *testing.T) {
 	require.NoError(t, err, "the Go codec accepts the empty proposal")
 	require.True(t, b.Empty())
 
-	as, err := p.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+	as, err := p.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	_, err = guard.ApplyRevert(ctx, other.Conn, prep.RevertID, as)
-	requireCode(t, err, guardmodel.CodeNothingToRevert)
+	requireCode(t, err, guard.CodeNothingToRevert)
 
 	// A run or change scope with nothing to restore is never stored.
-	_, err = guard.PrepareRevert(ctx, other.Conn, action.Scope{Kind: revert.ScopeRun, ID: reader.RunID}, "x")
-	requireCode(t, err, guardmodel.CodeNothingToRevert)
+	_, err = guard.PrepareRevert(ctx, other.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: reader.RunID}, "x")
+	requireCode(t, err, guard.CodeNothingToRevert)
 }
 
 // apply_revert checks the binding against the stored selection, refuses a
@@ -342,7 +401,7 @@ func TestRevertScopeApplyChecks(t *testing.T) {
 
 	// A binding whose select is not the stored selection.
 	prep, as := prepareSigned(t, e.bot, p, revert.ScopeRun, e.botA.RunID)
-	e.d.Exec(t, `UPDATE basalt_meta.reverts SET binding_text = replace(binding_text, '"tables": null', '"tables": ["public.leads"]')
+	e.d.Exec(t, `UPDATE basalt_meta.reverts SET binding_text = replace(binding_text, '"resources": null', '"resources": ["public.leads"]')
 		WHERE revert_id = $1`, prep.RevertID)
 	_, err := guard.ApplyRevert(ctx, e.bot.Conn, prep.RevertID, as)
 	requireRevertInvalid(t, err, "does not carry this revert's scope")
@@ -388,10 +447,10 @@ func TestRevertScopeTableFilterApplies(t *testing.T) {
 	e := newScopeTask(t)
 	ctx := context.Background()
 	p := person(t, e.d)
-	s := action.Scope{Kind: revert.ScopeRun, ID: e.botB.RunID, Tables: []string{"public.lead_owner"}}
+	s := revertstore.Scope{Kind: revert.ScopeRun, ID: e.botB.RunID, Resources: []string{"public.lead_owner"}}
 	prep, err := guard.PrepareRevert(ctx, e.bot.Conn, s, "Only the owner")
 	require.NoError(t, err)
-	as, err := p.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+	as, err := p.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	out, err := guard.ApplyRevert(ctx, e.bot.Conn, prep.RevertID, as)
 	require.NoError(t, err)

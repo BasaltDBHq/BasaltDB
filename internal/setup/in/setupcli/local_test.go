@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -27,6 +29,11 @@ import (
 
 const (
 	fakeBin = "/opt/basalt/bin/basalt"
+	// olderBuild is older than any build of this binary, a test's
+	// 0.0.0-dev included: the lowest version there is.
+	olderBuild = "0.0.0-0"
+	// newerBuild is newer than any build of this binary.
+	newerBuild = "999.0.0"
 )
 
 // leakedAdmin is an admin connection string an agent was handed; no output
@@ -57,6 +64,8 @@ type fakeHost struct {
 	setupCodes []string
 	setupErrs  []error
 	setupCalls int
+	// probes are the agent and since each SetupState call named.
+	probes []probe
 	// build is the build the engine reports ("" is this binary's own);
 	// buildErr, when set, is the engine not answering.
 	build    string
@@ -73,13 +82,21 @@ type fakeHost struct {
 	// with lastExit; none is no service manager.
 	runs     []int
 	lastExit int
+	// userConfig is the person's config directory; "" is none.
+	userConfig string
 }
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{euid: 501, sys: &fakeSys{}}
 }
 
-func (h *fakeHost) Euid() int                           { return h.euid }
+func (h *fakeHost) Euid() int { return h.euid }
+func (h *fakeHost) UserConfigDir() (string, error) {
+	if h.userConfig == "" {
+		return "", errors.New("no config directory")
+	}
+	return h.userConfig, nil
+}
 func (h *fakeHost) ResolvedExecutable() (string, error) { return fakeBin, nil }
 func (h *fakeHost) DialogAvailable(string) error        { return h.noDialog }
 
@@ -113,8 +130,15 @@ func (h *fakeHost) ServiceRuns(context.Context, string) (int, int, error) {
 	return runs, h.lastExit, nil
 }
 
-func (h *fakeHost) SetupState(context.Context, string) (string, error) {
+// probe is what one SetupState call named.
+type probe struct {
+	agent string
+	since time.Time
+}
+
+func (h *fakeHost) SetupState(_ context.Context, _, agent string, since time.Time) (string, error) {
 	h.setupCalls++
+	h.probes = append(h.probes, probe{agent, since})
 	if len(h.setupErrs) > 0 {
 		err := h.setupErrs[0]
 		h.setupErrs = h.setupErrs[1:]
@@ -154,21 +178,40 @@ type fakeSys struct {
 	existing map[string]bool
 }
 
-func (s *fakeSys) Exists(path string) bool       { return s.existing[path] }
-func (s *fakeSys) CheckBinary(path string) error { return nil }
+func (s *fakeSys) Exists(path string) bool { return s.existing[path] }
+
+// CheckBinary passes only the service's own copy: the running basalt is a
+// Homebrew-like one the person's account owns, which init never asks root
+// to run.
+func (s *fakeSys) CheckBinary(path string) error {
+	if path != osservice.ServiceBinary("linux") {
+		return errors.New(path + " is owned by uid 501, not root")
+	}
+	return nil
+}
 
 // localHost is the engine service's fixed scripts, as the real host has them.
 type localHost struct{}
 
+// fakeSum stands in for the running basalt's SHA-256: the fake binary is
+// not on disk.
+var fakeSum = strings.Repeat("cd", 32)
+
 func (localHost) OSInstallScript(goos, binary string) (string, error) {
-	return osservice.InstallScript(goos, binary)
+	return osservice.InstallScript(goos, osservice.Source{Path: binary, SHA256: fakeSum, Size: 1})
 }
 
-func (localHost) OSRemoveScript(goos string) (string, error)  { return osservice.RemoveScript(goos) }
-func (localHost) OSResetScript(goos string) (string, error)   { return osservice.ResetScript(goos) }
-func (localHost) OSRestartScript(goos string) (string, error) { return osservice.RestartScript(goos) }
-func (localHost) OSDefaultUser(goos string) string            { return osservice.DefaultUser(goos) }
-func (localHost) OSUnitPath(goos string) string               { return osservice.UnitPath(goos) }
+func (localHost) OSRestartScript(goos, binary string) (string, error) {
+	return osservice.RestartScript(goos, osservice.Source{Path: binary, SHA256: fakeSum, Size: 1})
+}
+
+func (localHost) OSServiceBinary(goos string) string { return osservice.ServiceBinary(goos) }
+
+func (localHost) OSRemoveScript(goos string) (string, error) { return osservice.RemoveScript(goos) }
+
+func (localHost) OSResetScript(goos string) (string, error) { return osservice.ResetScript(goos) }
+func (localHost) OSDefaultUser(goos string) string          { return osservice.DefaultUser(goos) }
+func (localHost) OSUnitPath(goos string) string             { return osservice.UnitPath(goos) }
 
 // newIO is the CLI's I/O on the fake machine, without the shell.
 func newIO(ctx context.Context, in io.Reader, out, errw io.Writer, getenv func(string) string) *cli.IO {
@@ -236,9 +279,12 @@ func TestInitInstallsThroughTheDialogThenPrintsAndOpensTheLink(t *testing.T) {
 	r, read := localInit(t, h, "--demo")
 	require.Equal(t, cli.ExitOK, r.code, r.stderr)
 
-	script, err := osservice.InstallScript("linux", fakeBin)
+	script, err := osservice.InstallScript("linux", osservice.Source{Path: fakeBin, SHA256: fakeSum, Size: 1})
 	require.NoError(t, err)
 	require.Equal(t, []string{script}, h.dialogs, "one password, in the administrator dialog")
+	require.Contains(t, r.stderr, "copy "+fakeBin+" to "+osservice.ServiceBinary("linux")+", root's,")
+	require.Contains(t, r.stderr, osservice.ServiceBinary("linux")+" engine --config ", "the service runs its own copy")
+	require.NotContains(t, r.stderr+r.stdout, "sudo", "nothing tells the person or the agent to run sudo")
 	require.Equal(t, []string{servicespec.InstallPrompt}, h.prompts, "the dialog names the install")
 	require.Empty(t, h.sudo, "no sudo")
 	require.Equal(t, 3, h.setupCalls, "init waited for the setup page")
@@ -247,13 +293,45 @@ func TestInitInstallsThroughTheDialogThenPrintsAndOpensTheLink(t *testing.T) {
 	require.Len(t, lines, 2, "stdout is the link and the MCP line, nothing else")
 	require.True(t, strings.HasPrefix(lines[0], "http://localhost:8787/setup/#1."), lines[0])
 	require.Equal(t, "basalt mcp --agent demo_bot", lines[1])
-	require.Equal(t, localsetup.Job{Job: localsetup.JobInstall, Agent: "demo_bot", OSUser: me752(t), Demo: true}, linkJob(t, lines[0]))
+	require.Equal(t, localsetup.Job{Job: setup.JobInstall, Agent: "demo_bot", OSUser: me752(t), Demo: true}, linkJob(t, lines[0]))
 	require.Equal(t, []string{lines[0]}, h.opened, "init opens its own link")
 
 	require.NotContains(t, read, envAdminURL, "init never reads the admin connection string")
 	require.NotContains(t, r.stderr, "[Y/n]", "init asks nothing in the terminal")
 	require.NotContains(t, r.stderr, "Admin connection string")
 	require.NotContains(t, r.stdout+r.stderr, "pw@db.example")
+}
+
+// A config 0.0.1 left in the person's own folder (its shape: the agent's
+// own credentialFile) is moved aside, whole and never deleted, once the
+// dialog installed the service; init says so in one line and goes on as a
+// first install, with the MCP line to register again. A config of today's
+// shape there (basalt init --remote's) stays.
+func TestInitMovesAConfigFromBeforeTheLastBreakingReleaseAside(t *testing.T) {
+	t.Parallel()
+	h := newFakeHost()
+	h.userConfig = t.TempDir()
+	dir := filepath.Join(h.userConfig, "basalt")
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	old := `{"socketDir": "/s", "agents": [{"name": "demo_bot", "osUser": "alice", "credentialFile": "` + dir + `/agents/demo_bot.url"}]}`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "engine.json"), []byte(old), 0o600))
+	r, _ := localInit(t, h, "--demo")
+	require.Equal(t, cli.ExitOK, r.code, r.stderr)
+	require.Len(t, h.dialogs, 1, "one password")
+	require.NoDirExists(t, dir)
+	require.FileExists(t, filepath.Join(dir+".old", "engine.json"), "moved, never deleted")
+	require.Contains(t, r.stderr, "basalt: "+filepath.Join(dir, "engine.json")+" was written by a BasaltDB release before the last breaking one: its folder is moved to "+dir+".old")
+	require.Contains(t, r.stdout, "\nbasalt mcp --agent demo_bot\n", "the line the agent registers again")
+
+	today := newFakeHost()
+	today.userConfig = t.TempDir()
+	kept := filepath.Join(today.userConfig, "basalt")
+	require.NoError(t, os.MkdirAll(kept, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(kept, "engine.json"), []byte(`{"breaking": 1, "socketDir": "/s", "agents": []}`), 0o600))
+	r, _ = localInit(t, today, "--demo")
+	require.Equal(t, cli.ExitOK, r.code, r.stderr)
+	require.DirExists(t, kept)
+	require.NotContains(t, r.stderr, "breaking")
 }
 
 // Without --demo the link opens the page's install of the person's own
@@ -266,7 +344,7 @@ func TestInitWithoutDemoOpensTheInstallOfARealDatabase(t *testing.T) {
 	require.Len(t, h.dialogs, 1, "the engine service is installed through the dialog, as for --demo")
 	lines := strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n")
 	require.Len(t, lines, 2, r.stdout)
-	require.Equal(t, localsetup.Job{Job: localsetup.JobInstall, Agent: "sales_bot", OSUser: me752(t), Demo: false}, linkJob(t, lines[0]))
+	require.Equal(t, localsetup.Job{Job: setup.JobInstall, Agent: "sales_bot", OSUser: me752(t), Demo: false}, linkJob(t, lines[0]))
 	require.Equal(t, "basalt mcp --agent sales_bot", lines[1])
 	require.Equal(t, []string{lines[0]}, h.opened)
 	require.NotContains(t, read, envAdminURL)
@@ -287,19 +365,36 @@ func TestInitWithTheServiceInstalledAsksNoPassword(t *testing.T) {
 // old to report a build counts as another one.
 func TestInitRestartsAnEngineThatRunsAnotherBuild(t *testing.T) {
 	t.Parallel()
-	for _, build := range []string{"0.0.1-old", ""} {
+	for _, build := range []string{olderBuild, ""} {
 		h := newFakeHost()
 		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
 		h.build, h.silent = build, build == ""
 		r, _ := localInit(t, h, "--demo")
 		require.Equal(t, cli.ExitOK, r.code, r.stderr)
-		want, err := osservice.RestartScript("linux")
+		want, err := osservice.RestartScript("linux", osservice.Source{Path: fakeBin, SHA256: fakeSum, Size: 1})
 		require.NoError(t, err)
+		require.Contains(t, want, "copy_binary", "the upgraded basalt is copied to the service in the same dialog")
 		require.Equal(t, []string{want}, h.dialogs)
 		require.Equal(t, []string{servicespec.RestartPrompt}, h.prompts)
 		require.Contains(t, r.stderr, "different build")
 		require.Contains(t, h.opened[0], "#1.", "init goes on to the link")
 	}
+}
+
+// An engine on a newer build than this basalt is never moved back: init
+// opens no dialog and says to update this basalt first, with no sudo.
+func TestInitNeverMovesTheServiceToAnOlderBuild(t *testing.T) {
+	t.Parallel()
+	h := newFakeHost()
+	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
+	h.build = newerBuild
+	r, _ := localInit(t, h, "--demo")
+	require.Equal(t, cli.ExitError, r.code, r.stderr)
+	require.Empty(t, h.dialogs, "no password for a downgrade")
+	require.Contains(t, r.stderr, "runs basalt "+newerBuild+", newer than this basalt")
+	require.Contains(t, r.stderr, "Update this basalt to "+newerBuild+" or later first")
+	require.NotContains(t, r.stderr, "sudo")
+	require.Empty(t, h.opened)
 }
 
 // The same build, an engine that does not answer, and a first install
@@ -312,7 +407,7 @@ func TestInitRestartsNothingWhenTheBuildsMatch(t *testing.T) {
 	down.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
 	down.buildErr = errors.New("connection refused")
 	fresh := newFakeHost()
-	fresh.build = "0.0.1-old"
+	fresh.build = olderBuild
 	for _, h := range []*fakeHost{same, down, fresh} {
 		r, _ := localInit(t, h, "--demo")
 		require.Equal(t, cli.ExitOK, r.code, r.stderr)
@@ -322,8 +417,9 @@ func TestInitRestartsNothingWhenTheBuildsMatch(t *testing.T) {
 	}
 }
 
-// With no dialog the restart stops init and names the command; a closed
-// dialog stops it too, and the link is not opened.
+// With no dialog the restart stops init and says to run basalt init again
+// (never a root command: the agent has no terminal for a password); a
+// closed dialog stops it too, and the link is not opened.
 func TestInitRestartStops(t *testing.T) {
 	t.Parallel()
 	noDialog := newFakeHost()
@@ -332,27 +428,27 @@ func TestInitRestartStops(t *testing.T) {
 	closed.dialogErr = servicespec.ErrDialogCancelled
 	for name, h := range map[string]*fakeHost{"no dialog": noDialog, "closed": closed} {
 		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-		h.build = "0.0.1-old"
+		h.build = olderBuild
 		r, _ := localInit(t, h, "--demo")
 		require.Equal(t, cli.ExitError, r.code, name)
 		require.Contains(t, r.stderr, "different build", name)
 		require.Empty(t, h.opened, name)
-		if name == "no dialog" {
-			require.Contains(t, r.stderr, "systemctl restart", "it names the command")
-		}
+		require.Contains(t, r.stderr, "basalt init again", name)
+		require.NotContains(t, r.stderr, "sudo", name)
+		require.NotContains(t, r.stderr, "systemctl restart", "no root command for a person or an agent to type")
 	}
 }
 
 // A restart that leaves the service on another build stops init and names
-// the unit that starts the other binary; another dialog failure names the
-// root command too.
+// the unit that starts the other binary; another dialog failure says to run
+// basalt init again.
 // The engine is down while it restarts: init waits for /healthz before it
 // reads the build again, and goes on once it answers.
 func TestInitRestartWaitsForTheEngineToAnswer(t *testing.T) {
 	t.Parallel()
 	h := newFakeHost()
 	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-	h.build = "0.0.1-old"
+	h.build = olderBuild
 	h.downAfterRestart = 3
 	r, _ := localInit(t, h, "--demo")
 	require.Equal(t, cli.ExitOK, r.code, r.stderr)
@@ -361,17 +457,18 @@ func TestInitRestartWaitsForTheEngineToAnswer(t *testing.T) {
 }
 
 // An engine that never answers after the restart is not a success: init
-// stops, says so and names the root command.
+// stops, says so and says to run basalt init again.
 func TestInitRestartStopsWhenTheEngineNeverAnswers(t *testing.T) {
 	t.Parallel()
 	h := newFakeHost()
 	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-	h.build = "0.0.1-old"
+	h.build = olderBuild
 	h.downAfterRestart = -1
 	r, _ := localInitWithin(t, 2*time.Second, h, "--demo")
 	require.Equal(t, cli.ExitError, r.code, r.stderr)
 	require.Contains(t, r.stderr, "did not answer")
-	require.Contains(t, r.stderr, "systemctl restart")
+	require.Contains(t, r.stderr, "run basalt init again")
+	require.NotContains(t, r.stderr, "systemctl restart")
 	require.NotContains(t, r.stderr, "restarted onto this build")
 	require.Empty(t, h.opened)
 }
@@ -384,10 +481,12 @@ func TestInitRestartThatChangesNothingOrFails(t *testing.T) {
 	failed.dialogErr = errors.New("osascript exploded")
 	for name, h := range map[string]*fakeHost{"stuck": stuck, "failed": failed} {
 		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-		h.build = "0.0.1-old"
+		h.build = olderBuild
 		r, _ := localInit(t, h, "--demo")
 		require.Equal(t, cli.ExitError, r.code, name)
-		require.Contains(t, r.stderr, "systemctl restart", name)
+		require.Contains(t, r.stderr, "basalt init again", name)
+		require.NotContains(t, r.stderr, "systemctl restart", name)
+		require.NotContains(t, r.stderr, "sudo", name)
 		require.Empty(t, h.opened, name)
 		if name == "stuck" {
 			require.Contains(t, r.stderr, osservice.UnitPath("linux"))
@@ -400,10 +499,10 @@ func TestInitOnASetUpEngineOpensTheChangeLink(t *testing.T) {
 	for _, args := range [][]string{nil, {"--demo"}, {"--agent", "sales_bot"}} {
 		h := newFakeHost()
 		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-		h.setupCodes = []string{localsetup.CodeJobUnavailable}
+		h.setupCodes = []string{setup.CodeJobUnavailable}
 		r, read := localInitWithin(t, 2*time.Second, h, args...)
 		require.Equal(t, cli.ExitOK, r.code, "%v: %s", args, r.stderr)
-		require.Contains(t, r.stderr, "after a Remove on that page, run basalt init once more", "no Remove within the wait: init returns, and removes nothing")
+		require.Contains(t, r.stderr, "this init stops waiting. Run status to see what the page changed; show the person the link above again only if they ask.", "no Remove within the wait: init returns, and removes nothing")
 		require.Empty(t, h.dialogs, "no password: the service is there")
 		lines := strings.Split(strings.TrimSuffix(r.stdout, "\n"), "\n")
 		require.Len(t, lines, 1, "stdout is the link only: the agent is registered already")
@@ -411,9 +510,15 @@ func TestInitOnASetUpEngineOpensTheChangeLink(t *testing.T) {
 		if len(args) == 2 {
 			agent = args[1]
 		}
-		require.Equal(t, localsetup.Job{Job: localsetup.JobChange, Agent: agent, OSUser: me752(t)}, linkJob(t, lines[0]), "%v", args)
+		require.Equal(t, localsetup.Job{Job: setup.JobChange, Agent: agent, OSUser: me752(t)}, linkJob(t, lines[0]), "%v", args)
 		require.Equal(t, []string{lines[0]}, h.opened, "init opens its own link")
-		require.Contains(t, r.stderr, "update the guard or remove BasaltDB")
+		require.Contains(t, r.stderr, "fix what it shows, or update or remove BasaltDB")
+		const demoLine = "basalt: --demo starts a fresh demo, and BasaltDB is already set up on this computer. To start over with the demo: on the page that opened, choose Update or remove BasaltDB, then Remove, then run basalt init --demo again.\n"
+		if len(args) == 1 && args[0] == "--demo" {
+			require.Contains(t, r.stderr, demoLine)
+		} else {
+			require.NotContains(t, r.stderr, "--demo starts a fresh demo", "%v", args)
+		}
 		require.NotContains(t, read, envAdminURL)
 	}
 }
@@ -427,8 +532,8 @@ func TestInitStopsBeforeTheDialog(t *testing.T) {
 		code int
 		want string
 	}{
-		{"an admin-flow flag", []string{"--demo", "--write", "public.leads"}, nil, cli.ExitUsage, "takes only --agent and --demo"},
-		{"the old --yes", []string{"--demo", "--yes"}, nil, cli.ExitUsage, "takes only --agent and --demo"},
+		{"an admin-flow flag", []string{"--demo", "--write", "public.leads"}, nil, cli.ExitUsage, "takes only --agent, --demo and --remove"},
+		{"the old --yes", []string{"--demo", "--yes"}, nil, cli.ExitUsage, "takes only --agent, --demo and --remove"},
 		{"a bad agent name", []string{"--demo", "--agent", "Bad-Name"}, nil, cli.ExitUsage, "is not a name an agent can have"},
 		{"root", []string{"--demo"}, func(h *fakeHost) { h.euid = 0 }, cli.ExitUsage, "not root"},
 		{"no dialog", []string{"--demo"}, func(h *fakeHost) { h.noDialog = fmt.Errorf("%w (/usr/bin/pkexec is missing)", servicespec.ErrNoDialog) }, cli.ExitError, "cannot be shown here"},
@@ -499,62 +604,46 @@ func TestInitSaysWhenTheEngineServiceKeepsStopping(t *testing.T) {
 	require.Contains(t, r.stderr, "did not answer on", "crashes from before this wait are not this wait's")
 }
 
-// After the page's Remove deleted engine.json, basalt init (which the agent
-// runs once more, as the page and its next steps say) goes straight to the
-// administrator dialog with the fixed removal script: no link.
-func TestInitOnARemovedEngineRemovesTheService(t *testing.T) {
+// After the page's Remove, an engine its removal job did not remove yet
+// (it still runs, serving no agent) sets up again on basalt init, --demo
+// or not: the install link, no removal, no dialog, no wait.
+func TestInitOnARemovedEngineSetsUpAgain(t *testing.T) {
 	t.Parallel()
-	h := newFakeHost()
-	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-	h.setupCodes = []string{localsetup.CodeEngineRemoved}
-	r, read := localInit(t, h)
-	require.Equal(t, cli.ExitOK, r.code, r.stderr)
-	require.Empty(t, h.opened)
-	require.Empty(t, r.stdout)
-	script, err := osservice.RemoveScript("linux")
-	require.NoError(t, err)
-	require.Equal(t, []string{script}, h.dialogs, "one password, in the administrator dialog")
-	require.Equal(t, []string{servicespec.RemovePrompt}, h.prompts, "the dialog names the removal")
-	require.Empty(t, h.sudo)
-	require.Contains(t, r.stderr, "the engine service is removed")
-	require.NotContains(t, read, envAdminURL)
-}
-
-func TestInitRemovalStops(t *testing.T) {
-	t.Parallel()
-	for _, v := range []struct {
-		name string
-		edit func(*fakeHost)
-		want string
-	}{
-		{"dialog closed", func(h *fakeHost) { h.dialogErr = servicespec.ErrDialogCancelled }, "the administrator dialog was closed, so the engine service stays. Run basalt init again"},
-		{"no dialog", func(h *fakeHost) { h.noDialog = fmt.Errorf("%w (an SSH session)", servicespec.ErrNoDialog) }, "cannot be shown here"},
-		{"script stopped", func(h *fakeHost) { h.dialogErr = fmt.Errorf("%w: engine.json still exists", osservice.ErrDialogScript) }, "the engine service was not removed"},
-	} {
+	for _, demo := range []bool{false, true} {
 		h := newFakeHost()
 		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-		h.setupCodes = []string{localsetup.CodeEngineRemoved}
-		v.edit(h)
-		r, _ := localInit(t, h)
-		require.Equal(t, cli.ExitError, r.code, v.name)
-		require.Contains(t, r.stderr, v.want, v.name)
+		h.setupCodes = []string{setup.CodeEngineRemoved}
+		args := []string{}
+		if demo {
+			args = append(args, "--demo")
+		}
+		r, read := localInit(t, h, args...)
+		require.Equal(t, cli.ExitOK, r.code, r.stderr)
+		require.Empty(t, h.dialogs, "never a dialog")
+		require.Equal(t, 1, h.setupCalls, "no wait")
+		require.Len(t, h.opened, 1)
+		require.Equal(t, localsetup.Job{Job: setup.JobInstall, Agent: "demo_bot", OSUser: me752(t), Demo: demo}, linkJob(t, h.opened[0]))
+		require.Contains(t, r.stderr, "basalt: BasaltDB was removed from your database earlier. Setting up again on this computer's engine.\n")
+		require.Contains(t, r.stdout, "basalt mcp --agent demo_bot")
+		require.NotContains(t, read, envAdminURL)
 	}
 }
 
-// A Remove on the page within the wait: the init that opened the link goes
-// straight on to the administrator dialog and the removal script.
-func TestInitRemovesTheServiceWhenTheRemoveLandsWithinTheWait(t *testing.T) {
+// A Remove on the page within the wait ends it at once: the engine's
+// removal job removes it from this computer, so init asks for no password
+// and runs nothing.
+func TestInitEndsWhenThePageRemovesBasaltDB(t *testing.T) {
 	t.Parallel()
 	h := newFakeHost()
-	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-	h.setupCodes = []string{localsetup.CodeJobUnavailable, localsetup.CodeJobUnavailable, localsetup.CodeEngineRemoved}
+	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true, "/etc/basalt": true}
+	h.setupCodes = []string{setup.CodeJobUnavailable, setup.CodeJobUnavailable, setup.CodeEngineRemoved}
 	r, _ := localInit(t, h)
 	require.Equal(t, cli.ExitOK, r.code, r.stderr)
-	require.Len(t, h.opened, 1, "init opened the Update/Remove link first")
-	script, err := osservice.RemoveScript("linux")
-	require.NoError(t, err)
-	require.Equal(t, []string{script}, h.dialogs)
-	require.Contains(t, r.stderr, "the engine service is removed")
+	require.Len(t, h.opened, 1, "init opened the Update/Remove link")
+	require.Empty(t, h.dialogs, "no password")
+	require.Empty(t, h.sudo)
+	require.Equal(t, 3, h.setupCalls, "the wait ended on ENGINE_REMOVED")
+	require.Contains(t, r.stderr, "the engine is removing itself from this computer")
 }
 
 // "No, this isn't mine" on the page within the wait (Not your database):
@@ -566,7 +655,7 @@ func TestInitResetsThroughTheDialogThenOpensTheInstallLink(t *testing.T) {
 	h := newFakeHost()
 	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
 	h.setupCodes = []string{
-		localsetup.CodeJobUnavailable, localsetup.CodeJobUnavailable, localsetup.CodeResetAsked, localsetup.CodeInvalidArgument,
+		setup.CodeJobUnavailable, setup.CodeJobUnavailable, setup.CodeResetAsked, setup.CodeInvalidArgument,
 	}
 	r, read := localInit(t, h)
 	require.Equal(t, cli.ExitOK, r.code, r.stderr)
@@ -576,8 +665,8 @@ func TestInitResetsThroughTheDialogThenOpensTheInstallLink(t *testing.T) {
 	require.Equal(t, []string{servicespec.ResetPrompt}, h.prompts, "the dialog names the reset")
 	require.Empty(t, h.sudo)
 	require.Len(t, h.opened, 2, "the Update check's link, then the install link")
-	require.Equal(t, localsetup.Job{Job: localsetup.JobChange, Agent: "demo_bot", OSUser: me752(t)}, linkJob(t, h.opened[0]))
-	require.Equal(t, localsetup.Job{Job: localsetup.JobInstall, Agent: "demo_bot", OSUser: me752(t)}, linkJob(t, h.opened[1]))
+	require.Equal(t, localsetup.Job{Job: setup.JobChange, Agent: "demo_bot", OSUser: me752(t)}, linkJob(t, h.opened[0]))
+	require.Equal(t, localsetup.Job{Job: setup.JobInstall, Agent: "demo_bot", OSUser: me752(t)}, linkJob(t, h.opened[1]))
 	require.Contains(t, r.stderr, "BasaltDB on this computer is reset")
 	require.Contains(t, r.stdout, "basalt mcp --agent demo_bot")
 	require.NotContains(t, read, envAdminURL)
@@ -598,7 +687,7 @@ func TestInitResetStops(t *testing.T) {
 	} {
 		h := newFakeHost()
 		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-		h.setupCodes = []string{localsetup.CodeJobUnavailable, localsetup.CodeResetAsked}
+		h.setupCodes = []string{setup.CodeJobUnavailable, setup.CodeResetAsked}
 		v.edit(h)
 		r, _ := localInit(t, h)
 		require.Equal(t, cli.ExitError, r.code, v.name)
@@ -611,12 +700,81 @@ func TestInitResetStops(t *testing.T) {
 
 	h := newFakeHost()
 	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
-	h.setupCodes = []string{localsetup.CodeResetAsked, localsetup.CodeJobUnavailable}
+	h.setupCodes = []string{setup.CodeResetAsked, setup.CodeJobUnavailable}
 	r, _ := localInitWithin(t, 3*time.Second, h)
 	require.Equal(t, cli.ExitOK, r.code, r.stderr)
 	require.Empty(t, h.dialogs, "a No left from an earlier page resets nothing")
 	require.Len(t, h.opened, 1)
-	require.Equal(t, localsetup.JobChange, linkJob(t, h.opened[0]).Job)
+	require.Equal(t, setup.JobChange, linkJob(t, h.opened[0]).Job)
+}
+
+// The page's Update for the agent within the wait: the init that opened
+// the link says the agent can go on and exits 0 at once, without waiting
+// out the 90 seconds and without a dialog. Its probes name the agent and
+// when this init opened the link, so the engine never answers it for an
+// Update that finished before.
+func TestInitEndsAsSoonAsThePageUpdatedTheGuard(t *testing.T) {
+	t.Parallel()
+	for _, args := range [][]string{nil, {"--agent", "sales_bot"}} {
+		agent := "demo_bot"
+		if len(args) == 2 {
+			agent = args[1]
+		}
+		h := newFakeHost()
+		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
+		h.setupCodes = []string{setup.CodeJobUnavailable, setup.CodeJobUnavailable, setup.CodeGuardUpdated, setup.CodeEngineRemoved}
+		start := time.Now()
+		r, _ := localInit(t, h, args...)
+		require.Less(t, time.Since(start), 10*time.Second, "%v: init ends within a poll step, not after the wait", args)
+		require.Equal(t, cli.ExitOK, r.code, r.stderr)
+		require.Contains(t, r.stderr, "basalt: the guard is updated on the setup page. The agent "+agent+" can go on; it needs no restart.\n")
+		require.NotContains(t, r.stderr, "after a Remove on that page")
+		require.Empty(t, h.dialogs, "an Update needs no password")
+		require.Len(t, h.opened, 1)
+		require.Equal(t, 3, h.setupCalls, "%v: the ENGINE_REMOVED after it is never asked", args)
+		require.Equal(t, probe{}, h.probes[0], "the probe before the link names nothing")
+		for _, p := range h.probes[1:] {
+			require.Equal(t, agent, p.agent)
+			require.False(t, p.since.Before(start), "since is this init's, after it started")
+			require.False(t, p.since.After(time.Now()))
+			require.Equal(t, h.probes[1].since, p.since, "one since for the whole wait")
+		}
+	}
+}
+
+// A fix the page finished within the wait (the certificate's Check it, for
+// one) ends the init at once with one line naming the change and saying
+// the agent can go on.
+func TestInitEndsAsSoonAsThePageFinishedAFix(t *testing.T) {
+	t.Parallel()
+	for job, what := range map[string]string{
+		setup.JobTrust:         "the database's certificate is checked",
+		setup.JobLabels:        "columns are labeled",
+		setup.JobPasskeyAdd:    "a passkey is added",
+		setup.JobPasskeyRemove: "a passkey is removed",
+		setup.JobRepair:        "the agent's login is fixed",
+	} {
+		h := newFakeHost()
+		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
+		h.setupCodes = []string{setup.CodeJobUnavailable, setup.CodeJobUnavailable, setup.CodeChangedPrefix + job, setup.CodeEngineRemoved}
+		start := time.Now()
+		r, _ := localInit(t, h)
+		require.Less(t, time.Since(start), 10*time.Second, "%s: init ends within a poll step", job)
+		require.Equal(t, cli.ExitOK, r.code, r.stderr)
+		require.Contains(t, r.stderr, "basalt: the setup page finished a change for the agent demo_bot: "+what+". The agent can go on; it needs no restart.\n")
+		require.Empty(t, h.dialogs)
+		require.Equal(t, 3, h.setupCalls, "%s: nothing is asked after it", job)
+	}
+}
+
+// Without a fix after the link opened, the wait goes on to its end.
+func TestInitKeepsWaitingWhenNoFixFinished(t *testing.T) {
+	t.Parallel()
+	h := newFakeHost()
+	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
+	h.setupCodes = []string{setup.CodeJobUnavailable}
+	r, _ := localInitWithin(t, 3*time.Second, h)
+	require.NotContains(t, r.stderr, "finished a change")
 }
 
 func TestInitWaitsAsLongAsAnApprovalWait(t *testing.T) {
@@ -658,4 +816,70 @@ func TestPlainInitNeverReadsTheAdminEnv(t *testing.T) {
 		require.NotContains(t, read, envAdminURL, tc.name)
 		require.NotContains(t, stdout.String()+stderr.String(), "pw@db.example", tc.name)
 	}
+}
+
+// basalt init --remove: the person asked to remove BasaltDB. On an engine
+// set up it opens the removal's own link (job REMOVE, no pick first) and
+// waits as the change link does; a Remove on the page ends the wait.
+func TestInitRemoveOpensTheRemovalLink(t *testing.T) {
+	t.Parallel()
+	h := newFakeHost()
+	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true, "/etc/basalt": true}
+	h.setupCodes = []string{setup.CodeJobUnavailable, setup.CodeJobUnavailable, setup.CodeEngineRemoved}
+	r, read := localInit(t, h, "--remove", "--agent", "sales_bot")
+	require.Equal(t, cli.ExitOK, r.code, r.stderr)
+	require.Len(t, h.opened, 1)
+	require.Equal(t, localsetup.Job{Job: setup.JobRemove, Agent: "sales_bot", OSUser: me752(t)}, linkJob(t, h.opened[0]))
+	require.Equal(t, h.opened[0]+"\n", r.stdout, "no basalt mcp line: the agent is registered already")
+	require.Contains(t, r.stderr, "paste your database's admin connection string and press Remove")
+	require.Contains(t, r.stderr, "the engine is removing itself from this computer")
+	require.Empty(t, h.dialogs)
+	require.NotContains(t, read, envAdminURL)
+}
+
+// Where nothing is set up, --remove installs nothing and says so; it
+// never goes with --demo.
+func TestInitRemoveWithNothingToRemove(t *testing.T) {
+	t.Parallel()
+	h := newFakeHost()
+	r, _ := localInit(t, h, "--remove")
+	require.Equal(t, cli.ExitOK, r.code, r.stderr)
+	require.Contains(t, r.stderr, "BasaltDB is not set up on this computer, so there is nothing to remove.")
+	require.Empty(t, h.dialogs, "a removal never installs the engine service")
+	require.Empty(t, h.opened)
+
+	// An engine that serves no agent (a removal its job did not finish, or
+	// one never set up) is removed through the administrator dialog.
+	script, err := osservice.RemoveScript("linux")
+	require.NoError(t, err)
+	for _, code := range []string{setup.CodeEngineRemoved, "INVALID_ARGUMENT"} {
+		h = newFakeHost()
+		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
+		h.setupCodes = []string{code}
+		r, _ = localInit(t, h, "--remove")
+		require.Equal(t, cli.ExitOK, r.code, r.stderr)
+		require.Equal(t, []string{script}, h.dialogs, "%s: one password, the fixed removal script", code)
+		require.Equal(t, []string{servicespec.RemovePrompt}, h.prompts)
+		require.Contains(t, r.stderr, "the engine service is removed from this computer")
+		require.Empty(t, h.opened)
+	}
+
+	r, _ = localInit(t, newFakeHost(), "--remove", "--demo")
+	require.Equal(t, cli.ExitUsage, r.code)
+	require.Contains(t, r.stderr, "--remove and --demo do not go together")
+}
+
+// A Remove that leaves the engine other agents ends the wait at once
+// (AGENT_REMOVED): no ENGINE_REMOVED comes, and init does not wait the
+// full 90 seconds.
+func TestInitEndsWhenThePageRemovesOneAgentOfMany(t *testing.T) {
+	t.Parallel()
+	h := newFakeHost()
+	h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true, "/etc/basalt": true}
+	h.setupCodes = []string{setup.CodeJobUnavailable, setup.CodeJobUnavailable, setup.CodeAgentRemoved}
+	r, _ := localInit(t, h, "--remove")
+	require.Equal(t, cli.ExitOK, r.code, r.stderr)
+	require.Equal(t, 3, h.setupCalls)
+	require.Contains(t, r.stderr, "The engine stays on this computer for its other agents.")
+	require.Empty(t, h.dialogs)
 }

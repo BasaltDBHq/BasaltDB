@@ -13,7 +13,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval/approvaltest"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
@@ -46,10 +45,10 @@ func (unsafeGuard) ReinstallNotice(context.Context, int) (string, bool, error) {
 }
 
 // gatedService is a real agent service on an unsafe guard. Its stores are
-// empty interfaces: a call that got past Admit would panic, so a test that
-// passes relayed nothing.
+// empty interfaces but for their kind: a call that got past Admit would
+// panic, so a test that passes relayed nothing.
 func gatedService(store *links.Secrets) *Service {
-	d := testAgentDeps("demo_bot", struct{ SQLStore }{})
+	d := testAgentDeps("demo_bot", postgresStore{})
 	d.Core.PagesBase, d.Delivery.Links, d.Status.Probe = links.Portal, store, unsafeGuard{}
 	return NewService(d)
 }
@@ -81,7 +80,7 @@ func TestVaultSessionOnAnUnsafeGuardAnswersAsLoopback(t *testing.T) {
 
 	person, err := passkeytest.New(passkey.Production)
 	require.NoError(t, err)
-	as, err := person.Sign(approval.Challenge("{}"), passkeytest.FlagsUPUV, nil)
+	as, err := person.Sign(passkeytest.Challenge("{}"), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	approveBody, err := json.Marshal(approvaltest.NewResponse(id, as))
 	require.NoError(t, err)

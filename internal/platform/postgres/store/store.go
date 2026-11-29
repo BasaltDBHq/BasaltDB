@@ -10,11 +10,10 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
-	"github.com/basaltdbhq/basaltdb/internal/lib/pgquerier"
-	"github.com/basaltdbhq/basaltdb/internal/lib/sqlport"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/ledger"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgquerier"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
 )
 
 // DB is the part of a pgx pool the store needs.
@@ -26,29 +25,37 @@ type DB interface {
 // Store runs one agent's writes through the guard and reads its runs and
 // change records, always on the agent's own credential.
 type Store struct {
-	db       DB
-	reader   *Reader
-	limits   sqlguard.Limits
-	now      func() time.Time
-	returned ReturnedFunc
+	db     DB
+	reader *Reader
+	limits action.Limits
+	now    func() time.Time
 }
 
-// ReturnedFunc sees the rows a write returns (RETURNING) inside the write's
-// transaction, before COMMIT: the engine adds their PII values to the
-// dictionary there. An error rolls the write back, so no value it could not
-// handle is applied or returned (fail closed). tx is the write's
-// transaction, driver-free.
-type ReturnedFunc func(ctx context.Context, tx sqlport.Port, cols []action.Column, rows []map[string]any) error
+// Returned sees the rows a write returns (RETURNING) inside the write's
+// transaction, before COMMIT: the caller adds their PII values to the
+// dictionary there, reading the classes on tx. An error rolls the write
+// back, so no value it could not handle is applied or returned (fail
+// closed). tx is the write's transaction, driver-free. It is an alias of a
+// plain func type, so the wiring's SQL store port declares the same shape
+// itself and stays a port, not a reference to this adapter.
+//
+// A write that returns rows with a nil Returned is refused before COMMIT
+// (errNoReturned); a write that returns none never calls it.
+type Returned = func(ctx context.Context, tx sqlport.Port, cols []action.Column, rows []map[string]any) error
+
+// errNoReturned refuses a write that returned rows with no Returned to hand
+// them to: an engine defect, rolled back so nothing unseen is applied.
+var errNoReturned = errors.New("postgres: a write returned rows with no Returned to hand them to")
 
 // NewStore returns a store on db. Every transaction it begins is pinned
 // (guard.PinSession), so the row images the guard stores, the lines a
 // person signs and a revert's conflict check do not depend on the
 // session's TimeZone or styles. It panics on a nil db or clock.
-func NewStore(db DB, limits sqlguard.Limits, now func() time.Time) *Store {
+func NewStore(db DB, limits action.Limits, now func() time.Time) *Store {
 	if db == nil || now == nil {
 		panic("postgres: db and clock required")
 	}
-	return &Store{db: guard.Pinned(db), reader: NewReader(db, limits, now), limits: limits, now: now, returned: noReturned}
+	return &Store{db: guard.Pinned(db), reader: NewReader(db, limits, now), limits: limits, now: now}
 }
 
 // readRaw is Read before MapError.
@@ -56,21 +63,9 @@ func (s *Store) readRaw(ctx context.Context, sql string, params []any, stmt acti
 	return s.reader.Read(ctx, sql, params, stmt)
 }
 
-func noReturned(context.Context, sqlport.Port, []action.Column, []map[string]any) error { return nil }
-
-// WithReturned has every write hand its returned rows to f before COMMIT.
-// It panics on a nil f.
-func (s *Store) WithReturned(f ReturnedFunc) *Store {
-	if f == nil {
-		panic("postgres: nil returned-rows hook")
-	}
-	s.returned = f
-	return s
-}
-
 // findRunRaw is FindRun before MapError.
 func (s *Store) findRunRaw(ctx context.Context, id uuid.UUID) (action.Run, error) {
-	q, args, err := psql.Select("task_id", "intent").From("basalt_meta.agent_runs").
+	q, args, err := sqlport.Builder.Select("task_id", "intent").From("basalt_meta.agent_runs").
 		Where(sq.Eq{"run_id": id.String()}).ToSql()
 	if err != nil {
 		return action.Run{}, err
@@ -93,20 +88,20 @@ func (s *Store) startRunRaw(ctx context.Context, in action.Intent) error {
 }
 
 // writeRaw is Write before MapError.
-func (s *Store) writeRaw(ctx context.Context, in action.Intent, op action.Op, sql string, params []any) (action.WriteResult, error) {
-	return s.write(ctx, op, sql, params, func(tx pgx.Tx) error {
+func (s *Store) writeRaw(ctx context.Context, in action.Intent, op action.Op, sql string, params []any, returned Returned) (action.WriteResult, error) {
+	return s.write(ctx, op, sql, params, returned, func(tx pgx.Tx) error {
 		return guard.BeginGuarded(ctx, tx, guardIntent(in), s.limits.StatementTimeout)
 	})
 }
 
 // writeApprovedRaw is WriteApproved before MapError.
-func (s *Store) writeApprovedRaw(ctx context.Context, in action.Intent, approvalID uuid.UUID, op action.Op, sql string, params []any) (action.WriteResult, error) {
-	return s.write(ctx, op, sql, params, func(tx pgx.Tx) error {
+func (s *Store) writeApprovedRaw(ctx context.Context, in action.Intent, approvalID uuid.UUID, op action.Op, sql string, params []any, returned Returned) (action.WriteResult, error) {
+	return s.write(ctx, op, sql, params, returned, func(tx pgx.Tx) error {
 		return guard.BeginApproved(ctx, tx, guardIntent(in), s.limits.StatementTimeout, approvalID)
 	})
 }
 
-func (s *Store) write(ctx context.Context, op action.Op, sql string, params []any, begin func(pgx.Tx) error) (action.WriteResult, error) {
+func (s *Store) write(ctx context.Context, op action.Op, sql string, params []any, returned Returned, begin func(pgx.Tx) error) (action.WriteResult, error) {
 	start := s.now()
 	var res action.WriteResult
 	err := pgx.BeginTxFunc(ctx, s.db, pgx.TxOptions{}, func(tx pgx.Tx) error {
@@ -118,7 +113,11 @@ func (s *Store) write(ctx context.Context, op action.Op, sql string, params []an
 			return err
 		}
 		if len(rows) > 0 {
-			if err := s.returned(ctx, pgquerier.Neutralize(tx), cols, rows); err != nil {
+			// Rows no one sees are never returned: the write rolls back.
+			if returned == nil {
+				return errNoReturned
+			}
+			if err := returned(ctx, pgquerier.Neutralize(tx), cols, rows); err != nil {
 				return err
 			}
 		}
@@ -137,7 +136,7 @@ func (s *Store) write(ctx context.Context, op action.Op, sql string, params []an
 }
 
 func (s *Store) countRows(ctx context.Context, tx pgx.Tx, change uuid.UUID, rows *int) error {
-	q, args, err := psql.Select("rows").From("basalt_meta.agent_changes").
+	q, args, err := sqlport.Builder.Select("rows").From("basalt_meta.agent_changes").
 		Where(sq.Eq{"change_id": change.String()}).ToSql()
 	if err != nil {
 		return err
@@ -147,7 +146,11 @@ func (s *Store) countRows(ctx context.Context, tx pgx.Tx, change uuid.UUID, rows
 
 // recordReadRaw is RecordRead before MapError.
 func (s *Store) recordReadRaw(ctx context.Context, r action.Read) (uuid.UUID, error) {
-	return guard.RecordRead(ctx, s.db, guardRead(r))
+	gr, err := guardRead(r)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return guard.RecordRead(ctx, s.db, gr)
 }
 
 // recordRefusalRaw is RecordRefusal before MapError.

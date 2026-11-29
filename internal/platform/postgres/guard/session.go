@@ -12,10 +12,9 @@ import (
 	sq "github.com/Masterminds/squirrel"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-)
 
-// psql builds calls with Postgres placeholders.
-var psql = sq.StatementBuilder.PlaceholderFormat(sq.Dollar)
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
+)
 
 // Values of basalt.mode.
 const (
@@ -99,10 +98,16 @@ func SetTimeouts(ctx context.Context, tx pgx.Tx, timeout time.Duration) error {
 	}
 	ms := strconv.FormatInt(timeout.Milliseconds(), 10)
 	idle := strconv.FormatInt(max(timeout, IdleFloor).Milliseconds(), 10)
-	return execCall(ctx, tx, sq.Expr(
-		"pg_catalog.set_config('statement_timeout', ?, true), pg_catalog.set_config('lock_timeout', ?, true), "+
-			"pg_catalog.set_config('idle_in_transaction_session_timeout', ?, true)",
-		ms, ms, idle))
+	sql, args, err := sqlport.Builder.Select().
+		Column(sqlport.StatementTimeout(timeout)).
+		Column(sq.Expr("pg_catalog.set_config('lock_timeout', ?, true)", ms)).
+		Column(sq.Expr("pg_catalog.set_config('idle_in_transaction_session_timeout', ?, true)", idle)).
+		ToSql()
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, sql, args...)
+	return err
 }
 
 // Finish describes the statement that just ran in a guarded transaction.
@@ -130,28 +135,37 @@ func FinishChange(ctx context.Context, tx pgx.Tx, f Finish) (uuid.UUID, error) {
 // Refusal is an action the engine or the guard refused.
 type Refusal struct {
 	Intent    Intent
-	Op        string // SELECT, INSERT, UPDATE, DELETE or OTHER
+	Op        string // READ, INSERT, UPDATE, DELETE or OTHER (BasaltDB's op)
 	Statement string
 	Params    []any
 	Code      string
 	Reason    string
 	Duration  time.Duration
+	// Resources are the relations the statement names, as written; none
+	// when it did not parse. They are recorded qualified
+	// (qualifiedResources).
+	Resources []string
 }
 
 // RecordRefusal writes a REFUSED change record and ledger row. Call it in a
 // new transaction (or autocommit) after the refused one rolled back. A NUL,
 // which Postgres text and jsonb cannot hold, is stored as U+FFFD in every
 // text field and parameter (storable), so a NUL an agent sends cannot keep
-// its refused attempt out of the ledger.
+// its refused attempt out of the ledger. Op is Basalt's (READ for a read,
+// CONTRACT.md, Stores, Operations); the guard records SELECT as the verb.
+// The resources are qualified in q's session, as the agent's statement
+// would have resolved them. The agent service records the refusal once
+// more without resources when a call with them fails.
 func RecordRefusal(ctx context.Context, q Querier, r Refusal) (uuid.UUID, error) {
 	params, err := paramsJSON(r.Params)
 	if err != nil {
 		return uuid.Nil, err
 	}
 	return returnUUID(ctx, q, sq.Expr(
-		"basalt_meta.record_refusal(?::uuid, ?::uuid, ?, ?, ?, nullif(?::jsonb, 'null'), ?, ?, ?::int)",
+		"basalt_meta.record_refusal(?::uuid, ?::uuid, ?, ?, ?, nullif(?::jsonb, 'null'), ?, ?, ?::int, ?)",
 		nullUUID(r.Intent.RunID), nullUUID(r.Intent.TaskID), storableText(r.Intent.Text), storableText(r.Op),
-		storableText(r.Statement), params, storableText(r.Code), storableText(r.Reason), r.Duration.Milliseconds()))
+		storableText(r.Statement), params, storableText(r.Code), storableText(r.Reason), r.Duration.Milliseconds(),
+		qualifiedResources(storableTexts(r.Resources))))
 }
 
 // EventKind is an engine event record_event accepts.
@@ -204,6 +218,15 @@ func storableText(s string) string {
 	return strings.ReplaceAll(s, "\x00", nulReplacement)
 }
 
+// storableTexts is names with storableText applied to each.
+func storableTexts(names []string) []string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = storableText(n)
+	}
+	return out
+}
+
 // storable is v, as decoded from JSON, with storableText applied to every
 // string and object key in it: jsonb refuses \u0000.
 func storable(v any) any {
@@ -231,7 +254,7 @@ func storable(v any) any {
 
 // execCall runs SELECT <call> and discards the result.
 func execCall(ctx context.Context, q Querier, call sq.Sqlizer) error {
-	sql, args, err := psql.Select().Column(call).ToSql()
+	sql, args, err := sqlport.Builder.Select().Column(call).ToSql()
 	if err != nil {
 		return err
 	}
@@ -240,7 +263,7 @@ func execCall(ctx context.Context, q Querier, call sq.Sqlizer) error {
 }
 
 func returnUUID(ctx context.Context, q Querier, call sq.Sqlizer) (uuid.UUID, error) {
-	sql, args, err := psql.Select().Column(call).ToSql()
+	sql, args, err := sqlport.Builder.Select().Column(call).ToSql()
 	if err != nil {
 		return uuid.Nil, err
 	}

@@ -10,29 +10,27 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
-	"github.com/basaltdbhq/basaltdb/internal/core/approval"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
 
 // prepareSigned prepares a revert as the agent (the CLI's relay) and signs
 // its binding with the person's passkey, as the revert page does.
-func prepareSigned(t *testing.T, a *guardtest.Agent, p *passkeytest.Authenticator, kind revert.Scope, id uuid.UUID) (action.PreparedRevert, passkey.Assertion) {
+func prepareSigned(t *testing.T, a *guardtest.Agent, p *passkeytest.Authenticator, kind revert.Scope, id uuid.UUID) (revertstore.PreparedRevert, passkey.Assertion) {
 	t.Helper()
-	prep, err := guard.PrepareRevert(context.Background(), a.Conn, action.Scope{Kind: kind, ID: id}, "Undo a bad run")
+	prep, err := guard.PrepareRevert(context.Background(), a.Conn, revertstore.Scope{Kind: kind, ID: id}, "Undo a bad run")
 	require.NoError(t, err)
-	as, err := p.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+	as, err := p.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	return prep, as
 }
 
 // revertRun prepares, signs and applies a revert of scope.
-func revertScope(t *testing.T, a *guardtest.Agent, p *passkeytest.Authenticator, kind revert.Scope, id uuid.UUID) action.AppliedRevert {
+func revertScope(t *testing.T, a *guardtest.Agent, p *passkeytest.Authenticator, kind revert.Scope, id uuid.UUID) revertstore.AppliedRevert {
 	t.Helper()
 	prep, as := prepareSigned(t, a, p, kind, id)
 	out, err := guard.ApplyRevert(context.Background(), a.Conn, prep.RevertID, as)
@@ -42,10 +40,21 @@ func revertScope(t *testing.T, a *guardtest.Agent, p *passkeytest.Authenticator,
 
 func requireRevertInvalid(t *testing.T, err error, detail string) {
 	t.Helper()
-	requireCode(t, err, guardmodel.CodeRevertInvalid)
+	requireCode(t, err, guard.CodeRevertInvalid)
 	var pg *pgconn.PgError
 	require.True(t, errors.As(err, &pg))
 	require.Contains(t, pg.Detail, detail)
+}
+
+// requireRevertRefused is REVERT_INVALID with the typed detail code and a
+// hint that contains hint (version 11).
+func requireRevertRefused(t *testing.T, err error, code, hint string) {
+	t.Helper()
+	requireCode(t, err, guard.CodeRevertInvalid)
+	var pg *pgconn.PgError
+	require.True(t, errors.As(err, &pg))
+	require.Equal(t, code, pg.Detail)
+	require.Contains(t, pg.Hint, hint)
 }
 
 func leadStatus(t *testing.T, d *guardtest.DB, id int) string {
@@ -82,7 +91,7 @@ func TestApplyRevertRestoresAndSkips(t *testing.T) {
 	require.Equal(t, 5, count(t, d.Admin, `SELECT count(seq)::int FROM basalt_meta.ledger WHERE change_id = $1 AND kind = 'ROW_CHANGE'
 		AND detail -> 'revertOf' ? $2`, out.ChangeID, original.String()))
 	skipped := scalarOf[string](t, d.Admin, `SELECT detail -> 'skipped' ->> 0 FROM basalt_meta.ledger WHERE kind = 'REVERTED'`)
-	require.JSONEq(t, `{"table": "public.leads", "key": {"id": 93}, "conflict": "CHANGED_AFTER"}`, skipped)
+	require.JSONEq(t, `{"resource": "public.leads", "key": {"id": 93}, "conflict": "CHANGED_AFTER"}`, skipped)
 	require.Equal(t, "APPLIED", scalarOf[string](t, a.Conn, `SELECT status FROM basalt_meta.agent_reverts`))
 	require.Nil(t, guardVerify(t, d))
 }
@@ -109,7 +118,7 @@ func TestApplyRevertDeletesInsertsAndCascades(t *testing.T) {
 	require.Equal(t, tags, tableDigest(t, d, "public.note_tags"), "cascaded tags restored")
 	require.Equal(t, owners, tableDigest(t, d, "public.lead_owner"), "SET NULL undone")
 	require.Zero(t, count(t, a.Conn, `SELECT count(change_id)::int FROM basalt_meta.agent_changes
-		WHERE run_id = $1 AND op <> 'SELECT' AND status <> 'REVERTED'`, in.RunID), "every change fully reverted")
+		WHERE run_id = $1 AND op <> 'READ' AND status <> 'REVERTED'`, in.RunID), "every change fully reverted")
 	require.Nil(t, guardVerify(t, d))
 }
 
@@ -196,7 +205,7 @@ func TestApplyRefusedWhenRowChangedAfterPreview(t *testing.T) {
 	d.Exec(t, `UPDATE public.leads SET status = 'person' WHERE id = 111`)
 
 	_, err := guard.ApplyRevert(ctx, a.Conn, prep.RevertID, as)
-	requireRevertInvalid(t, err, "rows changed since the preview")
+	requireRevertRefused(t, err, guard.RevertRowsChanged, "rows changed since the preview")
 	require.Equal(t, "won", leadStatus(t, d, 110), "nothing was written")
 	require.Equal(t, "PENDING", scalarOf[string](t, a.Conn, `SELECT status FROM basalt_meta.agent_reverts`))
 }
@@ -215,37 +224,37 @@ func TestApplyRefusals(t *testing.T) {
 		forger, err := passkeytest.New(passkey.Production)
 		require.NoError(t, err)
 		forger.ID = p.ID
-		forged, err := forger.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+		forged, err := forger.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 		require.NoError(t, err)
 		_, err = guard.ApplyRevert(ctx, a.Conn, prep.RevertID, forged)
 		requireRevertInvalid(t, err, "bad passkey signature")
 	})
 	t.Run("a signature over another binding", func(t *testing.T) {
-		other, err := p.Sign(approval.Challenge(prep.BindingText+" "), passkeytest.FlagsUPUV, nil)
+		other, err := p.Sign(passkeytest.Challenge(prep.BindingText+" "), passkeytest.FlagsUPUV, nil)
 		require.NoError(t, err)
 		_, err = guard.ApplyRevert(ctx, a.Conn, prep.RevertID, other)
 		requireRevertInvalid(t, err, "client data does not match")
 	})
 	t.Run("an unknown revert", func(t *testing.T) {
 		_, err := guard.ApplyRevert(ctx, a.Conn, uuid.Must(uuid.NewV7()), as)
-		requireRevertInvalid(t, err, "no such revert")
+		requireRevertRefused(t, err, guard.RevertNotFound, "no such revert")
 	})
 	t.Run("a superuser relay", func(t *testing.T) {
 		_, err := guard.ApplyRevert(ctx, d.Admin, prep.RevertID, as)
-		requireCode(t, err, guardmodel.CodeNotAllowed)
+		requireCode(t, err, guard.CodeNotAllowed)
 	})
 
 	_, err := guard.ApplyRevert(ctx, a.Conn, prep.RevertID, as)
 	require.NoError(t, err)
 	_, err = guard.ApplyRevert(ctx, a.Conn, prep.RevertID, as)
-	requireRevertInvalid(t, err, "already applied")
+	requireRevertRefused(t, err, guard.RevertAlreadyApplied, "already applied")
 
 	require.NoError(t, guardtest.Guarded(ctx, a.Conn, newRun(t, a, "Another"), `UPDATE public.leads SET status = 'won' WHERE id = 121`))
 	late, lateAs := prepareSigned(t, a, p, revert.ScopeChange,
 		scalarOf[uuid.UUID](t, a.Conn, `SELECT change_id FROM basalt_meta.agent_changes WHERE op = 'UPDATE' ORDER BY change_id DESC LIMIT 1`))
 	d.Exec(t, `UPDATE basalt_meta.reverts SET expires_at = now() - interval '1 second' WHERE revert_id = $1`, late.RevertID)
 	_, err = guard.ApplyRevert(ctx, a.Conn, late.RevertID, lateAs)
-	requireCode(t, err, guardmodel.CodeRevertExpired)
+	requireCode(t, err, guard.CodeRevertExpired)
 }
 
 func TestRevertOfRevert(t *testing.T) {
@@ -263,8 +272,8 @@ func TestRevertOfRevert(t *testing.T) {
 	for _, l := range again {
 		require.Equal(t, revert.ConflictAlreadyReverted, conflictOf(l))
 	}
-	_, err := guard.PrepareRevert(ctx, a.Conn, action.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo again")
-	requireCode(t, err, guardmodel.CodeNothingToRevert)
+	_, err := guard.PrepareRevert(ctx, a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo again")
+	requireCode(t, err, guard.CodeNothingToRevert)
 
 	undo := revertScope(t, a, p, revert.ScopeChange, first.ChangeID)
 	require.Equal(t, 2, undo.Rows)
@@ -285,7 +294,7 @@ func TestStaleReadAfterRevert(t *testing.T) {
 	require.NoError(t, guardtest.Guarded(ctx, a.Conn, in, `UPDATE public.leads SET status = 'won' WHERE id = 140`))
 	revertScope(t, a, p, revert.ScopeRun, in.RunID)
 	err := guardtest.Guarded(ctx, a.Conn, in, `UPDATE public.leads SET status = 'won again' WHERE id = 140`)
-	requireCode(t, err, guardmodel.CodeStaleRead)
+	requireCode(t, err, guard.CodeStaleRead)
 }
 
 func TestAppTriggerRunsOnRevert(t *testing.T) {
@@ -312,7 +321,7 @@ func TestPruneRevertValues(t *testing.T) {
 	a := d.NewAgent(t, "bot", leads, leads)
 	in := newRun(t, a, "Win a lead")
 	require.NoError(t, guardtest.Guarded(context.Background(), a.Conn, in, `UPDATE public.leads SET status = 'won' WHERE id = 150`))
-	_, err := guard.PrepareRevert(context.Background(), a.Conn, action.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo")
+	_, err := guard.PrepareRevert(context.Background(), a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo")
 	require.NoError(t, err)
 	d.Exec(t, `SELECT basalt_meta._prune(now() + interval '31 days')`)
 	require.Zero(t, count(t, d.Admin, `SELECT count(revert_id)::int FROM basalt_meta.reverts WHERE lines IS NOT NULL OR binding_text IS NOT NULL`))

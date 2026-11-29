@@ -7,8 +7,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	mcpcontract "github.com/basaltdbhq/basaltdb/api/mcp"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
+	"github.com/basaltdbhq/basaltdb/internal/testkit/stepcatalogtest"
 )
 
 const callBoom = `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"boom","arguments":{}}}`
@@ -27,9 +29,9 @@ func TestToolPanicEndsTheCallNotTheEngine(t *testing.T) {
 	var gotTool string
 	var gotValue any
 	var gotStack []byte
-	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "1", OnPanic: func(tool string, v any, stack []byte) string {
+	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "1", OnPanic: func(tool string, v any, stack []byte) (string, string) {
 		gotTool, gotValue, gotStack = tool, v, stack
-		return "report-id-1"
+		return "error-id-1", "report-id-1"
 	}}, boomTool())
 	resps := serve(t, s, callBoom, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
 	require.Len(t, resps, 2, "the server answered the next request")
@@ -47,18 +49,21 @@ func TestToolPanicEndsTheCallNotTheEngine(t *testing.T) {
 	require.Contains(t, te.PersonMessage, "report-id-1")
 	require.Contains(t, te.PersonMessage, "status tool")
 	require.NotContains(t, te.PersonMessage, "basalt crash")
-	require.NotEmpty(t, te.NextSteps)
+	require.Equal(t, "error-id-1", te.ErrorID)
+	stepcatalogtest.RequireObeysCatalog(t, stepcatalogtest.Case{Tool: "boom"}, &te, mcpcontract.OperatedByPerson)
 }
 
 func TestToolPanicWithoutAReportStillAnswersInternal(t *testing.T) {
 	t.Parallel()
-	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "1", OnPanic: func(string, any, []byte) string { return "" }}, boomTool())
+	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "1", OnPanic: func(string, any, []byte) (string, string) { return "error-id-2", "" }}, boomTool())
 	text, isError := toolText(t, serve(t, s, callBoom)[0].Result)
 	require.True(t, isError)
 	var te toolresult.ToolError
 	require.NoError(t, json.Unmarshal([]byte(text), &te))
 	require.Equal(t, "INTERNAL", te.Code)
-	require.Empty(t, te.PersonMessage)
+	require.Contains(t, te.PersonMessage, "could not save a crash report")
+	require.Equal(t, "error-id-2", te.ErrorID)
+	stepcatalogtest.RequireObeysCatalog(t, stepcatalogtest.Case{Tool: "boom"}, &te, mcpcontract.OperatedByPerson)
 }
 
 // TestToolPanicIsNotRecoveredWithoutOnPanic: no hook, no change in behavior.

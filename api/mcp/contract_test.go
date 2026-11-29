@@ -14,6 +14,7 @@ import (
 	mcpcontract "github.com/basaltdbhq/basaltdb/api/mcp"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/testkit/contractdoc"
+	"github.com/basaltdbhq/basaltdb/internal/testkit/stepcatalogtest"
 )
 
 var (
@@ -122,7 +123,7 @@ func TestAgentRevertToolsHaveContracts(t *testing.T) {
 	require.True(t, ok)
 	require.NotContains(t, props, "signature", "the page relays the signature")
 	require.Contains(t, props, "taskId", "RS-7: served now that the engine checks the agent ran in the task")
-	for _, filter := range []string{"runs", "tables"} {
+	for _, filter := range []string{"runs", "resources"} {
 		require.Contains(t, props, filter, "RS-1: the filters are served")
 	}
 }
@@ -159,8 +160,8 @@ func TestRevertScopeArguments(t *testing.T) {
 	all, err := mcpcontract.LoadAll()
 	require.NoError(t, err)
 	for tool, names := range map[string][]string{
-		"request_revert": {"runs", "tables"},
-		"preview_revert": {"runs", "tables"},
+		"request_revert": {"runs", "resources"},
+		"preview_revert": {"runs", "resources"},
 	} {
 		written, ok := mcpcontract.Find(all, tool)
 		require.True(t, ok, tool)
@@ -174,7 +175,7 @@ func TestRevertScopeArguments(t *testing.T) {
 			require.False(t, strings.HasPrefix(desc, mcpcontract.PlannedPrefix), "%s.%s is served", tool, name)
 			require.Contains(t, servedProps, name, "%s.%s is served", tool, name)
 		}
-		for _, name := range []string{"runs", "tables"} {
+		for _, name := range []string{"runs", "resources"} {
 			require.EqualValues(t, mcpcontract.MaxScopeFilter, mustMap(t, props[name])["maxItems"], "%s.%s cap (owner, Q10)", tool, name)
 		}
 	}
@@ -797,13 +798,13 @@ func TestCheckServed(t *testing.T) {
 		{Name: "done", Status: mcpcontract.StatusImplemented},
 		{Name: "later", Status: mcpcontract.StatusPlanned},
 	}
-	require.NoError(t, mcpcontract.CheckServed(tools, []string{"done"}))
-	require.NoError(t, mcpcontract.CheckServed(tools, []string{"done", "later"}))
+	require.NoError(t, stepcatalogtest.CheckServed(tools, []string{"done"}))
+	require.NoError(t, stepcatalogtest.CheckServed(tools, []string{"done", "later"}))
 
-	err := mcpcontract.CheckServed(tools, nil)
+	err := stepcatalogtest.CheckServed(tools, nil)
 	require.ErrorContains(t, err, `"done" is IMPLEMENTED but not served`)
 
-	err = mcpcontract.CheckServed(tools, []string{"done", "rogue"})
+	err = stepcatalogtest.CheckServed(tools, []string{"done", "rogue"})
 	require.ErrorContains(t, err, `"rogue" is served but has no contract`)
 }
 
@@ -817,7 +818,7 @@ func TestCheckServedNoToolsYet(t *testing.T) {
 			served = append(served, tool.Name)
 		}
 	}
-	require.NoError(t, mcpcontract.CheckServed(tools, served))
+	require.NoError(t, stepcatalogtest.CheckServed(tools, served))
 }
 
 // requireClosedObject checks an input schema rejects unknown arguments and
@@ -860,6 +861,20 @@ func walkSchema(t *testing.T, where string, node any) {
 	case []any:
 		for _, child := range v {
 			walkSchema(t, where, child)
+		}
+	}
+}
+
+// TestInputSchemasHaveNoTopLevelCombinators holds every tool's inputSchema
+// to a plain object: some MCP clients reject a tool whose schema has oneOf,
+// anyOf or allOf at the top. The server enforces such choices itself.
+func TestInputSchemasHaveNoTopLevelCombinators(t *testing.T) {
+	t.Parallel()
+	tools, err := mcpcontract.LoadAll()
+	require.NoError(t, err)
+	for _, tool := range tools {
+		for _, key := range []string{"oneOf", "anyOf", "allOf"} {
+			require.NotContains(t, tool.InputSchema, key, "%s: inputSchema must not have %s at the top level", tool.Name, key)
 		}
 	}
 }

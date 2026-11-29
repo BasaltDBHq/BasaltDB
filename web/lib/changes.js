@@ -58,10 +58,10 @@ export function tableGroups(items) {
   const groups = [];
   const byKey = new Map();
   for (const item of items) {
-    const k = JSON.stringify([item.line.table, item.line.cascaded]);
+    const k = JSON.stringify([item.line.resource, item.line.cascaded]);
     let g = byKey.get(k);
     if (g === undefined) {
-      g = { table: item.line.table, cascaded: item.line.cascaded, items: [] };
+      g = { resource: item.line.resource, cascaded: item.line.cascaded, items: [] };
       byKey.set(k, g);
       groups.push(g);
     }
@@ -69,7 +69,7 @@ export function tableGroups(items) {
   }
   // The approval and the revert page list the same rows in the same order:
   // the table's own rows first, then cascaded ones, each by table name.
-  return groups.sort((a, b) => Number(a.cascaded) - Number(b.cascaded) || compareText(a.table, b.table));
+  return groups.sort((a, b) => Number(a.cascaded) - Number(b.cascaded) || compareText(a.resource, b.resource));
 }
 
 function compareText(a, b) {
@@ -124,9 +124,9 @@ function sides(line, mid, skipped) {
   return { before: before ?? null, after: after ?? null };
 }
 
-// columnsOf is the group's columns: in table order when the engine sent it
-// (order, unsigned and for display only), any column it does not list after
-// them in the order the rows carry; in the rows' order without it (a long
+// columnsOf is the group's columns: in the store's field order when the
+// engine sent it (order, unsigned and for display only), any field it does
+// not list after them in the order the rows carry; in the rows' order without it (a long
 // link). Every column the rows carry is shown either way.
 function columnsOf(views, mid, skipped, order = []) {
   const cols = new Set();
@@ -140,6 +140,9 @@ function columnsOf(views, mid, skipped, order = []) {
   return [...listed, ...rest];
 }
 
+// LONG_VALUE is the length, in characters, past which a value may wrap.
+const LONG_VALUE = 32;
+
 // cell is col's value in member, or in the key when member leaves the key
 // out; empty when the row has no such column.
 function cell(v, member, col, cls) {
@@ -148,7 +151,12 @@ function cell(v, member, col, cls) {
   if (from === null) return el("td", cls);
   const text = rawText(v.line, from, col);
   const info = largeInfo(text);
-  if (info === null) return el("td", v.secret.has(col) ? `${cls} secret`.trim() : cls, visibleText(text));
+  if (info === null) {
+    // A short value stays on one line; only a long one wraps (style.css).
+    const shown = visibleText(text);
+    const kinds = [v.secret.has(col) ? "secret" : "", [...shown].length > LONG_VALUE ? "long" : ""];
+    return el("td", [cls, ...kinds].filter(Boolean).join(" "), shown);
+  }
   // A value over 1 MiB of text shows by size and hash; the hash fills in
   // when the digest is done.
   const td = el("td", `${cls} large`.trim(), largeShown(text, info));
@@ -253,7 +261,8 @@ export function groupTable(views, opts) {
 //   why         line => the reason it is left alone, or null
 //   highlights  (view, col) => whether an update changes col
 //   notes       lines => notes under the table, for the group's lines
-//   columns     Map from table to its columns in table order (engine only)
+//   fields      Map from resource to its field names in the store's order
+//               (engine only)
 export function changeGroups(items, opts) {
   return tableGroups(items).map((g) => {
     const views = g.items
@@ -262,7 +271,7 @@ export function changeGroups(items, opts) {
       .map((r) => r.view);
     const box = el("div", "group");
     const head = el("div", "group-head");
-    head.append(el("span", "table-name", visibleText(g.table)));
+    head.append(el("span", "table-name", visibleText(g.resource)));
     head.append(el("span", "count", plural(g.items.length, "row")));
     if (g.cascaded) head.append(el("span", "tag", "cascaded"));
     const redacted = g.items.some(({ line }) => line.redacted);
@@ -272,7 +281,7 @@ export function changeGroups(items, opts) {
     box.append(head);
     if (hidden && opts.longLink) box.append(el("p", "group-note", OPEN_FROM_ENGINE));
     const scroll = el("div", "scroll");
-    scroll.append(groupTable(views, { ...opts, order: opts.columns?.get(g.table) ?? [] }));
+    scroll.append(groupTable(views, { ...opts, order: opts.fields?.get(g.resource) ?? [] }));
     box.append(scroll);
     for (const text of opts.notes(g.items.map((i) => i.line))) box.append(el("p", "group-note", text));
     for (const v of views) {

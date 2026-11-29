@@ -11,9 +11,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	revertsvc "github.com/basaltdbhq/basaltdb/internal/revert"
@@ -21,7 +21,7 @@ import (
 
 func rejectPath(id uuid.UUID) string { return "/api/v1/reverts/" + id.String() + "/reject" }
 
-func requireGuardCode(t *testing.T, err error, want guardmodel.Code) {
+func requireGuardCode(t *testing.T, err error, want guard.Code) {
 	t.Helper()
 	code, ok := guard.CodeOf(err)
 	require.True(t, ok, "%v", err)
@@ -121,7 +121,7 @@ func TestRejectRouteBeforeAWiden(t *testing.T) {
 
 	// The signature the person made before the reject applies nothing.
 	_, err = guard.ApplyRevert(context.Background(), e.bot.Conn, id, signed)
-	requireGuardCode(t, err, guardmodel.CodeRevertInvalid)
+	requireGuardCode(t, err, guard.CodeRevertInvalid)
 	var status string
 	require.NoError(t, e.d.Admin.QueryRow(context.Background(), `SELECT status FROM public.leads WHERE id = 30`).Scan(&status))
 	require.Equal(t, "bot", status, "nothing was reverted")
@@ -145,7 +145,7 @@ func TestRejectRouteAfterAWiden(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, e.p.post(rejectPath(id), pageOrigin, agentSecret, rejectBody(t, nil), &perr),
 		"the agent's old link cannot reject")
 	_, err := guard.RejectRevert(ctx, e.bot.Conn, id, "", nil)
-	requireGuardCode(t, err, guardmodel.CodeRevertInvalid)
+	requireGuardCode(t, err, guard.CodeRevertInvalid)
 	require.ErrorContains(t, err, "REVERT_INVALID")
 
 	// The engine restarts: the person's link still opens, but the token is
@@ -177,7 +177,7 @@ func TestRejectRouteOthersRevertsReadAsUnknown(t *testing.T) {
 	e := newRescopeEnv(t)
 	ctx := context.Background()
 	_, secret := e.request(t)
-	theirs, err := guard.PrepareRevert(ctx, e.helper.Conn, action.Scope{Kind: revert.ScopeTask, ID: e.task}, "x")
+	theirs, err := guard.PrepareRevert(ctx, e.helper.Conn, revertstore.Scope{Kind: revert.ScopeTask, ID: e.task}, "x")
 	require.NoError(t, err)
 	unknown := uuid.Must(uuid.NewV7())
 

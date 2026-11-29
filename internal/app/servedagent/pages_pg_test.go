@@ -13,12 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/action"
+
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/app"
 	"github.com/basaltdbhq/basaltdb/internal/approval/in/approvalpage"
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval/approvaltest"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
@@ -27,7 +28,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert/reverttest"
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/pageserver"
@@ -108,7 +109,7 @@ func (p localPages) signApproval(id, secret string, person *passkeytest.Authenti
 	require.Equal(p.t, http.StatusOK, p.get("/api/v1/approvals/"+id, secret, &req))
 	b, err := req.Check()
 	require.NoError(p.t, err, "the served request passes the same checks as the long link")
-	as, err := person.Sign(approval.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
+	as, err := person.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(p.t, err)
 	body, err := json.Marshal(approvaltest.NewResponse(b.ApprovalID, as))
 	require.NoError(p.t, err)
@@ -297,14 +298,14 @@ func TestShortLinkRevertThroughTheRelay(t *testing.T) {
 	keys, err := channel.GenerateEngineKeys(time.Now)
 	require.NoError(t, err)
 	secrets := links.NewSecrets(time.Now, rand.Reader)
-	env := agentHarnessWith(t, d, a, keys, sqlguard.DefaultLimits(), func(dp *app.Deps) { dp.Delivery.Links = secrets }, pageOrigin)
+	env := agentHarnessWith(t, d, a, keys, action.DefaultLimits(), func(dp *app.Deps) { dp.Delivery.Links = secrets }, pageOrigin)
 	p := newLocalPages(t, env)
 	ctx := context.Background()
 
 	in := guard.Intent{RunID: uuid.Must(uuid.NewV7()), Text: "Mark leads won"}
 	require.NoError(t, guard.StartRun(ctx, a.Conn, in))
 	require.NoError(t, guardtest.Guarded(ctx, a.Conn, in, `UPDATE public.leads SET status = 'won' WHERE id BETWEEN 40 AND 45`))
-	prep, err := guard.PrepareRevert(ctx, a.Conn, action.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Revert the run")
+	prep, err := guard.PrepareRevert(ctx, a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Revert the run")
 	require.NoError(t, err)
 	id := prep.RevertID.String()
 
@@ -317,14 +318,14 @@ func TestShortLinkRevertThroughTheRelay(t *testing.T) {
 	require.Equal(t, http.StatusOK, p.get("/api/v1/reverts/"+id, secret, &req))
 	b, err := req.Check()
 	require.NoError(t, err)
-	as, err := env.person.Sign(approval.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
+	as, err := env.person.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	signed, err := json.Marshal(reverttest.NewResponse(b.RevertID, as))
 	require.NoError(t, err)
 
 	require.Equal(t, http.StatusNotFound, p.post("/api/v1/reverts/"+id+"/apply", pageOrigin, "", signed, &perr), "no secret, no relay")
 	require.Equal(t, http.StatusForbidden, p.post("/api/v1/reverts/"+id+"/apply", "http://localhost:9999", secret, signed, &perr))
-	var out action.AppliedRevert
+	var out revertstore.AppliedRevert
 	require.Equal(t, http.StatusOK, p.post("/api/v1/reverts/"+id+"/apply", pageOrigin, secret, signed, &out))
 	require.Equal(t, 6, out.Rows)
 	require.Equal(t, "open", leadStatus(t, d, 40))

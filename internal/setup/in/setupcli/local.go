@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"os/user"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
@@ -30,7 +32,7 @@ import (
 // nothing in the terminal and never reads the admin connection string.
 // The service's fixed scripts and paths come from h.
 func RunLocal(c *cli.IO, h LocalHost, args []string) int {
-	job, err := parseInitLocal(c, args)
+	job, remove, err := parseInitLocal(c, args)
 	if errors.Is(err, flag.ErrHelp) {
 		return cli.ExitOK
 	}
@@ -38,7 +40,7 @@ func RunLocal(c *cli.IO, h LocalHost, args []string) int {
 		return c.Fail(err)
 	}
 	if c.Host.Euid() == 0 {
-		return c.Fail(fmt.Errorf("%w: run basalt init as your own OS user, not root: the agent runs as that user, and the setup page asks for your password when it needs one", cli.ErrUsage))
+		return c.Fail(fmt.Errorf("%w: run basalt init as your own OS user, not root: the agent runs as that user, and basalt init asks for your password in the system's dialog when it needs one", cli.ErrUsage))
 	}
 	me, err := user.Current()
 	if err != nil {
@@ -46,6 +48,11 @@ func RunLocal(c *cli.IO, h LocalHost, args []string) int {
 	}
 	job.OSUser = me.Username
 	installed := c.Host.System(io.Discard, io.Discard).Exists(h.OSUnitPath(c.Goos))
+	if remove && !installed {
+		// Nothing to remove, and a removal never installs anything.
+		fmt.Fprintln(c.Stderr, nothingToRemoveLine)
+		return cli.ExitOK
+	}
 	if err := enginecli.EnsureService(c, h); err != nil {
 		return c.Fail(err)
 	}
@@ -54,9 +61,19 @@ func RunLocal(c *cli.IO, h LocalHost, args []string) int {
 			return c.Fail(err)
 		}
 	}
+	// A config in the person's own folder from before the last breaking
+	// release (0.0.1 kept its config there) would be a second config next
+	// to the one the page writes: it goes aside once the service is in
+	// place. The dialog's script did the same for the system path.
+	if err := moveBreakingUserConfig(c); err != nil {
+		return c.Fail(err)
+	}
 	state, err := waitForSetupPage(c)
 	if err != nil {
 		return c.Fail(err)
+	}
+	if remove {
+		return removeLink(c, h, job, state)
 	}
 	switch state {
 	case setup.EngineSetUp:
@@ -74,10 +91,14 @@ func RunLocal(c *cli.IO, h LocalHost, args []string) int {
 			return c.Fail(errors.New("the engine was set up again before this init could open the install page; run basalt init again"))
 		}
 	case setup.EngineRemoved:
-		return removeEngineService(c, h)
-	case setup.EngineWaiting, setup.EngineResetAsked:
+		// The page removed BasaltDB and this engine still runs, serving no
+		// agent (its removal job did not run): it sets up again as a first
+		// install, --demo or not.
+		fmt.Fprintln(c.Stderr, removedAgainLine)
+	case setup.EngineWaiting, setup.EngineResetAsked, setup.EngineUpdated, setup.EngineAgentRemoved, setup.EngineChanged:
 		// EngineResetAsked is never the answer here: waitForSetupPage
 		// takes a "No" it finds at the start as an engine set up.
+		// EngineUpdated is only waitForRemoval's.
 	}
 	link, err := localsetup.Link(links.DefaultLocal, job)
 	if err != nil {
@@ -88,15 +109,41 @@ func RunLocal(c *cli.IO, h LocalHost, args []string) int {
 	if err := c.Host.OpenURL(c.Ctx, link); err != nil {
 		fmt.Fprintln(c.Stderr, "basalt: the browser did not open; open the link above by hand")
 	}
-	fmt.Fprintln(c.Stderr, "basalt: finish the setup on the page that opened: type your database's admin connection string there, never here. The last line above is the MCP server the agent registers.")
+	fmt.Fprintln(c.Stderr, "basalt: finish the setup on the page that opened: the person types their database's admin connection string there, never here. Agent: register the last line above as an MCP server in your client now, then show the person the link.")
 	return cli.ExitOK
 }
 
+// moveBreakingUserConfig moves the folder of an engine.json in the person's
+// own config folder from before the last breaking release aside
+// (moveBreakingConfigAside) and says so in one line.
+func moveBreakingUserConfig(c *cli.IO) error {
+	base, err := c.Host.UserConfigDir()
+	if err != nil {
+		return nil //nolint:nilerr // no config folder of the person's: nothing to move
+	}
+	return moveBreakingConfig(c, config.UserPath(base))
+}
+
+// moveBreakingConfig is moveBreakingConfigAside on path, with its
+// line.
+func moveBreakingConfig(c *cli.IO, path string) error {
+	old, err := moveBreakingConfigAside(path)
+	if err != nil || old == "" {
+		return err
+	}
+	fmt.Fprintln(c.Stderr, breakingMovedLine(path, old))
+	return nil
+}
+
 // restartOlderEngine restarts the engine service when it runs a different
-// build than this basalt: a new binary installed at the service's path is
-// not the running engine until the service restarts. The restart is the
-// administrator dialog's fixed script; with no dialog init stops and says
-// how. An engine that does not answer is left to waitForSetupPage.
+// build than this basalt: an upgraded basalt (brew upgrade, a new release)
+// is not the running engine until the service's own copy is replaced and
+// the service restarts. The restart is the administrator dialog's fixed
+// script, which copies this basalt over the service's copy first unless
+// this basalt is that copy; with no dialog init stops and says how. An
+// engine that does not answer is left to waitForSetupPage. No message here
+// names a command to run as root: the agent has no terminal to type a
+// password in, so the next step is always basalt init again.
 func restartOlderEngine(c *cli.IO, h LocalHost) error {
 	build, err := c.Host.EngineBuild(c.Ctx, links.DefaultLocal)
 	if err != nil {
@@ -107,33 +154,69 @@ func restartOlderEngine(c *cli.IO, h LocalHost) error {
 	if build == buildinfo.Version {
 		return nil
 	}
-	script, err := h.OSRestartScript(c.Goos)
+	newer, err := newerThanEngine(build)
+	if err != nil || !newer {
+		return err
+	}
+	bin, err := c.Host.ResolvedExecutable()
+	if err != nil {
+		return fmt.Errorf("the engine service runs a different build of basalt than this one, and this basalt's links do not resolve, so it cannot be copied to the service: %w", err)
+	}
+	script, err := h.OSRestartScript(c.Goos, bin)
 	if err != nil {
 		return err
 	}
-	command := strings.TrimSpace(script)
-	if err := c.Host.DialogAvailable(c.Goos); err != nil {
-		return fmt.Errorf("the engine service runs a different build of basalt than this one, and restarting it needs the system's administrator dialog, which cannot be shown here (%w). Restart it as root: %s", err, command)
+	service := h.OSServiceBinary(c.Goos)
+	what := "restart it"
+	if bin != service {
+		what = fmt.Sprintf("copy %s to %s, root's, and restart it", bin, service)
 	}
-	fmt.Fprintln(c.Stderr, "basalt: the engine service runs a different build than this basalt. Asking for your password in the system's administrator dialog to restart it: it runs "+command)
+	if err := c.Host.DialogAvailable(c.Goos); err != nil {
+		return fmt.Errorf("the engine service runs a different build of basalt than this one, and updating it needs the system's administrator dialog, which cannot be shown here (%w). Run basalt init again in a desktop session on this machine", err)
+	}
+	fmt.Fprintf(c.Stderr, "basalt: the engine service runs a different build than this basalt. Asking for your password in the system's administrator dialog to %s.\n", what)
 	if err := c.Host.AdminDialog(c.Ctx, c.Goos, servicespec.RestartPrompt, script, c.Stderr); err != nil {
 		if errors.Is(err, servicespec.ErrDialogCancelled) {
-			return fmt.Errorf("the administrator dialog was closed, so the engine service was not restarted and still runs a different build. Restart it as root: %s, or run basalt init again", command)
+			return errors.New("the administrator dialog was closed, so the engine service was not updated and still runs a different build. Run basalt init again and answer the dialog")
 		}
-		return fmt.Errorf("the engine service was not restarted: %w. Restart it as root: %s", err, command)
+		return fmt.Errorf("the engine service was not updated: %w. Run basalt init again", err)
 	}
 	// The engine is down while it restarts: wait for /healthz to answer
 	// before the build is read again, or a not-yet-answering engine would
 	// count as a restart that worked.
 	again, err := waitForEngineBuild(c)
 	if err != nil {
-		return fmt.Errorf("the engine service did not answer on %s within %s after the restart (%w). See %s for why, and restart it as root: %s", links.DefaultLocal, restartAnswerWait, err, engine.LogHint(c.Goos), command)
+		return fmt.Errorf("the engine service did not answer on %s within %s after the restart (%w). See %s for why, then run basalt init again", links.DefaultLocal, restartAnswerWait, err, engine.LogHint(c.Goos))
 	}
 	if again != buildinfo.Version {
-		return fmt.Errorf("the engine service was restarted but still runs a different build of basalt than this one: the service starts the binary its unit file names (%s), which is not this basalt. Install this basalt there, or point the unit at it, and restart the service as root: %s", h.OSUnitPath(c.Goos), command)
+		return fmt.Errorf("the engine service was restarted but still runs a different build of basalt than this one: its unit file (%s) starts another binary than %s, the copy basalt init makes, as an install from before that copy did. Ask the person: removing BasaltDB on the setup page (which deletes the ledger for good) and then running basalt init again installs the service onto this basalt", h.OSUnitPath(c.Goos), service)
 	}
 	fmt.Fprintln(c.Stderr, "basalt: the engine service is restarted onto this build.")
 	return nil
+}
+
+// newerThanEngine reports whether this basalt is a newer build than the
+// engine's, the only case init copies it to the service: it never moves the
+// service to an older build. An engine that sends no build is older than
+// the rule that added it. The same version spelled apart is no change; an
+// older this basalt, or one whose order cannot be told, is an error that
+// names both builds and says to update this basalt first.
+func newerThanEngine(build string) (bool, error) {
+	if build == "" {
+		return true, nil
+	}
+	this, okThis := buildinfo.ParseVersion(buildinfo.Version)
+	engine, okEngine := buildinfo.ParseVersion(build)
+	c, ok := buildinfo.CompareVersions(this, engine), okThis && okEngine
+	switch {
+	case ok && c > 0:
+		return true, nil
+	case ok && c == 0:
+		return false, nil
+	case ok:
+		return false, fmt.Errorf("the engine service runs basalt %s, newer than this basalt (%s), and basalt init never moves it to an older build. Update this basalt to %s or later first (brew upgrade basaltdbhq/tap/basaltdb, or the release page), then run basalt init again", build, buildinfo.Version, build)
+	}
+	return false, fmt.Errorf("the engine service runs basalt %s and this basalt is %s, and which is newer cannot be told, so basalt init leaves the service as it is. Run basalt init again from a released basalt build", build, buildinfo.Version)
 }
 
 // restartAnswerWait bounds how long init waits for the engine to answer
@@ -164,51 +247,141 @@ func waitForEngineBuild(c *cli.IO) (string, error) {
 // basalt mcp line: the agent is registered already. reset: the person
 // answered "No, this isn't mine" on the page and reset the engine through
 // the administrator dialog (Not your database), and init goes on to the
-// install.
+// install. The page's Update for the agent ends the wait at once: the
+// agent goes on.
+// With job.Job JobRemove (basalt init --remove) it opens the removal's own
+// link instead, the same wait after it.
 func changeLink(c *cli.IO, h LocalHost, job localsetup.Job) (code int, reset bool) {
-	job.Job, job.Demo = localsetup.JobChange, false
+	demoAsked := job.Demo
+	if job.Job != setup.JobRemove {
+		job.Job = setup.JobChange
+	}
+	job.Demo = false
 	link, err := localsetup.Link(links.DefaultLocal, job)
 	if err != nil {
 		return c.Fail(err), false
 	}
+	// Taken before the link is out: an Update that finished before it, for
+	// an earlier init, does not end this one.
+	opened := c.Now()
 	fmt.Fprintln(c.Stdout, link)
 	if err := c.Host.OpenURL(c.Ctx, link); err != nil {
 		fmt.Fprintln(c.Stderr, "basalt: the browser did not open; open the link above by hand")
 	}
-	fmt.Fprintln(c.Stderr, "basalt: the engine on this computer is already set up. On the page that opened, update the guard or remove BasaltDB: type your database's admin connection string there, never here.")
-	switch waitForRemoval(c) {
+	if job.Job == setup.JobRemove {
+		fmt.Fprintln(c.Stderr, "basalt: on the page that opened, paste your database's admin connection string and press Remove: it removes BasaltDB from the database and this computer. Type the string there, never here.")
+	} else {
+		fmt.Fprintln(c.Stderr, "basalt: the engine on this computer is already set up. The page that opened checks it: fix what it shows, or update or remove BasaltDB. Type your database's admin connection string there when it asks, never here.")
+	}
+	if demoAsked {
+		fmt.Fprintln(c.Stderr, "basalt: --demo starts a fresh demo, and BasaltDB is already set up on this computer. To start over with the demo: on the page that opened, choose Update or remove BasaltDB, then Remove, then run basalt init --demo again.")
+	}
+	state, changed := waitForRemoval(c, job.Agent, opened)
+	switch state {
+	case setup.EngineChanged:
+		fmt.Fprintf(c.Stderr, "basalt: the setup page finished a change for the agent %s: %s. The agent can go on; it needs no restart.\n", job.Agent, changeText(changed))
+		return cli.ExitOK, false
 	case setup.EngineRemoved:
-		return removeEngineService(c, h), false
+		fmt.Fprintln(c.Stderr, removedLine)
+		return cli.ExitOK, false
+	case setup.EngineAgentRemoved:
+		fmt.Fprintf(c.Stderr, "basalt: BasaltDB is removed from the database of the agent %s. The engine stays on this computer for its other agents.\n", job.Agent)
+		return cli.ExitOK, false
 	case setup.EngineResetAsked:
 		if code := resetEngineService(c, h); code != cli.ExitOK {
 			return code, false
 		}
 		return cli.ExitOK, true
+	case setup.EngineUpdated:
+		fmt.Fprintf(c.Stderr, "basalt: the guard is updated on the setup page. The agent %s can go on; it needs no restart.\n", job.Agent)
+		return cli.ExitOK, false
 	case setup.EngineWaiting, setup.EngineSetUp:
 	}
-	fmt.Fprintln(c.Stderr, "basalt: after a Remove on that page, run basalt init once more: it removes the engine service.")
+	fmt.Fprintln(c.Stderr, "basalt: this init stops waiting. Run status to see what the page changed; show the person the link above again only if they ask.")
 	return cli.ExitOK, false
 }
 
+// removeLink is basalt init --remove once the engine answered. An engine
+// that serves the agent opens the removal's own link. An engine that serves
+// no agent (the page removed it and its removal job did not finish, or it
+// never had an agent) is removed by the fixed removal script through the
+// administrator dialog: one password, and nothing left.
+// changeText is what a fix the page finished did, for the line that ends
+// the wait.
+func changeText(job string) string {
+	switch job {
+	case setup.JobTrust:
+		return "the database's certificate is checked"
+	case setup.JobLabels:
+		return "columns are labeled"
+	case setup.JobPasskeyAdd:
+		return "a passkey is added"
+	case setup.JobPasskeyRemove:
+		return "a passkey is removed"
+	case setup.JobRepair:
+		return "the agent's login is fixed"
+	}
+	return "its setup is changed"
+}
+
+func removeLink(c *cli.IO, h LocalHost, job localsetup.Job, state setup.BasaltEngineState) int {
+	job.Job = setup.JobRemove
+	if state == setup.EngineSetUp {
+		code, _ := changeLink(c, h, job)
+		return code
+	}
+	return runServiceDialog(c, serviceDialog{
+		script:    h.OSRemoveScript,
+		prompt:    servicespec.RemovePrompt,
+		noDialog:  "the engine service is removed through the system's administrator dialog, which cannot be shown here (%w). Run basalt init --remove again in a desktop session on this machine",
+		asking:    "basalt: this computer's engine serves no agent. Asking for your password in the system's administrator dialog to remove it: it stops the service and deletes its files.",
+		cancelled: "the administrator dialog was closed, so the engine service stays. Run basalt init --remove again to remove it",
+		failed:    "the engine service was not removed: %w",
+		done:      "basalt: the engine service is removed from this computer.",
+	})
+}
+
+// The lines basalt init prints after the setup page removed BasaltDB
+// (CONTRACT.md, The local setup page, Removing the engine service).
+const (
+	removedLine      = "basalt: BasaltDB is removed from your database, and the engine is removing itself from this computer. The page shows when it is done; nothing more is needed here."
+	removedAgainLine = "basalt: BasaltDB was removed from your database earlier. Setting up again on this computer's engine."
+	// nothingToRemoveLine: basalt init --remove where no engine serves an
+	// agent.
+	nothingToRemoveLine = "basalt: BasaltDB is not set up on this computer, so there is nothing to remove."
+)
+
 // waitForRemoval asks the engine, for up to setup.RemovalWait (as long as an
 // approval wait), whether the page's Remove deleted engine.json
-// (ENGINE_REMOVED, EngineRemoved) or the person answered "No, this isn't
-// mine" (RESET_ASKED, EngineResetAsked). Any other answer, an Update
-// included, keeps waiting until the time is up (EngineSetUp).
-func waitForRemoval(c *cli.IO) setup.BasaltEngineState {
+// (ENGINE_REMOVED, or no engine answers and its config folder is gone: the
+// removal job removed it, EngineRemoved), the person answered "No, this
+// isn't mine" (RESET_ASKED, EngineResetAsked), the page's Update for
+// agent finished after opened, when init opened the link (GUARD_UPDATED,
+// EngineUpdated), or a fix finished for agent after opened (CHANGED_<job>,
+// EngineChanged, with the job). A fix before opened never ends it. Any other
+// answer keeps waiting until the time is up (EngineSetUp).
+func waitForRemoval(c *cli.IO, agent string, opened time.Time) (setup.BasaltEngineState, string) {
 	ctx, cancel := context.WithTimeout(c.Ctx, setup.RemovalWait)
 	defer cancel()
 	for {
-		code, err := c.Host.SetupState(ctx, links.DefaultLocal)
+		code, err := c.Host.SetupState(ctx, links.DefaultLocal, agent, opened)
 		switch {
-		case err == nil && code == localsetup.CodeEngineRemoved:
-			return setup.EngineRemoved
-		case err == nil && code == localsetup.CodeResetAsked:
-			return setup.EngineResetAsked
+		case err == nil && code == setup.CodeEngineRemoved:
+			return setup.EngineRemoved, ""
+		case err == nil && code == setup.CodeResetAsked:
+			return setup.EngineResetAsked, ""
+		case err == nil && code == setup.CodeGuardUpdated:
+			return setup.EngineUpdated, ""
+		case err == nil && code == setup.CodeAgentRemoved:
+			return setup.EngineAgentRemoved, ""
+		case err == nil && strings.HasPrefix(code, setup.CodeChangedPrefix):
+			return setup.EngineChanged, strings.TrimPrefix(code, setup.CodeChangedPrefix)
+		case err != nil && !c.Host.System(io.Discard, io.Discard).Exists(filepath.Dir(config.DefaultPath(c.Goos))):
+			return setup.EngineRemoved, ""
 		}
 		select {
 		case <-ctx.Done():
-			return setup.EngineSetUp
+			return setup.EngineSetUp, ""
 		case <-time.After(setup.RemovalWaitStep):
 		}
 	}
@@ -231,30 +404,18 @@ func resetEngineService(c *cli.IO, h LocalHost) int {
 	})
 }
 
-// removeEngineService removes the engine service after the setup page
-// removed BasaltDB, through the administrator dialog with its fixed
-// script (service.RemoveScript), which refuses while engine.json exists.
-func removeEngineService(c *cli.IO, h LocalHost) int {
-	return runServiceDialog(c, serviceDialog{
-		script:    h.OSRemoveScript,
-		prompt:    servicespec.RemovePrompt,
-		noDialog:  "BasaltDB is removed from the database, but the engine service is removed through the system's administrator dialog, which cannot be shown here (%w). Run basalt init again in a desktop session on this machine",
-		asking:    "basalt: BasaltDB is removed from the database. Asking for your password in the system's administrator dialog to remove the engine service: it stops the service and removes its files and OS users.",
-		cancelled: "the administrator dialog was closed, so the engine service stays. Run basalt init again to remove it",
-		failed:    "the engine service was not removed: %w",
-		done:      "basalt: the engine service is removed.",
-	})
-}
-
 // LocalHost is what basalt init on a person-operated engine reaches
 // outside the CLI: the engine service's fixed scripts, its unit's path and
 // its default OS user.
 type LocalHost interface {
 	enginecli.InstallHost
-	// OSRemoveScript is the fixed script that removes the engine service.
+	// OSRemoveScript is the fixed script that removes the engine service,
+	// for a removal its removal job cannot finish (basalt init --remove).
 	OSRemoveScript(goos string) (string, error)
-	// OSRestartScript is the fixed script that restarts the engine service.
-	OSRestartScript(goos string) (string, error)
+	// OSRestartScript is the fixed script that restarts the engine service
+	// onto binary, copying it to OSServiceBinary first unless it is that
+	// copy.
+	OSRestartScript(goos, binary string) (string, error)
 	// OSResetScript is the fixed script that resets BasaltDB on this
 	// computer.
 	OSResetScript(goos string) (string, error)
@@ -288,34 +449,39 @@ func runServiceDialog(c *cli.IO, d serviceDialog) int {
 
 // parseInitLocal reads basalt init's flags on a person-operated engine:
 // --agent and --demo only. Any other flag is a usage error.
-func parseInitLocal(c *cli.IO, args []string) (localsetup.Job, error) {
+func parseInitLocal(c *cli.IO, args []string) (job localsetup.Job, remove bool, err error) {
 	fs := cli.NewFlagSet("init")
 	fs.SetOutput(c.Stderr)
 	agent := fs.String("agent", "", "the agent's name (default: "+setupcode.DemoAgent+")")
 	demoFlag := fs.Bool("demo", false, "set up the sample database instead of your own tables")
+	removeFlag := fs.Bool("remove", false, "the person asked to remove BasaltDB: open the removal's page")
 	fs.Usage = func() {
-		fmt.Fprintln(c.Stderr, "usage: basalt init [--agent NAME] [--remote] [--demo]\n\n"+
+		fmt.Fprintln(c.Stderr, "usage: basalt init [--agent NAME] [--remote] [--demo | --remove]\n\n"+
 			"Installs the engine service when needed, then prints and opens the setup link. Finish the setup on that page:\n"+
 			"the admin connection string is typed there, never here.\n\n"+
-			"  --agent NAME  the agent's name\n  --remote      on a bot's machine: make a setup code for the connect page\n  --demo        set up the sample database instead of your own tables\n\n"+cli.ManyAgentsHelp)
+			"  --agent NAME  the agent's name\n  --remote      on a bot's machine: make a setup code for the connect page\n  --demo        set up the sample database instead of your own tables\n"+
+			"  --remove      the person asked to remove BasaltDB: open the page that removes it from the database and this computer\n\n"+cli.ManyAgentsHelp)
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return localsetup.Job{}, err
+			return localsetup.Job{}, false, err
 		}
-		return localsetup.Job{}, fmt.Errorf("%w: basalt init on this computer takes only --agent and --demo; the setup page asks for the rest", cli.ErrUsage)
+		return localsetup.Job{}, false, fmt.Errorf("%w: basalt init on this computer takes only --agent, --demo and --remove; the setup page asks for the rest", cli.ErrUsage)
 	}
 	if fs.NArg() > 0 {
-		return localsetup.Job{}, fmt.Errorf("%w: basalt init takes no arguments", cli.ErrUsage)
+		return localsetup.Job{}, false, fmt.Errorf("%w: basalt init takes no arguments", cli.ErrUsage)
+	}
+	if *removeFlag && *demoFlag {
+		return localsetup.Job{}, false, fmt.Errorf("%w: --remove and --demo do not go together", cli.ErrUsage)
 	}
 	name := *agent
 	if name == "" {
 		name = setupcode.DemoAgent
 	}
 	if !guardmodel.ValidAgentName(name) {
-		return localsetup.Job{}, fmt.Errorf("%w: --agent %q is not a name an agent can have (lowercase letters, digits and _)", cli.ErrUsage, name)
+		return localsetup.Job{}, false, fmt.Errorf("%w: --agent %q is not a name an agent can have (lowercase letters, digits and _)", cli.ErrUsage, name)
 	}
-	return localsetup.Job{Job: localsetup.JobInstall, Agent: name, Demo: *demoFlag}, nil
+	return localsetup.Job{Job: setup.JobInstall, Agent: name, Demo: *demoFlag}, *removeFlag, nil
 }
 
 // waitForSetupPage waits until the engine answers its setup routes, and
@@ -327,13 +493,14 @@ func waitForSetupPage(c *cli.IO) (setup.BasaltEngineState, error) {
 	defer cancel()
 	firstRuns := -1
 	for {
-		code, err := c.Host.SetupState(ctx, links.DefaultLocal)
+		// The empty probe: it names no agent, so it is never GUARD_UPDATED.
+		code, err := c.Host.SetupState(ctx, links.DefaultLocal, "", time.Time{})
 		switch {
-		case err == nil && code == localsetup.CodeJobUnavailable:
+		case err == nil && code == setup.CodeJobUnavailable:
 			return setup.EngineSetUp, nil
-		case err == nil && code == localsetup.CodeEngineRemoved:
+		case err == nil && code == setup.CodeEngineRemoved:
 			return setup.EngineRemoved, nil
-		case err == nil && code == localsetup.CodeResetAsked:
+		case err == nil && code == setup.CodeResetAsked:
 			// A "No" left from an earlier page: the engine is set up, and
 			// only the init that opened the page resets it.
 			return setup.EngineSetUp, nil

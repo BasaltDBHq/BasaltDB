@@ -11,14 +11,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-)
 
-// The files basalt init --remote keeps next to an agent's credential file
-// (CONTRACT.md, basalt init --remote): a rotated password waiting for the
-// person's setup, and the lock both init and the engine take.
-const (
-	PendingSuffix = ".pending"
-	LockSuffix    = ".lock"
+	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/setup"
 )
 
 // pendingLoginTimeout bounds the login with the .pending credential.
@@ -27,27 +22,6 @@ const pendingLoginTimeout = 15 * time.Second
 // maxPendingBytes bounds a .pending credential as stored, surrounding space
 // included, as basalt init --remote bounds the one it reads.
 const maxPendingBytes = 4096
-
-// FinishFiles reaches an agent's .pending credential, its credential file,
-// its .lock and the engine config the finisher clears the setup from.
-type FinishFiles interface {
-	// ReadPending reads the .pending credential, trimmed: an error wrapping
-	// fs.ErrNotExist when there is none, and an error when the file holds
-	// more than limit bytes.
-	ReadPending(limit int) (string, os.FileInfo, error)
-	// Promote moves the .pending credential over the credential file, once
-	// .pending still names the file read (pending).
-	Promote(pending os.FileInfo) error
-	Lock() (func(), error)
-	ClearSetup(agent, id string) (bool, error)
-}
-
-// AgentLogin is the agent's own connection the finisher reads with.
-type AgentLogin interface {
-	// SetupRecorded reports whether setup id is recorded in the database.
-	SetupRecorded(ctx context.Context, id uuid.UUID) (bool, error)
-	Close(ctx context.Context) error
-}
 
 // LoginTarget is a credential without its password.
 type LoginTarget struct {
@@ -68,9 +42,13 @@ type Finisher struct {
 	// Parse reads a credential's target and password. Its error is
 	// replaced, since a parse error can echo the URL and its password.
 	Parse func(dsn string) (LoginTarget, string, error)
-	// Connect logs in with dsn. A refused login is one LoginRefused
-	// reports.
+	// Connect logs in with dsn. A refused login is one setup.LoginRefused
+	// reports, read through Errors.
 	Connect func(ctx context.Context, dsn string) (AgentLogin, error)
+	// Errors reads the server's message of a refused login (Supabase's
+	// pooler not knowing the role); internal/app gives the Postgres
+	// adapter's. It is read only for an internal_error answer.
+	Errors setup.DBErrors
 	// Password is what the pool logs in with; Reset drops its connections
 	// so the next ones log in with a promoted password.
 	Password interface{ Set(string) }
@@ -103,7 +81,7 @@ var errInvalidCredential = errors.New("the credential is not a valid Postgres UR
 // following a link and only when this process's user owns it with mode
 // 0600, when it names the same database and role as the engine's own.
 func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded, has bool, err error) {
-	path := f.CredFile + PendingSuffix
+	path := f.CredFile + config.PendingSuffix
 	dsn, fi, err := f.Files.ReadPending(maxPendingBytes)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -125,7 +103,7 @@ func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded,
 	defer cancel()
 	conn, err := f.Connect(ctx, dsn)
 	switch {
-	case LoginRefused(err):
+	case setup.LoginRefused(f.Errors, err):
 		return false, false, nil // the person has not run the code yet
 	case err != nil:
 		return false, false, err

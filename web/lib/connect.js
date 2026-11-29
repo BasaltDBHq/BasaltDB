@@ -14,10 +14,10 @@
 // after RunSetup whatever its answer, and on every way back to the paste
 // step. The hand-off ticket is kept the same way and never shown.
 import { ALG_ES256, PORTAL, PROD_RP_ID, b64urlDecode, b64urlEncode, hex, sha256, utf8 } from "./codec.js";
-import { pairingCoordinates } from "./pairing.js";
+import { busy, CHECK_DELAY_MS, resetString, secretBox, watchString } from "./page.js";
 import { labelRow as sharedLabelRow } from "./pickviews.js";
 import { browserFetch } from "./transport.js";
-import { startTabs } from "./remove.js";
+import { removalCode, startTabs } from "./remove.js";
 import { ENTITY_WORDS, Labels, MAX_LABELS, answersFor, fingerprintText, hostOf, labelOf, restNote, tableName, trustRootFrom, trustText } from "./picks.js";
 import { ADD_AGAIN, activePasskeys, checkView, passkeyLabel, passkeyLine, revokeLines, signalRemoved, unlabeledColumns } from "./connectupdate.js";
 import { confirmView, factsDiffer, paintConfirm, stringFacts } from "./confirm.js";
@@ -51,7 +51,7 @@ const PROMPT_TIMEOUT_MS = 120000;
 // whole body at 16 KiB.
 const MAX_URL_CHARS = 4096;
 const POSTGRES_URL = /^postgres(?:ql)?:\/\//i;
-export const NOT_POSTGRES = "Basalt works with Postgres databases; paste a connection string that starts with postgresql://";
+export const NOT_POSTGRES = "BasaltDB works with Postgres databases; paste a connection string that starts with postgresql://";
 
 // The polls (CONTRACT.md, The reach check and The address hand-off): every
 // 5 seconds; the reach check for up to a minute; the pick-up is late after
@@ -162,12 +162,19 @@ export function refusalText(err) {
 
 const CHECK_DOMAIN = "basalt-passkey-check.1\n";
 
+// publicKeyCoordinates is the P-256 point's x and y: the last 64 bytes of
+// the SubjectPublicKeyInfo, after the 0x04 of an uncompressed point.
+function publicKeyCoordinates(spki) {
+  if (spki.length < 65 || spki[spki.length - 65] !== 0x04) throw new Error("the passkey's public key is not an uncompressed P-256 point");
+  return { x: spki.slice(spki.length - 64, spki.length - 32), y: spki.slice(spki.length - 32) };
+}
+
 // passkeyCheckCode is the passkey check code (CONTRACT.md, Connect): the
 // first 10 bytes of sha256("basalt-passkey-check.1\n" || x || y), in
 // lowercase hex as five groups of four. spki is the public key the browser
 // returned, never one the service sent.
 export async function passkeyCheckCode(spki) {
-  const { x, y } = pairingCoordinates(spki);
+  const { x, y } = publicKeyCoordinates(spki);
   const domain = utf8(CHECK_DOMAIN);
   const all = new Uint8Array(domain.length + 64);
   all.set(domain, 0);
@@ -252,7 +259,7 @@ const KINDS = new Set(["INSTALL", "AGENT", "UPGRADE"]);
 const WANTS = {
   INSTALL: "wants access to your database",
   AGENT: "wants to change its access to your database",
-  UPGRADE: "wants to upgrade Basalt in your database",
+  UPGRADE: "wants to upgrade BasaltDB in your database",
 };
 
 // ---- What the screens show, from the service's answers ----
@@ -352,12 +359,12 @@ export function reachText(reason, bot) {
 // connect page).
 export function disclosure(summary) {
   if (!isConnectOnly(summary)) {
-    return "Your database password goes to Basalt Vault's connect service for this one setup and is never stored.";
+    return "Your database password goes to BasaltVault's connect service for this one setup and is never stored.";
   }
   if (summary.kind === "INSTALL") {
-    return "Your database password goes to Basalt Vault's connect service for this one setup and is never stored. The database's address (not the password) is kept in the service's memory for up to 30 minutes: while your bot tests that its server can reach it, without signing in, and after you approve, until your bot picks it up. Until then your bot asks the service for it regularly, for up to 24 hours.";
+    return "Your database password goes to BasaltVault's connect service for this one setup and is never stored. The database's address (not the password) is kept in the service's memory for up to 30 minutes: while your bot tests that its server can reach it, without signing in, and after you approve, until your bot picks it up. Until then your bot asks the service for it regularly, for up to 24 hours.";
   }
-  return "Your database password goes to Basalt Vault's connect service for this one setup and is never stored. The database's address (not the password) is kept in the service's memory for up to 30 minutes, until your bot picks it up.";
+  return "Your database password goes to BasaltVault's connect service for this one setup and is never stored. The database's address (not the password) is kept in the service's memory for up to 30 minutes, until your bot picks it up.";
 }
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -869,8 +876,10 @@ export function start(env) {
   setText("host", PAGE_HOST);
   show("main");
   // Two tabs: Connect a bot (the default) and Remove BasaltDB, which needs
-  // no setup code (#remove opens it).
-  startTabs(env, { removeOnly: location.hash === "#remove", rpc: { call, Refusal, notPostgres: NOT_POSTGRES } });
+  // no setup code (#remove opens it; a bot's removal link, #remove=<code>,
+  // opens it with the code, so the bot's engine removes itself too).
+  const removal = removalCode(location.hash);
+  const removeTab = startTabs(env, { removeOnly: location.hash === "#remove", code: removal, rpc: { call, Refusal, notPostgres: NOT_POSTGRES } });
 
   // loop is the poll that runs now; a new one, Back and every way to
   // another screen cancel it.
@@ -903,6 +912,7 @@ export function start(env) {
 
   const go = (name) => {
     screen = name;
+    if (name !== "s-paste") resetString($("database-url"), $("reveal"));
     showScreen(name);
     const to = name === "s-approve" ? (labelsApply() ? "s-labels" : checkScreen()) : back[name];
     show("back", Boolean(to));
@@ -950,14 +960,20 @@ export function start(env) {
     }
   };
 
-  $("code-read").addEventListener("click", () => {
+  $("code-read").addEventListener("click", async () => {
     const code = readCode($("code-paste").value);
     if (!code) {
       setText("code-status", "No setup code found in that text. Paste the code your bot sent; it starts with basalt-setup.1.");
       return;
     }
+    const done = busy($("code-read"), "Checking…");
+    if (!done) return;
     $("code-paste").value = "";
-    return describe(code);
+    try {
+      await describe(code);
+    } finally {
+      done();
+    }
   });
 
   $("same-code").addEventListener("click", () => {
@@ -1006,7 +1022,8 @@ export function start(env) {
       showPaste("");
       return;
     }
-    $("passkey-go").disabled = true;
+    const done = busy($("passkey-go"), "Waiting for your passkey…");
+    if (!done) return;
     setText("passkey-status", "");
     try {
       if (flow.needsNewPasskey) await flow.createPasskey();
@@ -1018,12 +1035,13 @@ export function start(env) {
       // passkey, new or the one the database has.
       if (!flow.needsNewPasskey) show("passkey-skip");
     } finally {
-      $("passkey-go").disabled = false;
+      done();
     }
   });
 
   $("passkey-use").addEventListener("click", async () => {
-    $("passkey-use").disabled = true;
+    const done = busy($("passkey-use"), "Waiting for your passkey…");
+    if (!done) return;
     setText("passkey-status", "");
     try {
       await flow.signExisting();
@@ -1031,7 +1049,7 @@ export function start(env) {
     } catch (err) {
       setText("passkey-status", `${passkeyError(err)} Create a new passkey instead.`);
     } finally {
-      $("passkey-use").disabled = false;
+      done();
     }
   });
 
@@ -1042,11 +1060,8 @@ export function start(env) {
   });
 
   // ---- 3: the connection string ----
-  const hideString = () => {
-    $("database-url").type = "password";
-    $("reveal").setAttribute("aria-pressed", "false");
-    $("reveal").setAttribute("aria-label", "Show connection string");
-  };
+  const stringBox = secretBox($("database-url"), $("reveal"));
+  const hideString = stringBox.hide;
 
   const showPaste = (problem) => {
     newLoop();
@@ -1058,21 +1073,17 @@ export function start(env) {
     go("s-paste");
   };
 
-  $("reveal").addEventListener("click", () => {
-    const shown = $("database-url").type === "password";
-    $("database-url").type = shown ? "text" : "password";
-    $("reveal").setAttribute("aria-pressed", shown ? "true" : "false");
-    $("reveal").setAttribute("aria-label", shown ? "Hide connection string" : "Show connection string");
-  });
-  // Every new paste starts hidden.
-  $("database-url").addEventListener("paste", hideString);
 
-  $("check").addEventListener("click", async () => {
+  // A paste is checked for the person by pressing Check 400 ms after it;
+  // typing waits for the person to press it.
+  const checkString = async () => {
+    if (screen !== "s-paste") return;
     const input = $("database-url");
     const typed = input.value;
     input.value = "";
     hideString();
-    $("check").disabled = true;
+    const done = busy($("check"), "Checking…", stringBox.controls);
+    if (!done) return;
     setText("checking-title", "Checking your database…");
     mark("chk-login", "wait", "Signing in to the database");
     mark("chk-tables", "hidden", "");
@@ -1087,10 +1098,11 @@ export function start(env) {
       else showPaste(err instanceof Refusal && err.reason === "NOT_POSTGRES" ? NOT_POSTGRES : refusalText(err));
       return;
     } finally {
-      $("check").disabled = false;
+      done();
     }
     showConfirm("");
-  });
+  };
+  watchString(stringBox, checkString, { delay: env.checkDelayMs ?? CHECK_DELAY_MS, button: $("check"), notAUrl: (text) => { setText("paste-error", text); show("paste-error", text !== ""); } });
 
   // ---- 3a: Is this your database? One action: the database, its host,
   // who the string signs in as and the certificate. For a certificate
@@ -1108,31 +1120,36 @@ export function start(env) {
   };
   $("confirm-go").addEventListener("click", async () => {
     if (screen !== "s-confirm") return;
-    if (flow.step !== "trust") {
-      await checked();
-      return;
-    }
-    $("confirm-go").disabled = true;
-    setText("checking-title", "Checking your database…");
-    mark("chk-login", "wait", "Signing in to the database");
-    mark("chk-tables", "hidden", "");
-    mark("chk-reach", "hidden", "");
-    show("checking-note", false);
-    show("nocheck", false);
-    go("s-checking");
+    const done = busy($("confirm-go"), "Checking…");
+    if (!done) return;
     try {
-      await flow.trust();
-    } catch (err) {
-      if (flow.step === "trust") showConfirm(err.message);
-      else showPaste(refusalText(err));
-      return;
+      if (flow.step === "trust") {
+        setText("checking-title", "Checking your database…");
+        mark("chk-login", "wait", "Signing in to the database");
+        mark("chk-tables", "hidden", "");
+        mark("chk-reach", "hidden", "");
+        show("checking-note", false);
+        show("nocheck", false);
+        go("s-checking");
+        try {
+          await flow.trust();
+        } catch (err) {
+          done();
+          if (flow.step === "trust") showConfirm(err.message);
+          else showPaste(refusalText(err));
+          return;
+        }
+        // The step showed what the string names; once signed in, the service
+        // says what it reached. Anything else is asked again.
+        if (factsDiffer(shownFacts, flow.confirm().facts)) {
+          done();
+          return showConfirm("");
+        }
+      }
+      await checked();
     } finally {
-      $("confirm-go").disabled = false;
+      done();
     }
-    // The step showed what the string names; once signed in, the service
-    // says what it reached. Anything else is asked again.
-    if (factsDiffer(shownFacts, flow.confirm().facts)) return showConfirm("");
-    await checked();
   });
   $("confirm-back").addEventListener("click", () => {
     if (screen !== "s-confirm") return;
@@ -1186,18 +1203,24 @@ export function start(env) {
   };
 
   $("retry-reach").addEventListener("click", async () => {
-    if (!flow.hasTicket) {
-      const mine = newLoop();
-      try {
-        await flow.recheck(mine);
-      } catch (err) {
-        if (!mine.cancelled) showPaste(refusalText(err));
-        return;
+    const done = busy($("retry-reach"), "Checking…");
+    if (!done) return;
+    try {
+      if (!flow.hasTicket) {
+        const mine = newLoop();
+        try {
+          await flow.recheck(mine);
+        } catch (err) {
+          if (!mine.cancelled) showPaste(refusalText(err));
+          return;
+        }
+        // The person went back while CheckSetup ran: stay where they are.
+        if (mine.cancelled) return;
       }
-      // The person went back while CheckSetup ran: stay where they are.
-      if (mine.cancelled) return;
+      await checkReach();
+    } finally {
+      done();
     }
-    await checkReach();
   });
 
   $("go-on").addEventListener("click", () => {
@@ -1312,7 +1335,8 @@ export function start(env) {
   };
 
   $("revoke-go").addEventListener("click", async () => {
-    $("revoke-go").disabled = true;
+    const done = busy($("revoke-go"), "Removing…");
+    if (!done) return;
     try {
       const out = await flow.revokePasskey(revoking.credentialId);
       await signalRemoved(env.PublicKeyCredential ?? globalThis.PublicKeyCredential, out.removed);
@@ -1326,7 +1350,7 @@ export function start(env) {
         show("revoke-error");
       }
     } finally {
-      $("revoke-go").disabled = false;
+      done();
     }
   });
 
@@ -1346,15 +1370,17 @@ export function start(env) {
       showDoctor();
       return;
     }
-    $("addpk-go").disabled = true;
+    const done = busy($("addpk-go"), "Waiting for your passkey…");
+    if (!done) return;
     setText("addpk-status", "");
     try {
       await flow.createPasskey();
+      done();
       showDoctor();
     } catch (err) {
       setText("addpk-status", passkeyError(err));
     } finally {
-      $("addpk-go").disabled = false;
+      done();
     }
   });
 
@@ -1510,8 +1536,9 @@ export function start(env) {
   };
 
   $("approve").addEventListener("click", async () => {
+    const done = busy($("approve"), flow.passkeyMissing ? "Waiting for your passkey…" : flow.updateCheck ? "Updating…" : "Setting up…");
+    if (!done) return;
     newLoop();
-    $("approve").disabled = true;
     // No way back while the setup runs.
     show("back", false);
     try {
@@ -1524,6 +1551,7 @@ export function start(env) {
           show("back");
           return;
         }
+        done.label(flow.updateCheck ? "Updating…" : "Setting up…");
       }
       const choices = {};
       if (included) choices.includedTables = included;
@@ -1538,9 +1566,10 @@ export function start(env) {
       }
       // The setup ran: show it, outside the try, so a display error is
       // never reported as a refusal.
+      done();
       await showDone(result);
     } finally {
-      $("approve").disabled = false;
+      done();
     }
   });
 
@@ -1639,9 +1668,10 @@ export function start(env) {
     }
   });
 
-  const code = readCode(location.hash.replace(/^#/, ""));
+  const code = removal === "" ? readCode(location.hash.replace(/^#/, "")) : "";
   if (code) return { flow, ready: describe(code), paintExpiry };
   go("s-code");
+  if (removal !== "") return { flow, ready: removeTab.ready, remove: removeTab.flow, paintExpiry };
   return { flow, ready: Promise.resolve(), paintExpiry };
 }
 

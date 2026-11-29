@@ -12,12 +12,17 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/engine"
 	"github.com/basaltdbhq/basaltdb/internal/engine/in/enginecli"
 	"github.com/basaltdbhq/basaltdb/internal/engine/out/crash"
+	"github.com/basaltdbhq/basaltdb/internal/engine/out/engineos"
 	"github.com/basaltdbhq/basaltdb/internal/engine/out/laststop"
 	"github.com/basaltdbhq/basaltdb/internal/platform/cli"
 	"github.com/basaltdbhq/basaltdb/internal/platform/shim"
+	"github.com/basaltdbhq/basaltdb/internal/setup/in/setupcli"
+	"github.com/basaltdbhq/basaltdb/internal/setup/out/osusers"
 	"github.com/basaltdbhq/basaltdb/internal/status/in/statusmcp"
 
+	"github.com/basaltdbhq/basaltdb/internal/lib/atomicfile"
 	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
+	"github.com/basaltdbhq/basaltdb/internal/lib/logredact"
 )
 
 // runGuarded runs the command line and turns a panic into a saved crash
@@ -29,50 +34,38 @@ func runGuarded(ctx context.Context, args []string, std cli.Stdio) int {
 // engineCLIHost is enginecli.Host for the command table, through app.
 type engineCLIHost struct{}
 
-func (engineCLIHost) CommandName(args []string) string { return commandName(args) }
+func (engineCLIHost) CommandName(args []string) string { return cli.CommandName(args, commands()) }
 
-func (engineCLIHost) Fail(w io.Writer, name string, err error) int { return fail(w, name, err) }
+func (engineCLIHost) Fail(w io.Writer, name string, err error) int { return cli.Fail(w, name, err) }
 
 func (engineCLIHost) ChildStarter(startedFrom, configPath, lockPath, stateDir string, io cli.Stdio, log *slog.Logger) func(context.Context, string) (func() error, error) {
-	return childStarter(startedFrom, configPath, lockPath, stateDir, io, log)
+	return engine.ChildStarter(engine.ChildDeps{Machine: engineos.OS{}, Terminal: engineTerminal{}, Start: engineos.StartChild}, startedFrom, configPath, lockPath, stateDir, io.Out, io.Err, log)
 }
 
 func (engineCLIHost) RunServiceAt(ctx context.Context, args []string, io cli.Stdio, configPath string) int {
-	return runServiceAt(ctx, args, io, configPath)
+	return setupcli.RunServiceInstall(ctx, args, io, configPath, setupHost{}, osusers.Users{})
 }
 
-func (engineCLIHost) EngineLog(w io.Writer) *slog.Logger { return engineLog(w) }
+func (engineCLIHost) EngineLog(w io.Writer) *slog.Logger { return logredact.NewTextLogger(w) }
 
 func (engineCLIHost) EngineDown(name, configPath string, log *slog.Logger) (statusmcp.EngineDown, error) {
-	return engineDown(name, configPath, log)
-}
-
-func (engineCLIHost) EngineStarter(configPath, socket string, cfg *config.Config, euid int, exe string, log *slog.Logger) (func(context.Context) error, func() string) {
-	return engineStarter(engineHost{}, shim.DefaultStartWait, configPath, socket, cfg, euid, exe, log)
+	return statusmcp.LoadEngineDown(name, configPath, AgentServiceManager(), agentEngineHost(), log)
 }
 
 func (engineCLIHost) NewEngineDownServer(down statusmcp.EngineDown) shim.Fallback {
-	return NewEngineDownServer(down)
+	return statusmcp.NewServer(down, Instructions, degradedTools(down.Call))
 }
 
-// commandName is the command a command line runs, for the report: only a
-// name from the command list, never an argument.
-func commandName(args []string) string {
-	if len(args) == 0 {
-		return ""
-	}
-	for _, cmd := range commands() {
-		if cmd.Name == args[0] {
-			return cmd.Name
-		}
-	}
-	return ""
+func (engineCLIHost) SocketAgents(dir string) []string {
+	return engine.SocketAgents(engineos.OS{}, dir)
 }
 
 // engineHost is engine.Host through app and the machine.
 type engineHost struct{ osHost }
 
-func (engineHost) NewRecorder() engine.Recorder { return newRecorder() }
+func (engineHost) NewRecorder() engine.Recorder {
+	return crash.Recorder{Version: buildinfo.Version, Scrub: crash.OSScrubber(), Now: time.Now}
+}
 
 func (engineHost) LastStopHashEngineJSON(path string) string { return laststop.HashEngineJSON(path) }
 
@@ -80,15 +73,19 @@ func (engineHost) LastStopStartHoldOffUntil(rec servicespec.LastStopFileRecord, 
 	return laststop.StartHoldOffUntil(rec, configPath, now)
 }
 
-// engineTerminal is engine.Terminal on the CLI shell.
-type engineTerminal struct{}
+// engineTerminal is engine.Terminal on the CLI shell and the machine's
+// files (engineos).
+type engineTerminal struct{ engineos.OS }
 
 func (engineTerminal) TerminalText(s string) string { return cli.TerminalText(s) }
 
 func (engineTerminal) InfoOwnerUID(fi os.FileInfo) (int, bool) { return cli.InfoOwnerUID(fi) }
 
+// WriteFileAtomic writes last-stop.json, the one record of why the
+// supervisor gave up, which it writes just before it exits: the directory
+// is synced so the record survives a crash.
 func (engineTerminal) WriteFileAtomic(path string, data []byte) error {
-	return cli.WriteFileAtomic(path, data)
+	return atomicfile.Write(path, data, atomicfile.Options{Mode: config.FileMode, SyncDir: true})
 }
 
 func (engineTerminal) HeldAtEveryLook(held func() bool, sleep func(time.Duration)) bool {
@@ -97,9 +94,4 @@ func (engineTerminal) HeldAtEveryLook(held func() bool, sleep func(time.Duration
 
 func (engineTerminal) LoadEngineConfigAs(euid int, path string) (config.Config, error) {
 	return cli.LoadEngineConfigAs(shell{}, euid, path)
-}
-
-// newRecorder is the crash recorder for this process.
-func newRecorder() engine.Recorder {
-	return crash.Recorder{Version: buildinfo.Version, Scrub: crash.OSScrubber(), Now: time.Now}
 }

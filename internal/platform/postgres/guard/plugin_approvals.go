@@ -15,10 +15,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
 )
 
-// OpenPluginApproval opens a plugin approval for the agents in d, every one
-// an agent role of q's database, with the entry's settings. Postgres
+// OpenPluginApproval opens a plugin approval for the agents in d, each
+// agent:<name> of an agent role of q's database, with the entry's settings. Postgres
 // validates both, builds the binding and settings texts, cancels an
 // earlier pending approval of the same (name, instance) and appends
 // PLUGIN_APPROVAL_PENDING to the caller's ledger. Refusals: BS008
@@ -92,7 +93,7 @@ func sortedCopy(in []string) []string {
 // APPROVAL_INVALID (DetailApprovalNotFound, DetailApprovalCancelled,
 // DetailAlreadyApproved, or a failed passkey check) and APPROVAL_EXPIRED.
 func SubmitPluginApproval(ctx context.Context, q Querier, r guardmodel.PluginApprovalResponse) (time.Time, error) {
-	sql, args, err := psql.Select().Column(sq.Expr(
+	sql, args, err := sqlport.Builder.Select().Column(sq.Expr(
 		"basalt_meta.submit_plugin_approval(?::uuid, ?::bytea, ?::bytea, ?::bytea, ?::bytea)",
 		r.ApprovalID.String(), r.Assertion.CredentialID, r.Assertion.AuthenticatorData,
 		r.Assertion.ClientDataJSON, r.Assertion.Signature)).ToSql()
@@ -109,6 +110,7 @@ func SubmitPluginApproval(ctx context.Context, q Querier, r guardmodel.PluginApp
 var pluginApprovalColumns = []string{
 	"approval_id", "name", "instance", "status", "opened_at", "expires_at", "approved_at",
 	"names_caller", "ended_at", "detail", "coalesce(binding_text, '')", "coalesce(settings_text, '')",
+	"withdrawn_at", "coalesce(withdraw_reason, '')",
 }
 
 // ReadPluginApprovals returns, for the calling agent role and each
@@ -118,7 +120,7 @@ var pluginApprovalColumns = []string{
 // APPROVED, not ended, and matches the entry. It needs schema version
 // PluginApprovalsVersion: on an older guard the view does not exist.
 func ReadPluginApprovals(ctx context.Context, q Querier) ([]guardmodel.PluginApprovalRecord, error) {
-	sql, args, err := psql.Select(pluginApprovalColumns...).
+	sql, args, err := sqlport.Builder.Select(pluginApprovalColumns...).
 		Options("DISTINCT ON (name, instance)").
 		From("basalt_meta.agent_plugin_approvals").
 		Where("names_caller").
@@ -136,7 +138,7 @@ func ReadPluginApprovals(ctx context.Context, q Querier) ([]guardmodel.PluginApp
 // ReadPluginApproval returns one plugin approval the calling role may see
 // (it names the role or the role opened it), and false when there is none.
 func ReadPluginApproval(ctx context.Context, q Querier, id uuid.UUID) (guardmodel.PluginApprovalRecord, bool, error) {
-	sql, args, err := psql.Select(pluginApprovalColumns...).
+	sql, args, err := sqlport.Builder.Select(pluginApprovalColumns...).
 		From("basalt_meta.agent_plugin_approvals").
 		Where(sq.Eq{"approval_id": id.String()}).ToSql()
 	if err != nil {
@@ -158,7 +160,7 @@ func scanPluginApproval(row pgx.CollectableRow) (guardmodel.PluginApprovalRecord
 	var status string
 	var detail []byte
 	if err := row.Scan(&r.ApprovalID, &r.Name, &r.Instance, &status, &r.OpenedAt, &r.ExpiresAt, &r.ApprovedAt,
-		&r.NamesCaller, &r.EndedAt, &detail, &r.BindingText, &r.SettingsText); err != nil {
+		&r.NamesCaller, &r.EndedAt, &detail, &r.BindingText, &r.SettingsText, &r.WithdrawnAt, &r.WithdrawReason); err != nil {
 		return r, err
 	}
 	r.Status = guardmodel.PluginApprovalStatus(status)

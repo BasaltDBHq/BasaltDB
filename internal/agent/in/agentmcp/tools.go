@@ -1,3 +1,5 @@
+// Package agentmcp serves the agent's tools over MCP: it decodes each
+// call, makes one call of the agent service and renders its answer.
 package agentmcp
 
 import (
@@ -12,38 +14,39 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/agentstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
 )
 
 // Agent is the agent use case as its tools call it: runs, reads, writes and
-// the database's description, the kind of store it serves, and describe's
-// own error mapping.
+// the database's description, the family of the store it serves, and
+// describe's own error mapping.
 type Agent interface {
-	StoreKind() action.StoreKind
+	Family() agentstore.Family
 	StartRun(ctx context.Context, intent string, taskID uuid.UUID) (agentsvc.RunInfo, error)
 	Query(ctx context.Context, p agentsvc.QueryParams) (agentsvc.QueryOutcome, error)
 	Write(ctx context.Context, p agentsvc.WriteParams) (agentsvc.WriteOutcome, error)
-	ListRuns(ctx context.Context, p action.RunListParams) (pagination.Page[action.RunSummary], error)
+	ListRuns(ctx context.Context, p action.RunListParams) (pagination.Page[action.RunListItem], error)
 	DescribeOverview(ctx context.Context) (agentsvc.Overview, error)
 	DescribeResource(ctx context.Context, resource, ifFingerprint string) (agentsvc.Resource, error)
 	DescribeSearch(ctx context.Context, p agentsvc.DescribeSearchParams) (pagination.Page[agentsvc.SearchItem], error)
 	DescribeError(err error) error
 }
 
-// RunStartTools are the tools that start a run. mount lists a tool under its
-// contract, around Wrap; the tool list's composer supplies it.
-// Handlers parse, validate, make one service call and render.
-func RunStartTools(svc Agent, mount func(name string, call func(context.Context, json.RawMessage) (any, error)) mcpserver.Tool) []mcpserver.Tool {
+// Tools are the agent's tools: run_start, query and write for a store of
+// the SQL family only (CONTRACT.md, Stores), list_runs and describe. mount
+// lists a tool under its contract, around the gate internal/app wraps every
+// tool in; app places them in the served order. Handlers parse, validate,
+// make one service call and render.
+func Tools(svc Agent, mount func(name string, call func(context.Context, json.RawMessage) (any, error)) mcpserver.Tool) []mcpserver.Tool {
 	h := handlers{svc: svc}
-	return []mcpserver.Tool{mount("run_start", h.runStart)}
-}
-
-// speaksSQL reports whether a store of kind runs SQL: the query and write
-// tools are served for it, in its dialect.
-func speaksSQL(kind action.StoreKind) bool {
-	return kind == action.StorePostgres || kind == action.StoreMySQL
+	tools := []mcpserver.Tool{mount("run_start", h.runStart)}
+	if svc.Family() == agentstore.FamilySQL {
+		tools = append(tools, mount("query", h.query), mount("write", h.write))
+	}
+	return append(tools, mount("list_runs", h.listRuns), mount(guidance.ToolDescribe, h.describe))
 }
 
 type handlers struct {
@@ -125,7 +128,7 @@ func (h handlers) query(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err != nil {
 		return nil, &guidance.ArgumentError{Message: err.Error()}
 	}
-	res, err := h.svc.Query(ctx, agentsvc.QueryParams{SQL: args.SQL, Params: params, RunID: uniqueid.Optional(args.RunID)})
+	res, err := h.svc.Query(ctx, agentsvc.QueryParams{Request: agentstore.Request{Text: args.SQL, Params: params}, RunID: uniqueid.Optional(args.RunID)})
 	if err != nil {
 		return nil, err
 	}

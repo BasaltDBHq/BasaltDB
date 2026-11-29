@@ -15,6 +15,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
+	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 )
 
@@ -31,10 +32,10 @@ func requireConnectPending(t *testing.T, kind, code, reason string, pm string, l
 	require.Equal(t, v.Steps, kinds(steps), "the catalog's connectLink variant")
 	require.Equal(t, url, steps[0].URL)
 	require.Equal(t, "OPEN_LINK", steps[0].Action)
-	require.Equal(t, "TELL_AGENT", steps[1].Action, "no laptop command after the link")
+	require.Equal(t, "TELL_AGENT", steps[1].Action, "the agent tells the person after the link")
 	require.Equal(t, []toolresult.Link{{Label: guidance.LabelConnect, URL: url}}, ls)
 	require.Contains(t, pm, "\n\n"+url+"\n\n", "the link on a line of its own")
-	require.Contains(t, pm, "Basalt Vault, a hosted service")
+	require.Contains(t, pm, "BasaltVault, a hosted service")
 	require.Contains(t, pm, testFingerprint)
 	require.NotContains(t, pm, "basalt init", "the person runs no command")
 	require.True(t, strings.Index(pm, url) > 0, "the link is in the message")
@@ -97,7 +98,7 @@ func TestStatusProblemsHandTheConnectLinkFirst(t *testing.T) {
 			setApprovals(&d, keys{n: 1})
 			d.Status.Setup = pendingSetup(tc.kind, soon)
 			d.Core.Now = func() time.Time { return statusNow }
-			cmds, err := newCommands("bot", "", "linux", testManager())
+			cmds, err := newCommands("bot", "", "linux", osservice.Manager())
 			require.NoError(t, err)
 			d.Core.Commands = cmds
 			r, err := NewService(d).status.Status(context.Background())

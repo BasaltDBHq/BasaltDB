@@ -16,18 +16,6 @@ const (
 	PluginApproved        PluginEventKind = "PLUGIN_APPROVED"
 )
 
-// Details of the guard's plugin approval refusals: BS007 NOT_ALLOWED with
-// DetailUnknownAgent or DetailTooManyPending from open_plugin_approval,
-// BS005 APPROVAL_INVALID with DetailApprovalNotFound, DetailApprovalCancelled
-// or DetailAlreadyApproved from submit_plugin_approval.
-const (
-	DetailUnknownAgent      = "UNKNOWN_AGENT"
-	DetailTooManyPending    = "TOO_MANY_PENDING"
-	DetailApprovalNotFound  = "NOT_FOUND"
-	DetailApprovalCancelled = "CANCELLED"
-	DetailAlreadyApproved   = "ALREADY_APPROVED"
-)
-
 // PluginApprovalStatus is a plugin approval's state in
 // agent_plugin_approvals.
 type PluginApprovalStatus string
@@ -39,11 +27,15 @@ const (
 	PluginApprovalStatusCancelled PluginApprovalStatus = "CANCELLED"
 	// PluginApprovalStatusExpired is a pending approval past its expiry.
 	PluginApprovalStatusExpired PluginApprovalStatus = "EXPIRED"
+	// PluginApprovalStatusWithdrawn is an approval its opener withdrew
+	// before the person signed it.
+	PluginApprovalStatusWithdrawn PluginApprovalStatus = "WITHDRAWN"
 )
 
 // PluginApprovalDetail is what open_plugin_approval takes: the binding's
 // keys agents to signerKeyId (CONTRACT.md, What a plugin approval binds).
-// Agents are role names of this database. The guard refuses unsorted
+// Agents are agent:<name> names of this database's agents (CONTRACT.md,
+// Stores, Agent names). The guard refuses unsorted
 // lists; OpenPluginApproval sorts copies of them first.
 type PluginApprovalDetail struct {
 	Agents         []string `json:"agents"`
@@ -134,6 +126,10 @@ type PluginApprovalRecord struct {
 	// opened the approval: they list the other agents.
 	BindingText  string
 	SettingsText string
+	// WithdrawnAt is set on a WITHDRAWN approval; WithdrawReason, the
+	// reason its opener gave, only for the opener.
+	WithdrawnAt    *time.Time
+	WithdrawReason string
 }
 
 // Ended reports whether the approval ended for the calling agent.

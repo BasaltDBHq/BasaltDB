@@ -9,8 +9,8 @@ const (
 	// DefaultRoleStatementTimeout is the statement_timeout a setup sets on
 	// the agent's role (ALTER ROLE ... SET), the limit on any connection
 	// made with the role's credential. It is not the limit the engine puts
-	// on the agent's own statements: the engine sets sqlguard's
-	// DefaultStatementTimeout (5s, or limits.statementTimeoutMs) on every
+	// on the agent's own statements: the engine sets
+	// action.DefaultStatementTimeout (5s, or limits.statementTimeoutMs) on every
 	// transaction it runs, which wins over this role default.
 	DefaultRoleStatementTimeout = 30 * time.Second
 )
@@ -19,7 +19,9 @@ const (
 // an Exact agent spec says after the role's name, followed by the tables
 // and sequences: the role still holds a privilege the setup grants on one
 // that is not picked, and this admin could not revoke it. It holds no quote and no
-// percent sign: it is written into the SQL as is.
+// percent sign: it is written into the SQL as is. It is the Postgres guard's
+// detail, here because the setup page (an inbound adapter, Postgres-only)
+// reads it and may not import the guard adapter.
 const UnpickedGrantsDetail = "still has access to tables or sequences that were not picked, and this admin cannot revoke it: "
 
 // ErrInvalidAgent is returned for an agent spec that cannot be installed.

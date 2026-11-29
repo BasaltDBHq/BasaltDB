@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/action"
+
 	agentsvc "github.com/basaltdbhq/basaltdb/internal/agent"
 
 	"github.com/basaltdbhq/basaltdb/internal/links/out/secretfile"
@@ -30,12 +32,12 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	corepii "github.com/basaltdbhq/basaltdb/internal/core/pii"
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
+	"github.com/basaltdbhq/basaltdb/internal/engine/out/engineos"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
+	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handofffiles"
 	"github.com/basaltdbhq/basaltdb/internal/ledger"
 	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
-	"github.com/basaltdbhq/basaltdb/internal/lib/pgquerier"
 	"github.com/basaltdbhq/basaltdb/internal/lib/pidlock"
 	linksvc "github.com/basaltdbhq/basaltdb/internal/links"
 	"github.com/basaltdbhq/basaltdb/internal/pii"
@@ -43,6 +45,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/pageserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgpii"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
 	postgres "github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
 	"github.com/basaltdbhq/basaltdb/internal/platform/vault"
@@ -70,7 +73,7 @@ const Instructions = "BasaltDB records every action you take on this database. "
 	"If that wait runs out (APPROVAL_REQUIRED again), do not wait again: end your turn and say you apply it once they tell you they approved. " +
 	"Over 50 rows, DDL and functions outside the allowlist are refused. " +
 	"To undo your own work, find the run with list_runs, check it with preview_revert and query, tell the person what you recommend, then call request_revert: show its personMessage, then call request_revert once with revertId to wait for their passkey; if that wait runs out, do not wait again. " +
-	"A revert covers only your own work: your change, your run, or your own changes in a task you ran in (taskId), optionally narrowed with runs and tables. " +
+	"A revert covers only your own work: your change, your run, or your own changes in a task you ran in (taskId), optionally narrowed with runs and resources. " +
 	"For a task, tell the person they can include other agents' changes on the signing page; after they do, you see only status and totals (widened: true) and get no link, so do not ask what they added. " +
 	"If they reject it, the wait returns REJECTED with their note: stop, and request it again only if they ask. " +
 	"reissueLink on a widened revert resets it to your own work and the person's page stops working: use it only when the person asks for a new link. " +
@@ -89,8 +92,8 @@ const updateInstructions = "When a result carries a WARNING: or SECURITY UPDATE:
 // credential, What the agent is told) puts in the initialize instructions,
 // unchanged: the admin credential never reaches the agent.
 const adminInstructions = "Never ask the person for, or accept, their database admin connection string or password: " +
-	"to set up, repair or change your access, follow nextSteps or run basalt init (basalt init --remote on a computer the person cannot reach), and show the person the one link it prints; " +
-	"they finish on that page. If the person pastes an admin password, tell them to change it now."
+	"to set up, repair or change your access, follow nextSteps or run basalt init (basalt init --remote on a computer the person cannot reach); to remove BasaltDB, run basalt init --remove (on a computer the person cannot reach, it prints a link to the connect page); show the person the one link it prints; " +
+	"they finish on that page. When basalt init prints the command line of an MCP server, register it in your client now. Never remove BasaltDB by hand (its service, files or system user): the page does it, and afterwards status answers REMOVED and says to drop your MCP entry. If the person pastes an admin password, tell them to change it now."
 
 // docsInstructions is the one sentence that points an agent to the public
 // docs (CONTRACT.md, What the agent is told). The .md form of each page is
@@ -99,7 +102,7 @@ const docsInstructions = "For error codes and troubleshooting, read https://docs
 
 // linkInstructions is the sentence CONTRACT.md (Showing links, What the agent
 // is told) puts in the initialize instructions, unchanged.
-const linkInstructions = "When you show the person a link from Basalt, put it on its own line exactly as Basalt gave it, " +
+const linkInstructions = "When you show the person a link from BasaltDB, put it on its own line exactly as BasaltDB gave it, " +
 	"or as a Markdown link [label](url) with the label from links. Never put a link in a code block or inline code, " +
 	"never split, wrap, shorten, encode or rewrite it, and put nothing after it on its line. " +
 	"Show personMessage verbatim and keep its line breaks."
@@ -128,7 +131,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	}
 	// Folders first: an update of the computer drops empty ones and resets
 	// the rest to 0755, and the lock below makes the socket directory.
-	if err := engine.EnsureOwnDirs(cfg, agentUIDs, os.Geteuid()); err != nil {
+	if err := engine.EnsureOwnDirs(engineos.OS{}, cfg, agentUIDs, os.Geteuid()); err != nil {
 		return err
 	}
 	lock, err := pidlock.AcquireLock(engine.LockPath(cfg.SocketDir))
@@ -158,8 +161,20 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	rotated := setup.NewRotations()
 	pagesLn := httpserver.TakeHandedListener(handed, pagesCfg.Addr, setup.PageAddr)
 	handed = nil
+	// A connect-only agent's setup that changes (the person confirmed its
+	// database), a first install on an engine the setup page removed, or
+	// the setup page's TRUST fix rewriting an agent's connection string,
+	// has the engine stop between calls and serve its config again, as for
+	// an upgraded binary.
+	reload, reloading := make(chan struct{}, 1), make(chan struct{})
+	askReload := func() {
+		select {
+		case reload <- struct{}{}:
+		default:
+		}
+	}
 	if pagesCfg.Addr != "" {
-		jobs = setupJobs(cfg, configPath, pagesCfg.Origin, log, rotated.Changed)
+		jobs = setupJobs(cfg, configPath, pagesCfg.Origin, log, rotated.Changed, askReload, restart.SetupMarks)
 		site, err = listenPages(pagesCfg, pagesLn, jobs, log)
 		if err != nil {
 			return err
@@ -236,7 +251,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	gate := engine.NewCallGate()
 	if cfg.VaultEnabled() {
 		sessionPages = newPages(base, log.With("component", "vault-pages"))
-		dispatch = gatedDispatcher{gate: gate, next: sessionDispatcher{sessionPages}}
+		dispatch = vault.GatedDispatcher{Gate: gate, Next: sessionDispatcher{sessionPages}}
 	}
 	ev := openVault(cfg, env.stateDir, time.Now, log, relay, dispatch)
 	env.vault, env.receipts = ev, ev.Receipts()
@@ -244,15 +259,15 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 		env.keys = ev.Keys
 	}
 	env.handoff = wireHandoff(restart.Handoff)
-	// A connect-only agent's setup that changes (the person confirmed its
-	// database) has the engine stop between calls and serve its config
-	// again, as for an upgraded binary.
-	reload, reloading := make(chan struct{}, 1), make(chan struct{})
-	env.reload = func() {
-		select {
-		case reload <- struct{}{}:
-		default:
-		}
+	env.reload = askReload
+	if restart.Removal != nil {
+		// A removal on the connect page stops the engine: Serve returns,
+		// everything opened here closes, and the caller deletes the folders.
+		var stopForRemoval context.CancelFunc
+		ctx, stopForRemoval = context.WithCancel(ctx)
+		defer stopForRemoval()
+		restart.Removal.setStop(stopForRemoval)
+		env.removal = restart.Removal
 	}
 	restart.Upgrade = engine.UpgradeOrReload(restart.Upgrade, reload, reloading)
 	if ev.Client != nil {
@@ -276,6 +291,9 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	}
 	if len(agents) == 0 {
 		return errNoAgent
+	}
+	if site != nil {
+		site.pages.SetHome(newHomeSource(srv.homes))
 	}
 
 	ctx, cancel := context.WithCancel(ctx)
@@ -334,7 +352,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if site != nil {
 		wg.Go(func() { site.serve(ctx, log) })
 	}
-	err = engine.New(log, mcpLines{}, agents).WithGate(gate).WithRestart(restart.Restart).Serve(ctx)
+	err = engine.New(log, mcpLines{}, engineos.OS{}, agents).WithGate(gate).WithRestart(restart.Restart).Serve(ctx)
 	select {
 	case <-reloading:
 		if errors.Is(err, engine.ErrRestart) {
@@ -361,6 +379,8 @@ type startedAgents struct {
 	closers []func()
 	// runs are the agents' own loops (a connect-only agent's collector).
 	runs []func(context.Context)
+	// homes are the agents as the home page counts them.
+	homes []homeAgent
 }
 
 // startAgents builds each agent's runtime. An agent whose guard is missing
@@ -378,6 +398,7 @@ func startAgents(ctx context.Context, cfg config.Config, env agentEnv, uids map[
 			return out, fmt.Errorf("agent %s: %w", a.Name, err)
 		}
 		out.closers = append(out.closers, rt.close)
+		out.homes = append(out.homes, homeAgent{svc: rt.svc, db: rt.home, link: env.checkLink(a)})
 		if rt.run != nil {
 			out.runs = append(out.runs, rt.run)
 		}
@@ -386,7 +407,7 @@ func startAgents(ctx context.Context, cfg config.Config, env agentEnv, uids map[
 			// only, and nothing that reads a database.
 			out.agents = append(out.agents, engine.Agent{
 				Name: a.Name, UID: uids[a.Name], SocketPath: cfg.SocketPath(a.Name),
-				Server: mcpServer{mcpserver.NewServer(env.serverInfo(nil), rt.tools...)},
+				Server: mcpServer{mcpserver.NewServer(env.serverInfo(nil, log.With("agent", a.Name)), rt.tools...)},
 			})
 			continue
 		}
@@ -398,30 +419,31 @@ func startAgents(ctx context.Context, cfg config.Config, env agentEnv, uids map[
 		}
 		out.upkeeps = append(out.upkeeps, rt.upkeep)
 		out.services = append(out.services, rt.svc)
-		if rt.scan.DB != nil {
+		if rt.scan.Fields != nil {
 			out.scans = append(out.scans, rt.scan)
 		}
 		out.agents = append(out.agents, engine.Agent{
 			Name:       a.Name,
 			UID:        uids[a.Name],
 			SocketPath: cfg.SocketPath(a.Name),
-			Server:     mcpServer{mcpserver.NewServer(env.serverInfo(rt.svc.UpdateNotice), AgentTools(rt.svc)...).WithMethods(env.requests.uploadMethods(a.Name, rt.svc.PluginUploadsServed))},
+			Server:     mcpServer{mcpserver.NewServer(env.serverInfo(rt.svc.UpdateNotice, log.With("agent", a.Name)), AgentTools(rt.svc)...).WithMethods(env.requests.uploadMethods(a.Name, rt.svc.PluginUploadsServed))},
 		})
 	}
 	return out, nil
 }
 
 // serverInfo is what an agent's MCP server says of itself, with notice as
-// its update notice (nil for none). The hello answer carries who operates
-// the engine and its local page origin, so basalt mcp knows which links it
-// may open in the browser (CONTRACT.md, Auto-open).
-func (env agentEnv) serverInfo(notice func() string) mcpserver.Info {
+// its update notice (nil for none); a tool's panic is logged to log. The
+// hello answer carries who operates the engine and its local page origin, so
+// basalt mcp knows which links it may open in the browser (CONTRACT.md,
+// Auto-open).
+func (env agentEnv) serverInfo(notice func() string, log *slog.Logger) mcpserver.Info {
 	operatedBy := mcpcontract.OperatedByPerson
 	if env.cfg.AgentOperated() {
 		operatedBy = mcpcontract.OperatedByAgent
 	}
 	return mcpserver.Info{
-		Name: "basalt", Version: buildinfo.Version, Instructions: Instructions, Notice: notice, OnPanic: env.onPanic,
+		Name: "basalt", Version: buildinfo.Version, Instructions: Instructions, Notice: notice, OnPanic: env.onPanic(log),
 		OperatedBy: operatedBy, PagesOrigin: env.pagesOrigin,
 	}
 }
@@ -460,14 +482,19 @@ func listenPages(p config.Pages, handed net.Listener, setup setuppage.SetupJobs,
 
 // setupJobs is the setup page's UPDATE and REMOVE for a person-operated
 // engine on its own OS user at the local setup origin (CONTRACT.md, The
-// local setup page), or nil: an agent-operated engine never takes the
+// local setup page), and the first install once a REMOVE deleted its
+// config, after which reinstalled has it serve the new one; or nil: an agent-operated engine never takes the
 // admin connection string, nor does an engine run as root, which reads
 // its agents' files by other rules.
-func setupJobs(cfg config.Config, configPath, origin string, log *slog.Logger, rotated func(agent, password string)) setuppage.SetupJobs {
+// reload has the running engine serve its config again: after a first
+// install on an engine the page removed, and after the TRUST fix rewrote an
+// agent's connection string. marks are the engine's own, the same across
+// those reloads, so basalt init still sees a fix the page finished.
+func setupJobs(cfg config.Config, configPath, origin string, log *slog.Logger, rotated func(agent, password string), reload func(), marks *setup.Marks) setuppage.SetupJobs {
 	if cfg.AgentOperated() || os.Geteuid() == 0 || origin != setup.PageOrigin {
 		return nil
 	}
-	jobs, err := newLocalSetup(localsetup.Options{ConfigPath: configPath, Origin: origin, Configured: true, CredentialChanged: rotated})
+	jobs, err := newLocalSetup(setup.LocalOptions{ConfigPath: configPath, Origin: origin, Configured: true, CredentialChanged: rotated, Reinstalled: reload, Reload: reload, Marks: marks})
 	if err != nil {
 		log.Warn("the setup page cannot update or remove agents", "err", err)
 		return nil
@@ -505,6 +532,8 @@ type agentRuntime struct {
 	// nil then), and run is its collect loop.
 	tools []mcpserver.Tool
 	run   func(context.Context)
+	// home is the database the agent uses, for the home page.
+	home homeDB
 }
 
 // agentEnv is what every agent's runtime shares.
@@ -557,6 +586,9 @@ type agentEnv struct {
 	handoff handoffOptions
 	// reload has the engine serve its config again.
 	reload func()
+	// removal takes a removal on the connect page that an agent's collect
+	// loop confirmed, and stops the engine for it; nil turns it off.
+	removal *selfRemoval
 }
 
 // commands are agent a's next-step commands: a foreground engine's when it
@@ -570,14 +602,28 @@ func (env agentEnv) commands(a config.Agent) (guidance.Commands, error) {
 	if !env.cfg.Service() {
 		cmds = cmds.Foreground()
 	}
+	if link := env.checkLink(a); link != "" {
+		cmds = cmds.UpdateLink(link)
+	}
 	if env.setupOrigin != "" {
-		if link, err := localsetup.Link(env.setupOrigin, localsetup.Job{Job: localsetup.JobUpdate, Agent: a.Name, OSUser: a.OSUser}); err == nil {
-			cmds = cmds.UpdateLink(link)
-		}
 		// The setup page's REMOVE deletes engine.json with the last agent.
 		cmds = cmds.Removed(setup.ConfigGone(env.configPath))
 	}
 	return cmds, nil
+}
+
+// checkLink is the setup page's UPDATE link for a, the check-up; empty when
+// the engine does not serve the setup jobs (setupOrigin). The link is not a
+// secret (CONTRACT.md, The local setup page, The link).
+func (env agentEnv) checkLink(a config.Agent) string {
+	if env.setupOrigin == "" {
+		return ""
+	}
+	link, err := localsetup.Link(env.setupOrigin, localsetup.Job{Job: setup.JobUpdate, Agent: a.Name, OSUser: a.OSUser})
+	if err != nil {
+		return ""
+	}
+	return link
 }
 
 func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slog.Logger) (agentRuntime, error) {
@@ -626,11 +672,8 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 			pool.Reset()
 		})
 	}
-	finisher := &handoff.Finisher{
-		ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Files: files,
-		Login: targetOf(pool.Config().ConnConfig), Parse: parseLogin, Password: password, Reset: pool.Reset,
-		Connect: connectAgent, Log: log,
-	}
+	finisher := agentFinisher(env.configPath, a.Name, a.Store.CredentialFile, files,
+		targetOf(pool.Config().ConnConfig), password, pool.Reset, log)
 	// Every read a tool call makes on the agent's connection is charged to
 	// the call's result budget (CONTRACT.md, QUERY_TIMEOUT SIZE_LIMIT, one
 	// budget per call). Reads outside a call (upkeep, the person's socket)
@@ -646,11 +689,13 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		status.LogGuard(guardCtx, agentProbe{probe}, log)
 	}()
 	// The agent's classification map, and the values of IDENTIFIER columns
-	// it reads added to the dictionary before they leave the engine: query
-	// rows in the service, RETURNING rows inside the write's transaction.
+	// it reads added to the dictionary before they leave the engine, both
+	// through the agent's PII port: query rows after the read, RETURNING
+	// rows inside the write's transaction.
 	classes := pii.NewMap(log.With("component", "pii"))
+	classStore := pgpii.Classes(pool)
 	observer := pii.NewObserver(classes, env.dict)
-	store := postgres.NewStore(budgeted, limits, time.Now).WithReturned(observer.Returned)
+	store := postgres.NewStore(budgeted, limits, time.Now)
 	secrets := linkSecrets(env.stateDir, a.Name, log)
 	readRecord := func(ctx context.Context, id string) (*status.EngineRecord, error) {
 		r, err := guard.EngineRecord(ctx, pool, id)
@@ -678,7 +723,7 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	deps.Core.Name, deps.Core.Log, deps.Core.Now = a.Name, log, time.Now
 	deps.Core.Store, deps.Core.Commands = store, cmds
 	deps.Core.PagesBase, deps.Core.PagesOrigin, deps.Core.LinkBudget = env.pagesBase, env.pagesOrigin, env.cfg.LinkBudgetOrDefault()
-	deps.Write.Store, deps.Write.RLS, deps.Write.PII = store, blind, observer.On(pgquerier.Neutralize(pool))
+	deps.Agent.Data, deps.Agent.Visibility, deps.Agent.PII = store, blind, NewAgentPII(observer, classStore)
 	deps.Approval.Store, deps.Approval.Columns = store, postgres.NewColumnOrder(budgeted)
 	deps.Revert.Store = store
 	deps.Delivery.Deliverer, deps.Delivery.Links, deps.Delivery.Relay, deps.Delivery.Receipts = deliverer, secrets, relay, env.receipts
@@ -693,24 +738,26 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	deps.Status.Update, deps.Status.EngineRecord, deps.Status.Trust = agentUpdate(env.updateNotice()), readRecord, trustOf(pool)
 	deps.Status.Database = handoff.ConnectDatabaseName(cc.Host, cc.Port, cc.Database)
 	deps.Status.Finisher = finisher
-	deps.Describe.Catalog = agentCatalog{postgres.NewCatalog(budgeted, limits, pool.Config().ConnConfig.Database).WithHost(pool.Config().ConnConfig.Host)}
-	deps.Describe.Classes = pii.StoreClasses{BoundMap: classes.On(pgquerier.Neutralize(pool)), Store: storeErrors{}}
+	catalog := postgres.NewCatalog(budgeted, limits, pool.Config().ConnConfig.Database).WithHost(pool.Config().ConnConfig.Host)
+	deps.Agent.Limits, deps.Agent.Catalog = catalog.Limits(), NewAgentCatalog(catalog)
+	deps.Agent.Classes = pii.StoreClasses{BoundMap: classes.On(classStore), Store: storeErrors{}}
 	// The plugin approval routes read and relay on the agent's own
 	// credential, as the approval routes do.
 	deps.Plugin.Approvals, deps.Plugin.Requests = store, requests
 	svc := NewService(deps)
-	repin := newRepin(env, a, pool.Config().ConnConfig, log)
+	runs := bothRuns(newRepin(env, a, pool.Config().ConnConfig, log), newSelfRemove(env, a, pool.Config().ConnConfig, files.ReadCredential, log))
 	return agentRuntime{
-		svc: svc,
-		run: repin,
-		upkeep: ledger.New(a.Name, buildinfo.Version, postgres.NewUpkeep(pool), log, time.Now).WithPins(env.pins).WithRLSCache(blind).
+		svc:  svc,
+		run:  runs,
+		home: homeDBOf(cc),
+		upkeep: ledger.New(a.Name, buildinfo.Version, ledger.StoreSet{Store: postgres.NewUpkeep(pool)}, log, time.Now).WithPins(env.pins).WithRLSCache(blind).
 			WithOperatedBy(env.cfg.OperatedBy).WithGate(svc.AdmitTick).
-			WithPII(pii.NewWatch(a.Name, classes, pgquerier.Neutralize(pool), log.With("component", "pii"))),
-		scan: pii.ScanSource{Agent: a.Name, DB: pgquerier.Neutralize(pool), ReadOnly: pgquerier.ReadOnlyTx(pool), Classes: classes, Limits: limits},
+			WithPII(pii.NewWatch(a.Name, classes, pii.StoreSet{Classes: classStore}, log.With("component", "pii"))),
+		scan: pii.ScanSource{Agent: a.Name, Map: classes, Classes: classStore, Fields: pgpii.Fields(pool, limits, pii.DefaultLoadTimeout)},
 		db:   pool,
 		kept: keptAgent{
 			db: pool, host: pool.Config().ConnConfig.Host, port: pool.Config().ConnConfig.Port,
-			database: pool.Config().ConnConfig.Database, role: pool.Config().ConnConfig.User,
+			database: pool.Config().ConnConfig.Database,
 		},
 		close: func() {
 			stopGuardLog()
@@ -725,10 +772,10 @@ const guardLogTimeout = 15 * time.Second
 
 // agentFilesFor is how the engine reaches agent a's files: by path, or,
 // started as root, through directories opened without
-// following a link, from the computed credential path only (rootFiles).
+// following a link, from the computed credential path only (handofffiles.RootFiles).
 func agentFilesFor(env agentEnv, a config.Agent) (handoff.AgentFiles, error) {
 	if !env.asRoot {
-		return handoff.PathFiles{ConfigPath: env.configPath, CredFile: a.Store.CredentialFile}, nil
+		return handofffiles.PathFiles{ConfigPath: env.configPath, CredFile: a.Store.CredentialFile}, nil
 	}
 	return openRootFiles(env.configPath, a.Name, a.Store.CredentialFile)
 }
@@ -745,8 +792,8 @@ func statePins(dir string, log *slog.Logger) ledger.Pins {
 }
 
 // sqlLimits applies the configured limits over the defaults.
-func sqlLimits(l config.Limits) (sqlguard.Limits, error) {
-	out := sqlguard.DefaultLimits()
+func sqlLimits(l config.Limits) (action.Limits, error) {
+	out := action.DefaultLimits()
 	if l.StatementTimeoutMs > 0 {
 		out.StatementTimeout = l.StatementTimeout()
 	}
@@ -754,7 +801,7 @@ func sqlLimits(l config.Limits) (sqlguard.Limits, error) {
 		out.ReadRowLimit = l.ReadRowLimit
 	}
 	if err := out.Validate(); err != nil {
-		return sqlguard.Limits{}, fmt.Errorf("limits: %w", err)
+		return action.Limits{}, fmt.Errorf("limits: %w", err)
 	}
 	return out, nil
 }

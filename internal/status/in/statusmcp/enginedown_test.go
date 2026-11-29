@@ -6,7 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +20,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
+	"github.com/basaltdbhq/basaltdb/internal/engine/out/engineos"
 	"github.com/basaltdbhq/basaltdb/internal/engine/out/laststop"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
@@ -43,17 +44,13 @@ func newCommands(t *testing.T, configPath string) guidance.Commands {
 	const name = "bot"
 	require.True(t, config.ValidAgentName(name), name)
 	require.True(t, configPath == "" || filepath.IsAbs(configPath), configPath)
-	return guidance.NewCommands(name, configPath, config.DefaultPath("linux"), "linux", testManager())
-}
-
-func testManager() guidance.ServiceManager {
-	return guidance.ServiceManager{StartCommand: osservice.StartCommand, RestartArgs: osservice.RestartArgs}
+	return guidance.NewCommands(name, configPath, config.DefaultPath("linux"), "linux", osservice.Manager())
 }
 
 func testEngineHost() status.EngineHost {
 	return status.EngineHost{
 		LatestGuardVersion: guard.LatestVersion,
-		ReadLastStop:       engine.ReadLastStop,
+		ReadLastStop:       engine.LastStopReader(engineos.OS{}),
 		StartHoldOffUntil: func(stop guidance.LastStop, configPath string, now time.Time) (time.Time, bool) {
 			return laststop.StartHoldOffUntil(servicespec.LastStopFileRecord{Reason: stop.Reason, At: stop.At, EngineSHA256: stop.EngineSHA256}, configPath, now)
 		},
@@ -93,14 +90,14 @@ func TestEngineDownToolsAnswerEveryCall(t *testing.T) {
 	t.Parallel()
 	cmds := newCommands(t, "/srv/basalt/engine.json")
 	down := EngineDown{Host: testEngineHost(), Name: "bot", Commands: cmds, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return statusNow }}
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, down.Tools()...)
+	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools(down)...)
 
-	served := make([]string, 0, len(down.Tools()))
-	for _, tool := range down.Tools() {
+	served := make([]string, 0, len(downTools(down)))
+	for _, tool := range downTools(down) {
 		served = append(served, tool.Name)
 	}
-	sort.Strings(served)
-	require.NoError(t, mcpcontract.CheckServed(mcpcontract.MustLoad(), served), "the shim lists exactly the IMPLEMENTED contracts")
+	slices.Sort(served)
+	require.NoError(t, stepcatalogtest.CheckServed(mcpcontract.MustLoad(), served), "the shim lists exactly the IMPLEMENTED contracts")
 
 	entry, ok := stepcatalogtest.CatalogOf(t).ErrorEntry(guidance.CodeUnavailable, guidance.ReasonEngineUnreachable, "query")
 	require.True(t, ok)
@@ -114,7 +111,7 @@ func TestEngineDownToolsAnswerEveryCall(t *testing.T) {
 		require.Equal(t, guidance.ReasonEngineUnreachable, body["reason"], tool)
 		require.NotEmpty(t, body["errorId"], tool)
 		require.NotEmpty(t, body["personMessage"], tool)
-		require.Equal(t, mcpcontract.Resolve(entry.Steps, mcpcontract.OperatedByPerson), steps(t, body), tool)
+		require.Equal(t, stepcatalogtest.Resolve(entry.Steps, mcpcontract.OperatedByPerson), steps(t, body), tool)
 		require.Equal(t, osservice.StartCommand("linux"), body["nextSteps"].([]any)[0].(map[string]any)["command"], tool)
 	}
 	body, isError := serveCall(t, srv, guidance.ToolStatus, map[string]any{})
@@ -140,7 +137,7 @@ func TestEngineDownOnAnAgentOperatedEngine(t *testing.T) {
 		Agents: []config.Agent{{Name: "bot", OSUser: "bot", Store: config.PostgresStore(statusCredential)}},
 	}
 	down := EngineDown{Host: testEngineHost(), Name: "bot", Commands: cmds, Config: cfg, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return statusNow }}
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, down.Tools()...)
+	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools(down)...)
 
 	v, ok := stepcatalogtest.CatalogOf(t).AgentOperatedEntry(mcpcontract.VariantError, guidance.CodeUnavailable, guidance.ReasonEngineUnreachable, "")
 	require.True(t, ok)
@@ -177,7 +174,7 @@ func TestEngineDownNamesWhyTheStartFailed(t *testing.T) {
 	require.False(t, r.Ready)
 
 	var query mcpserver.Tool
-	for _, tool := range down.Tools() {
+	for _, tool := range downTools(down) {
 		if tool.Name == "query" {
 			query = tool
 		}
@@ -215,4 +212,80 @@ func TestEngineDownToolNamesHoldOff(t *testing.T) {
 	require.Error(t, callErr)
 	require.Contains(t, callErr.Error(), "the engine stopped and was not restarted: the engine crashed 5 times within 10s")
 	require.Contains(t, callErr.Error(), "The next try is at 2026-11-21T08:01:00Z")
+}
+
+// downTools are down's tools as internal/app serves them, without app's
+// admin-credential wrap: every IMPLEMENTED contract, and status.
+func downTools(down EngineDown) []mcpserver.Tool {
+	var out []mcpserver.Tool
+	for _, c := range mcpcontract.MustLoad() {
+		if c.Status == mcpcontract.StatusImplemented || c.Name == guidance.ToolStatus {
+			out = append(out, mcpserver.Tool{Name: c.Name, Description: c.Description, InputSchema: c.InputSchema, Call: down.Call(c.Name)})
+		}
+	}
+	return out
+}
+
+// A shim that read its config at start, still running when the engine
+// removed itself (the connect page's removal, or the local page's job),
+// answers REMOVED once the disk shows the config gone: the check runs at
+// each call, not on the config read at start.
+func TestEngineDownStatusSaysRemovedAfterTheConfigWentAwayDuringTheSession(t *testing.T) {
+	t.Parallel()
+	gone := false
+	host := testEngineHost()
+	host.ConfigDirGone = func(string) bool { return gone }
+	cfg := &config.Config{OperatedBy: mcpcontract.OperatedByAgent, Agents: []config.Agent{{Name: "bot"}}}
+	down := EngineDown{
+		Host: host, Name: "bot", Commands: newCommands(t, "/srv/basalt/engine.json"), Config: cfg, ConfigPath: "/srv/basalt/engine.json",
+		Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return statusNow },
+	}
+	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools(down)...)
+	code := func() any {
+		body, _ := serveCall(t, srv, guidance.ToolStatus, map[string]any{})
+		problems, ok := body["problems"].([]any)
+		require.True(t, ok)
+		first, ok := problems[0].(map[string]any)
+		require.True(t, ok)
+		return first["code"]
+	}
+	require.Equal(t, "ENGINE_UNREACHABLE", code(), "the config is there at start")
+	gone = true
+	require.Equal(t, "REMOVED", code(), "gone at the status call")
+}
+
+// After a removal (no engine, no config, and the config's folder gone),
+// status answers the one problem REMOVED, whose step has the agent remove
+// its own MCP entry and stop; a config folder that is there keeps
+// ENGINE_UNREACHABLE.
+func TestEngineDownStatusSaysRemovedWhenTheConfigFolderIsGone(t *testing.T) {
+	t.Parallel()
+	for _, gone := range []bool{true, false} {
+		host := testEngineHost()
+		host.ConfigDirGone = func(string) bool { return gone }
+		cmds := newCommands(t, "/srv/basalt/engine.json")
+		down := EngineDown{
+			Host: host, Name: "bot", Commands: cmds, ConfigErr: os.ErrNotExist, ConfigPath: "/srv/basalt/engine.json",
+			Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return statusNow },
+		}
+		srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools(down)...)
+		body, isError := serveCall(t, srv, guidance.ToolStatus, map[string]any{})
+		require.False(t, isError)
+		problems, ok := body["problems"].([]any)
+		require.True(t, ok)
+		first, ok := problems[0].(map[string]any)
+		require.True(t, ok)
+		if !gone {
+			require.Equal(t, "ENGINE_UNREACHABLE", first["code"])
+			continue
+		}
+		require.Len(t, problems, 1)
+		require.Equal(t, "REMOVED", first["code"])
+		require.Equal(t, []mcpcontract.StepKind{{Actor: "AGENT", Action: "STOP"}}, steps(t, first))
+		raw, err := json.Marshal(first["nextSteps"])
+		require.NoError(t, err)
+		require.Contains(t, string(raw), "remove this MCP server (basalt mcp --agent bot) from your MCP config")
+		require.Contains(t, first["personMessage"], "If you did not remove BasaltDB, or want it back, ask the agent to run basalt init.")
+		require.Equal(t, false, body["ready"])
+	}
 }

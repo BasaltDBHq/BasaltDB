@@ -6,90 +6,62 @@ package agent
 
 import (
 	"context"
-	"log/slog"
-	"time"
+	"errors"
 
 	"github.com/google/uuid"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/agentstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
-	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
-	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
-	linksvc "github.com/basaltdbhq/basaltdb/internal/links"
+	"github.com/basaltdbhq/basaltdb/internal/pii"
 )
 
-// Store is what the agent use cases read of the agent's store: its kind and
-// the ledger of its runs, reads and refusals.
-type Store interface {
-	// Kind is the kind of store the agent is bound to.
-	Kind() action.StoreKind
-	FindRun(ctx context.Context, id uuid.UUID) (action.Run, error)
-	StartRun(ctx context.Context, in action.Intent) error
-	// RecordRead records a read the engine ran (owner decision #7) and
-	// returns its change id. It runs after the read's own read-only
-	// transaction, so it may write.
-	RecordRead(ctx context.Context, r action.Read) (uuid.UUID, error)
-	RecordRefusal(ctx context.Context, r action.Refusal) error
-	ListRuns(ctx context.Context, p action.RunListParams) (pagination.Page[action.RunSummary], error)
-}
-
-// Core is the part of the shared settings the agent use cases read, copied
-// when the service is built.
-type Core struct {
-	Name     string
-	Store    Store
-	Log      *slog.Logger
-	Now      func() time.Time
-	Commands guidance.Commands
-	Errors   guidance.ErrorMap
-}
-
-// DescribeDeps is what the describe tool reads.
-type DescribeDeps struct {
-	// Catalog reads the database's structure for describe; optional, and
-	// describe answers INTERNAL when nil.
+// StoreSet is the agent's store as the agent use cases read it, built by
+// the wiring for the store's kind. The service may read Capabilities; it
+// never switches on the kind.
+type StoreSet struct {
+	// Kind is the kind of store the agent is bound to, as describe reports it.
+	Kind action.StoreKind
+	// Family picks the tools the agent is served.
+	Family       agentstore.Family
+	Capabilities action.Capabilities
+	// Language is the store's language: the check of a request, the texts
+	// of its refusals and steps, and its resource names.
+	Language Language
+	// Data runs the reads and writes; without it every one fails as an
+	// engine defect (INTERNAL).
+	Data Data
+	// Catalog reads the store's structure for describe; without it describe
+	// answers INTERNAL.
 	Catalog Catalog
-	// Classes are the agent's PII classes for describe; optional, and
-	// describe fails closed (INTERNAL) when nil: it cannot tell a SECRET
-	// column.
+	// Ledger is the ledger of the agent's runs.
+	Ledger Ledger
+	// Classes are the agent's PII classes for describe; without them
+	// describe fails closed (INTERNAL): it cannot tell a SECRET field.
 	Classes ClassResolver
-}
-
-// WriteDeps is what the query and write tools use.
-type WriteDeps struct {
-	// Store checks a statement against the policy and runs it, through the
-	// guard for a write.
-	Store WriteStore
-	// RLS says whether row-level security hides a table from the agent
-	// (the RLS_HIDES_ROWS warning); optional, nothing is hidden when nil.
-	RLS RLSChecker
-	// PII sees every read's rows before they are returned and adds the
-	// values of IDENTIFIER columns to the dictionary (M5.1); optional,
-	// nothing is added when nil.
-	PII PIIObserver
-	// Record is the wire record of one change and its rows, as the ledger
-	// renders it (run_history).
-	Record func(ch action.Change, rows []action.RowChange) any
-}
-
-// PIIObserver adds the PII values of rows the agent is about to get to the
-// engine's dictionary. An error means a value could not be added: the rows
-// are not returned (fail closed). It never logs a value.
-type PIIObserver interface {
-	Observe(ctx context.Context, cols []action.Column, rows []map[string]any) error
+	// Visibility says what the store hides from the agent (the
+	// RLS_HIDES_ROWS warning); optional, nothing is hidden when nil.
+	Visibility Visibility
 }
 
 type noPII struct{}
 
 func (noPII) Observe(context.Context, []action.Column, []map[string]any) error { return nil }
 
+func (noPII) ObserveReturned(context.Context, pii.Classes, []action.Column, []map[string]any) error {
+	return nil
+}
+
 // Service runs one agent's describe, run, query and write calls. It holds a
-// copy of the core settings and its own dependency groups; what it needs
+// copy of the core settings and the agent's store set; what it needs
 // from the other use cases it names as small ports of its own.
 type Service struct {
-	core     Core
-	describe *DescribeDeps
-	write    *WriteDeps
+	core  Core
+	store StoreSet
+	// pii sees every read's rows before they are returned, and every
+	// write's returned rows inside the write's transaction, before it
+	// commits.
+	pii PIIObserver
 	// update is the newer release the engine knows of, as describe's overview
 	// reports it; the status use case owns it and hands it in.
 	update    func() *guidance.UpdateInfo
@@ -100,78 +72,53 @@ type Service struct {
 	steps     Unavailable
 }
 
-// Delivery is what the write use case asks of the delivery use case.
-type Delivery interface {
-	ApprovalReceiptOf(a action.Approval) (linksvc.Receipt, error)
-	AwaitWhile(ctx context.Context, wait time.Duration, pending func() bool, refresh func(context.Context) error) error
-	DeliverHeld(id uuid.UUID, expires time.Time, answer error)
-	NotifyHeldTo(ctx context.Context, n linksvc.HeldNotice) error
-}
-
-// Approvals is what the write use case asks of the approval use case: to
-// hold a write and to read it back.
-type Approvals interface {
-	ApprovalNotice(ctx context.Context, id, runID uuid.UUID, req linksvc.SizedRequest, expires time.Time, issue bool) (linksvc.HeldAnswer, error)
-	HoldColumns(ctx context.Context, sql string, params []any) ([]string, error)
-	Preview(ctx context.Context, in action.Intent, sql string, params []any, assigned []string) ([]string, error)
-	Hold(ctx context.Context, in action.Intent, r action.HoldRequest) (action.Held, error)
-	FindApproval(ctx context.Context, id uuid.UUID) (action.Approval, error)
-	// NotFound is the ledger's answer for an approval the role does not hold.
-	NotFound() error
-	// HoldTooLargeSteps and ApprovalRequiredSteps are the steps and the
-	// person's message of the errors a held write answers with.
-	HoldTooLargeSteps(b *guidance.Steps, te *toolresult.ToolError) string
-	ApprovalRequiredSteps(b *guidance.Steps, te *toolresult.ToolError) string
-}
-
-// UpgradeWarner gives the warnings of a guard that can be upgraded, for run_start.
-type UpgradeWarner interface {
-	UpgradeWarnings(ctx context.Context) []toolresult.Warning
-}
-
-// ApprovalLinker puts the link of a held write into an error answer.
-type ApprovalLinker interface {
-	ApprovalLinkError(te *toolresult.ToolError, n linksvc.HeldAnswer) *toolresult.ToolError
-}
-
-// Unavailable builds the steps and the person's message of an UNAVAILABLE
-// error, which the status and handoff use cases own.
-type Unavailable interface {
-	UnavailableSteps(b *guidance.Steps, te *toolresult.ToolError, f guidance.Failure) string
-}
-
-// New returns the service over core and its dependency groups. A nil
-// Catalog, Classes, RLS or PII is replaced, in the group itself, by one that
-// fails closed or does nothing. Give it the other use cases it asks with
-// SetPorts before it serves a write.
-func New(core Core, describe *DescribeDeps, write *WriteDeps, update func() *guidance.UpdateInfo) *Service {
-	if describe.Catalog == nil {
-		describe.Catalog = noCatalog{}
+// New returns the service over core and the agent's store, with the other
+// use cases it asks: the delivery of held actions, the approvals, the upgrade
+// warnings of run_start, the link of an approval error and the steps of an
+// UNAVAILABLE error. A nil Data, Catalog or Classes is replaced by one that
+// fails closed, and a nil pii by one that adds nothing; a nil Visibility
+// hides nothing.
+func New(core Core, store StoreSet, pii PIIObserver, update func() *guidance.UpdateInfo,
+	delivery Delivery, approvals Approvals, upgrade UpgradeWarner, next ApprovalLinker, steps Unavailable,
+) *Service {
+	if store.Data == nil {
+		store.Data = noData{}
 	}
-	if describe.Classes == nil {
-		describe.Classes = noClasses{}
+	if store.Catalog == nil {
+		store.Catalog = noCatalog{}
 	}
-	if write.RLS == nil {
-		write.RLS = noRLS{}
+	if store.Classes == nil {
+		store.Classes = noClasses{}
 	}
-	if write.PII == nil {
-		write.PII = noPII{}
+	if pii == nil {
+		pii = noPII{}
 	}
-	return &Service{core: core, describe: describe, write: write, update: update}
+	return &Service{
+		core: core, store: store, pii: pii, update: update,
+		delivery: delivery, approvals: approvals, upgrade: upgrade, next: next, steps: steps,
+	}
 }
 
-// SetPorts gives the service the use cases it asks: the delivery of held
-// actions, the approvals, the upgrade warnings of run_start, the link of an
-// approval error and the steps of an UNAVAILABLE error.
-func (ds *Service) SetPorts(delivery Delivery, approvals Approvals, upgrade UpgradeWarner, next ApprovalLinker, steps Unavailable) {
-	ds.delivery, ds.approvals, ds.upgrade, ds.next, ds.steps = delivery, approvals, upgrade, next, steps
+// Family is the family of the agent's store: it picks the tools the agent
+// is served.
+func (ds *Service) Family() agentstore.Family { return ds.store.Family }
+
+// noData serves a service built without the store's data: every read and
+// write is an engine defect (INTERNAL), and it knows no limits.
+type noData struct{}
+
+var errNoData = errors.New("agent: no store data configured")
+
+func (noData) Read(context.Context, agentstore.Request, action.Statement) (action.ReadResult, error) {
+	return action.ReadResult{}, errNoData
 }
 
-// StatementTimeout is the agent's statement timeout, 0 when the service
-// knows no catalog.
-func (ds *Service) StatementTimeout() time.Duration {
-	if ds.describe.Catalog == nil {
-		return 0
-	}
-	return ds.describe.Catalog.Limits().StatementTimeout
+func (noData) Write(context.Context, action.Intent, agentstore.Request, action.Statement, Returned) (action.WriteResult, error) {
+	return action.WriteResult{}, errNoData
 }
+
+func (noData) WriteApproved(context.Context, action.Intent, uuid.UUID, agentstore.Request, action.Statement, Returned) (action.WriteResult, error) {
+	return action.WriteResult{}, errNoData
+}
+
+func (noData) Limits() action.Limits { return action.Limits{} }

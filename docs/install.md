@@ -75,9 +75,11 @@ basalt version
 | Session pooler, port 5432 (`postgres.<ref>@aws-0-<region>.pooler.supabase.com`) | If unsure. Works on IPv4 and IPv6. |
 | Direct connection (`db.<ref>.supabase.co`) | Only if your network has IPv6. |
 
-Fill in `[PASSWORD]` with your database password, URL-encoding characters such as `@`, `/`, `:` and `#`. Add `?sslmode=require` at the end.
+Fill in `[PASSWORD]` with your database password, URL-encoding characters such as `@`, `/`, `:` and `#`. Leave `sslmode` off: BasaltDB has Supabase's certificates built in and checks them (`sslmode=verify-full`).
 
-**Plain Postgres.** `postgresql://postgres:PASSWORD@HOST:5432/DBNAME?sslmode=require`
+**Plain Postgres.** `postgresql://postgres:PASSWORD@HOST:5432/DBNAME?sslmode=verify-full`
+
+BasaltDB keeps the `sslmode` you give it. With `sslmode=require` (or `prefer`, or `verify-ca`) the connection is encrypted, but nothing checks that the certificate is your database's. The setup page then warns you: for Supabase and Amazon RDS it offers **Check the certificate**, which switches only `sslmode` to `verify-full` and checks again; for other hosts it says to use `sslmode=verify-full`. An agent already set up that way shows **Certificate not checked** on the check-up page, with **Check it**, and its `status` warns `CERTIFICATE_NOT_CHECKED`. A connection with no encryption at all (`sslmode=disable`, or a server without TLS) shows **Connection not encrypted** and `CONNECTION_NOT_ENCRYPTED`. On Supabase and Amazon RDS, **Check it** turns on `verify-full`.
 
 Paste it on the setup page only. If you paste it to your agent by mistake, change that database password now.
 
@@ -91,26 +93,26 @@ Each agent's engine opens up to 4 connections to the database, plus 1 while the 
 
 Budget for it. The number of agents times 8 must fit next to your app's own connections, within the limit your database allows in total.
 
-**On Supabase.** The smallest instance allows roughly 60 direct connections in total. The session pooler (port 5432 on the pooler host, the string recommended above) gives each client connection its own server connection from a shared pool. Count every engine connection against that pool. Transaction mode (port 6543) would share server connections, but it is not yet verified with Basalt. Do not rely on it.
+**On Supabase.** The smallest instance allows roughly 60 direct connections in total. The session pooler (port 5432 on the pooler host, the string recommended above) gives each client connection its own server connection from a shared pool. Count every engine connection against that pool. Transaction mode (port 6543) would share server connections, but it is not yet verified with BasaltDB. Do not rely on it.
 
 If it does not fit, run fewer agents per database or move to a bigger instance.
 
 When an agent hits its cap, its `status` tool reports `TOO_MANY_CONNECTIONS` with this message:
 
-> The agent <name> has used all 8 database connections Basalt allows it. Another engine for the same agent may be running, or a stopped engine left sessions open. Stop any second engine; stale sessions close on their own within a few minutes.
+> The agent <name> has used all 8 database connections BasaltDB allows it. Another engine for the same agent may be running, or a stopped engine left sessions open. Stop any second engine; stale sessions close on their own within a few minutes.
 
 ## 3. Set up with the sample database
 
 Ask your agent to set up BasaltDB with the sample data.
 
-1. Enter your administrator password when your system asks, once. It creates the engine's OS user (`_basalt` on macOS, `basalt` on Linux) and starts the engine as a service. `basalt` must sit in a folder only root can change, such as `/usr/local/bin`; a Homebrew install does.
+1. Enter your administrator password when your system asks, once. It copies `basalt` into a folder only root can change (`/usr/local/libexec/basalt` on macOS, `/usr/libexec/basalt` on Linux), creates the engine's OS user (`_basalt` on macOS, `basalt` on Linux) and starts the engine as a service from that copy. `basalt` itself can sit anywhere, a Homebrew prefix or a folder of your own included.
 2. A setup page opens at `http://localhost:8787/setup/`. Your agent shows you the same link if the browser did not open. Port 8787 must be free: `lsof -nP -iTCP:8787 -sTCP:LISTEN` shows what holds it.
-3. Check that the page names the OS user your agent runs as. Paste the admin connection string, press **Check**, read the SQL, and press **Set up**. If the database has no passkey for this page, the browser asks you to register one first.
-4. The page ends with `demo ready: leads 30, lead_notes 20`, the `basalt mcp` line for your agent, and your passkey's check code.
+3. Check that the page names the OS user your agent runs as. Paste the admin connection string (it is checked a moment after the paste; if you type it, press **Check**), read the SQL, and press **Set up**. If the database has no passkey for this page, the browser asks you to register one first.
+4. The page ends with `The sample data is ready: 30 leads and 20 notes.`, the `basalt mcp` line for your agent, and your passkey's check code.
 
 You get the schema `basalt_demo` with `leads` (30 rows) and `lead_notes` (20 rows), the agent `demo_bot` with write access to those two tables and nothing else, the `basalt_meta` guard schema and the `basalt_*` roles. The SQL runs in one transaction. Running setup again keeps the demo rows and the agent's password.
 
-An agent that runs as your own OS user could show you a fake `localhost` page that asks for the admin string, or replace a `basalt` binary in a folder you can write to. Before you paste the admin string, check the address bar (`localhost:8787`) and the OS user the page names. Signing stays safe either way: Postgres checks the page's exact origin, port included.
+An agent that runs as your own OS user could show you a fake `localhost` page that asks for the admin string, or replace a `basalt` binary in a folder you can write to before the password dialog copies it. Before you paste the admin string, check the address bar (`localhost:8787`) and the OS user the page names. Signing stays safe either way: Postgres checks the page's exact origin, port included.
 
 Check the engine:
 
@@ -175,9 +177,9 @@ A write of 11 to 50 rows, or any `DELETE`, is held. The agent shows you `Held fo
 
 When a newer release is out, your agent tells you. The engine checks the public release list of BasaltDBHq/BasaltDB once a day and sends nothing else. To turn the check off, set `BASALT_UPDATE_CHECK=off` or `"updateCheck": "OFF"` in `engine.json`.
 
-Upgrade the binary the way you installed it: `brew upgrade basaltdbhq/tap/basaltdb`, or install the new release over the old one at the same path (for the service, the root-owned copy it runs, for example `sudo install -o root -m 0755 basalt /usr/local/libexec/basalt`).
+Upgrade the binary the way you installed it: `brew upgrade basaltdbhq/tap/basaltdb`, or install the new release over the old one at the same path. Then ask your agent to run `basalt init`: the engine service runs its own copy of `basalt`, so `init` sees the engine runs another build and asks for your password once, to copy the new `basalt` over the service's copy and restart the engine onto it. When the release needs a newer guard, pick Update on the page `init` opens; `init` ends as soon as the update is done, and the agent goes on. A release that breaks with the one before it is not updated in place. `basalt init` moves a config from before it aside (to `<folder>.old`) and sets the computer up again, in the same administrator dialog, and the page says `This BasaltDB install is too old to update`: it runs the normal install steps, and its last button, **Remove the old install and set up**, removes the old install and installs in one transaction once you type the database's name. That is the path from 0.0.1; [Remove an older install](remove-old-install.md) has the details.
 
-The engine restarts onto the new binary by itself, with or without the service, and in a container:
+Without the service (a bot machine, a container), and with the service when its own copy changes, the engine restarts onto the new binary by itself:
 
 - It looks at the path it was started from every 5 seconds. Once the new file has stopped changing, it runs `basalt version` on it, and when it started from a root-owned binary it checks the new one is root-owned too.
 - It waits for a moment when no agent call is running (up to 2 minutes), stops taking calls, closes its sockets and runs the new binary in the same process: same process id, same OS user, same files. Its log says `a new basalt binary is installed` and then `restarting onto the upgraded binary`.
@@ -205,52 +207,42 @@ A container usually has no service manager: PID 1 is your process or a small ini
 - `/mcp` shows the server failed, or the connection closes at once: the engine admits only the OS user the setup page named. Start the client as that user. The engine log is `/Library/Logs/Basalt/engine.log` on macOS and `journalctl -u basalt-engine` on Linux.
 - Your agent says the guard is outdated: update it as in "Update" above.
 - Your agent reads zero rows from a table that has rows: row-level security is on with no policy for the agent. Ask your agent for a new setup link and answer the row-level security question for that table on the page.
-- Setup says the binary is not owned by root: the service runs only a copy that root owns and that group and others cannot change. Put `basalt` in a root-owned directory and run that copy.
+- Setup says the service's copy of `basalt` is not owned by root, or could not be copied: the service runs only a copy that root owns and that group and others cannot change, which the password dialog makes. Ask your agent to run `basalt init` again.
 - Setup says there is no administrator dialog: it needs a desktop session.
 - The page says `JOB_UNAVAILABLE`: the engine is run by a bot, or it is already set up and the page was an install. Ask your agent for a new link.
-- The page says `GUARD_UNUSABLE`: the database has an older BasaltDB install this version cannot use. Remove it as [Remove an older install](remove-old-install.md) says, then set up again.
+- The page says `This BasaltDB install is too old to update`: the database has an install from before the last breaking release. Go on through the steps; the last one removes it and sets up again.
+- The page says `GUARD_UNUSABLE`: the database has a BasaltDB install too broken for the page to read. Remove it with the SQL in [Remove an older install](remove-old-install.md), then set up again.
 - The page says `SETUP_FAILED` with a Postgres error code: the engine log has the step and the database's message.
 
 ## Remove everything
 
 An install a newer alpha or beta cannot use, or one too broken for the page's Remove: see [Remove an older install](remove-old-install.md).
 
-Ask your agent to remove BasaltDB. On the page that opens, pick **Remove BasaltDB**, paste the admin connection string, read the SQL and type the database's name to confirm. In one transaction it drops the `basalt_meta` schema (the ledger goes for good), the guard's policies and the `basalt_*` roles, and removes the agent from the engine's config. It also drops the demo data (`basalt_demo`) when the schema carries the comment `BasaltDB demo data` and nothing of yours depends on it. It asks for no passkey.
+Ask your agent to remove BasaltDB (it runs `basalt init --remove`). On the page that opens, paste the admin connection string: the page checks it by itself and says which database it opens, with the SQL under a disclosure. The one button names the database and its host, **Remove BasaltDB from <database> on <host>**: the connection string you pasted is the confirmation. One press removes it everywhere. In one transaction it drops the `basalt_meta` schema (the ledger goes for good), the guard's policies and the `basalt_*` roles, and removes the agent from the engine's config. It also drops the demo data (`basalt_demo`) when the schema carries the comment `BasaltDB demo data` and nothing of yours depends on it. It asks for no passkey and no password.
 
-If you remove within 90 seconds of the page opening, your computer then asks for your password once, in its own administrator dialog. Otherwise the page says **Last step**: ask your agent to finish removing BasaltDB, and the dialog comes when it runs `basalt init` once more. That stops and removes the engine service, and everything it put on the computer:
+Then the engine removes itself from this computer: the setup put a small removal job there, which stops the engine service and deletes everything it put on the computer. The page ticks each step (the database, this computer) and says **BasaltDB is removed**. Your agent drops its connection the next time you talk to it.
 
 | Removed | Linux | macOS |
 |---|---|---|
 | The service unit | `/etc/systemd/system/basalt-engine.service` | `/Library/LaunchDaemons/dev.basaltdb.engine.plist` |
+| The removal job | `/etc/systemd/system/basalt-remove.path`, `basalt-remove.service`, `/usr/libexec/basalt-remove` | `/Library/LaunchDaemons/dev.basaltdb.remove.plist`, `/usr/local/libexec/basalt-remove` |
+| The service's copy of `basalt` | `/usr/libexec/basalt` | `/usr/local/libexec/basalt` |
 | Config directory: `engine.json` and the agents' credentials | `/etc/basalt` | `/Library/Application Support/Basalt` |
 | State directory: the engine's keys, PII dictionary, ledger chain heads and link secrets | `/var/lib/basalt` | `/Library/Application Support/Basalt/state` |
 | Socket directory | `/run/basalt` | `/Library/Application Support/Basalt/run` |
 | Logs | none on disk; the journal keeps what the engine logged | `/Library/Logs/Basalt`, and `/Library/Logs/Basalt.old-*` from an upgrade |
 | Plugins: their service units, installed copies, trusted keys, sockets, logs and log rules | `/etc/systemd/system/basalt-plugin-*.service`, `/opt/basalt` | `/Library/LaunchDaemons/dev.basaltdb.plugin-*.plist`, `/etc/newsyslog.d/basalt-plugin-*.conf`, `/Library/Basalt` |
-| OS users and groups | `basalt` and every `basalt-plugin-*` | `_basalt` and every `_basalt-plugin-*` |
+| OS users and groups | `basalt` and every `basalt-plugin-*` | kept (below) |
 
-The service stays when the engine still serves an agent of another database: remove that one too, and the service goes with the last. An OS user that can log in is never deleted; the dialog names it instead. If you close the dialog, ask your agent again: the dialog comes back, with no page.
+The `basalt` binary you installed stays: you need it to set up again. The service stays when the engine still serves an agent of another database: remove that one too, and the service goes with the last. On Linux an OS user that can log in is never deleted.
 
-**Limit: a restart in between.** If the computer restarted after the page's Remove and before the dialog ran, the engine has no config and waits for a new install, so the agent can no longer finish the removal. Remove the service by hand then. On Linux:
-
-```sh
-sudo systemctl disable --now basalt-engine.service
-sudo rm -f /etc/systemd/system/basalt-engine.service /etc/systemd/system/basalt-plugin-*.service
-sudo systemctl daemon-reload
-sudo rm -rf /etc/basalt /var/lib/basalt /opt/basalt
-sudo userdel basalt
-```
-
-On macOS:
+**macOS keeps the hidden system accounts.** macOS lets a background job delete a user only with Full Disk Access, so the removal keeps `_basalt` (and any `_basalt-plugin-*`) with its group. They cannot log in and own nothing once the folders are gone, and a new setup uses them again. To delete them anyway, in Terminal, the user and then its group (a new setup refuses a `_basalt` group left without its user):
 
 ```sh
-sudo launchctl bootout system/dev.basaltdb.engine
-sudo rm -f /Library/LaunchDaemons/dev.basaltdb.engine.plist /Library/LaunchDaemons/dev.basaltdb.plugin-*.plist /etc/newsyslog.d/basalt-plugin-*.conf
-sudo rm -rf "/Library/Application Support/Basalt" /Library/Logs/Basalt /Library/Logs/Basalt.old-* /Library/Basalt
-sudo dscl . -delete /Users/_basalt
-sudo dscl . -delete /Groups/_basalt
+sudo sysadminctl -deleteUser _basalt
+sudo dseditgroup -o delete _basalt
 ```
 
-Plugin OS users (`basalt-plugin-*`, `_basalt-plugin-*`) are deleted the same way, with `userdel` or `dscl`.
+To set BasaltDB up again, ask your agent to run `basalt init`; your computer asks for your password once, as on the first setup.
 
 For a bot on a server you cannot log in to, see [`bot-setup.md`](bot-setup.md).

@@ -7,10 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/supabase"
+	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
+	"github.com/basaltdbhq/basaltdb/internal/lib/sqlident"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/jackc/pgx/v5"
@@ -132,9 +136,12 @@ func PlanInit(ctx context.Context, q Querier, opts guardmodel.InitOptions) (guar
 		}
 		add(migrationBegin + m.sql + fmt.Sprintf(migrationEnd, m.version))
 	}
+	if sql := planRelease(version, versionAfter(version, opts.UpTo), strings.TrimPrefix(buildinfo.Version, "v")); sql != "" {
+		add(sql)
+	}
 	add(recordInstall(versionAfter(version, opts.UpTo)))
 	if opts.Agent.Name != "" {
-		agent, err := planAgent(ctx, q, n, opts.Agent)
+		agent, err := planAgent(ctx, q, n, opts.Agent, versionAfter(version, opts.UpTo))
 		if err != nil {
 			return guardmodel.Script{}, err
 		}
@@ -149,6 +156,26 @@ func PlanInit(ctx context.Context, q Querier, opts guardmodel.InitOptions) (guar
 	}
 	add(attachAll)
 	return s, nil
+}
+
+// releaseShape is a release name schema_version takes: a version string
+// of at most 64 characters, as the column's check says. Nothing else
+// reaches the SQL the person is shown.
+var releaseShape = regexp.MustCompile(`^[0-9A-Za-z.+-]{1,64}$`)
+
+// planRelease is the statement that records release, this build's version,
+// on the schema_version rows an install or update from installed to after
+// adds, or "" when the guard after it has no release column (an UpTo
+// below versionRelease), nothing is added, or release has another shape.
+// It runs as the owner, which alone may write schema_version.
+func planRelease(installed, after int, release string) string {
+	if after < versionRelease || after <= installed || !releaseShape.MatchString(release) {
+		return ""
+	}
+	return fmt.Sprintf(`
+SET LOCAL ROLE {{guard}};
+UPDATE basalt_meta.schema_version SET release = '%s' WHERE version > %d;
+RESET ROLE;`, release, installed)
 }
 
 // installRoles creates the owner and group roles once, and lets the admin
@@ -184,7 +211,10 @@ RESET ROLE;`
 const attachAll = `
 SELECT count(1) FROM basalt_meta.attach_all();`
 
-func planAgent(ctx context.Context, q Querier, n guardmodel.Names, spec guardmodel.AgentSpec) ([]guardmodel.Statement, error) {
+// planAgent creates or rotates the agent role, grants its tables and, on a
+// guard at version (after the migrations) that keeps agent names, records
+// the agent's name with its role.
+func planAgent(ctx context.Context, q Querier, n guardmodel.Names, spec guardmodel.AgentSpec, version int) ([]guardmodel.Statement, error) {
 	role, err := n.Agent(spec.Name)
 	if err != nil {
 		return nil, err
@@ -216,6 +246,9 @@ func planAgent(ctx context.Context, q Querier, n guardmodel.Names, spec guardmod
 		out = append(out, guardmodel.Statement{SQL: renderSQL(n, fmt.Sprintf(agentChangeSQL, role))})
 	}
 	out = append(out, st)
+	if version >= versionStoreNeutral {
+		out = append(out, agentNameStatement(n, role, spec.Name))
+	}
 	if spec.Exact {
 		exact, err := agentExactStatement(role, spec)
 		if err != nil {
@@ -224,6 +257,19 @@ func planAgent(ctx context.Context, q Querier, n guardmodel.Names, spec guardmod
 		out = append(out, exact)
 	}
 	return append(out, grants...), nil
+}
+
+// agentNameSQL records an agent's name with its role (%[1]s, %[2]s: quoted
+// literals), as the owner, so the guard writes agent:<name> in texts from
+// it (CONTRACT.md, Stores, Agent names). A role keeps the name it has.
+const agentNameSQL = `
+SET LOCAL ROLE {{guard}};
+INSERT INTO basalt_meta.agent_names (role, name) VALUES (%[1]s, %[2]s) ON CONFLICT (role) DO NOTHING;
+RESET ROLE;`
+
+// agentNameStatement is agentNameSQL for role and the agent's name.
+func agentNameStatement(n guardmodel.Names, role, name string) guardmodel.Statement {
+	return guardmodel.Statement{SQL: renderSQL(n, fmt.Sprintf(agentNameSQL, quoteLiteral(role), quoteLiteral(name)))}
 }
 
 // agentExactStatement is agentExactSQL for role and spec's tables.
@@ -578,7 +624,7 @@ ALTER ROLE %[1]s CONNECTION LIMIT %[4]d;`
 // tableRef is a parsed "schema.table".
 type tableRef struct{ schema, table string }
 
-func (t tableRef) ident() string { return pgx.Identifier{t.schema, t.table}.Sanitize() }
+func (t tableRef) ident() string { return sqlident.Quote(t.schema, t.table) }
 
 func parseTable(s string) (tableRef, error) {
 	parts := strings.Split(strings.TrimSpace(s), ".")
@@ -628,7 +674,7 @@ func checkTablesExist(ctx context.Context, q Querier, spec guardmodel.AgentSpec)
 }
 
 func planGrants(ctx context.Context, q Querier, role string, spec guardmodel.AgentSpec) ([]guardmodel.Statement, error) {
-	ident := pgx.Identifier{role}.Sanitize()
+	ident := sqlident.Quote(role)
 	var out []guardmodel.Statement
 	grant := func(privs string, tables []string) error {
 		for _, name := range tables {
@@ -641,7 +687,7 @@ func planGrants(ctx context.Context, q Querier, role string, spec guardmodel.Age
 				return err
 			}
 			sql := fmt.Sprintf("GRANT USAGE ON SCHEMA %s TO %s;\nGRANT %s ON %s TO %s;",
-				pgx.Identifier{t.schema}.Sanitize(), ident, privs, t.ident(), ident)
+				sqlident.Quote(t.schema), ident, privs, t.ident(), ident)
 			if privs != "SELECT" && len(seqs) > 0 {
 				sql += fmt.Sprintf("\nGRANT USAGE, SELECT ON SEQUENCE %s TO %s;", strings.Join(seqs, ", "), ident)
 			}
@@ -679,25 +725,6 @@ func isHex(s string) bool {
 	}
 	_, err := hex.DecodeString(s)
 	return err == nil
-}
-
-// Uninstall drops the guard's and agents' RLS policies and basalt_meta (and with it
-// every guard trigger), then the agent roles, the group and the owner.
-// Roles are cluster objects that
-// DROP SCHEMA leaves behind; DROP OWNED BY revokes their grants in this
-// database. A role with privileges in another database fails to drop.
-// It runs what PlanUninstall plans, in order.
-func Uninstall(ctx context.Context, q Querier, n guardmodel.Names) error {
-	drops, err := PlanUninstall(ctx, q, n)
-	if err != nil {
-		return err
-	}
-	for _, sql := range drops {
-		if _, err := q.Exec(ctx, sql); err != nil {
-			return fmt.Errorf("uninstall: %w", err)
-		}
-	}
-	return nil
 }
 
 // PlanUninstall is the SQL Uninstall runs, read from the catalog and
@@ -778,7 +805,7 @@ func roleDrop(ctx context.Context, q Querier, role string) (string, error) {
 	if !exists {
 		return "", nil
 	}
-	ident := pgx.Identifier{role}.Sanitize()
+	ident := sqlident.Quote(role)
 	// Plain SQL: DDL on a quoted role name. DROP OWNED BY needs the role's
 	// privileges, which an admin that is not a superuser holds only through
 	// an inherited membership: from Postgres 16 its automatic ADMIN grant
@@ -872,17 +899,19 @@ func versionAfter(installed, upTo int) int {
 
 // RemoveOldInstallDoc is the page that says how to remove an older
 // BasaltDB install from a database.
-const RemoveOldInstallDoc = "https://github.com/BasaltDBHq/BasaltDB/blob/master/docs/remove-old-install.md"
+const RemoveOldInstallDoc = guardmodel.RemoveOldInstallDoc
 
 // ErrUnusableInstall: the database has a basalt_meta this build can neither
-// install over nor update: an older install (from before the guard's
-// versions started again at 1, which this build cannot read), or a
-// partial one. Nothing is changed for it; the person removes it first.
+// install over nor update: an older install (below the update floor, or
+// from before the guard's versions started again at 1, which this build
+// cannot read), or a partial one. Nothing is changed for it; the person
+// removes it first.
 var ErrUnusableInstall = errors.New("basalt_meta is an older or partial BasaltDB install this build cannot use")
 
 // CheckUsable returns ErrUnusableInstall, wrapped with what is missing,
 // for a basalt_meta this build cannot install over: objects but no
-// recorded version, no installs table, or an installs table without the id
+// recorded version, a recorded version below the update floor
+// (updatableFrom), no installs table, or an installs table without the id
 // column from version 2 on. No basalt_meta, or an empty one, is usable.
 // It reads the catalog and schema_version and changes nothing.
 func CheckUsable(ctx context.Context, q Querier) error {
@@ -908,11 +937,56 @@ func CheckUsable(ctx context.Context, q Querier) error {
 			return err
 		}
 	}
+	return usable(version, objects, installs, installID)
+}
+
+// ReadOldInstall reads, changing nothing, whether basalt_meta holds a
+// guard below the update floor (updatableFrom), which the setup page's
+// install replaces instead of refusing: its version, the floor and the
+// release recorded with that version. ok is false for no guard and for a
+// guard at or above the floor. It reads only schema_version, whose shape
+// every release kept, never another table of an older install.
+func ReadOldInstall(ctx context.Context, q Querier) (old guardmodel.OldInstall, ok bool, err error) {
+	version, err := InstalledVersion(ctx, q)
+	if err != nil || version == 0 || version >= updatableFrom() {
+		return guardmodel.OldInstall{}, false, err
+	}
+	old = guardmodel.OldInstall{Version: version, Floor: updatableFrom()}
+	var hasRelease bool
+	// Plain SQL: catalog lookup; the column exists from versionRelease on.
+	if err := q.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+		WHERE attrelid = 'basalt_meta.schema_version'::pg_catalog.regclass AND attname = 'release' AND NOT attisdropped)`).Scan(&hasRelease); err != nil {
+		return guardmodel.OldInstall{}, false, err
+	}
+	if !hasRelease {
+		return old, true, nil
+	}
+	var release string
+	sql, args, err := sqlport.Builder.Select("coalesce(release, '')").From("basalt_meta.schema_version").
+		Where(sq.Eq{"version": version}).ToSql()
+	if err != nil {
+		return guardmodel.OldInstall{}, false, err
+	}
+	if err := q.QueryRow(ctx, sql, args...).Scan(&release); err != nil {
+		return guardmodel.OldInstall{}, false, err
+	}
+	if releaseShape.MatchString(release) {
+		old.Release = release
+	}
+	return old, true, nil
+}
+
+// usable is CheckUsable's verdict on what it read: the recorded version (0
+// for none), and whether basalt_meta holds objects, an installs table, and
+// that table's id column.
+func usable(version int, objects, installs, installID bool) error {
 	switch {
 	case version == 0 && objects:
 		return fmt.Errorf("%w: it holds objects but no recorded version", ErrUnusableInstall)
 	case version == 0:
 		return nil // an empty basalt_meta: the install fills it
+	case version < updatableFrom():
+		return fmt.Errorf("%w: version %d is older than this build can update", ErrUnusableInstall, version)
 	case !installs:
 		return fmt.Errorf("%w: version %d has no basalt_meta.installs", ErrUnusableInstall, version)
 	case version >= versionInstallIDs && !installID:

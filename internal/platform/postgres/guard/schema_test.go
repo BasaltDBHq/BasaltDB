@@ -21,7 +21,14 @@ func TestSchemaFiles(t *testing.T) {
 		all += m.sql
 	}
 	require.Equal(t, strings.Join(files, ""), all)
-	require.Equal(t, versionEngineAddressRemoved, LatestVersion())
+	require.Equal(t, versionWithdraw, LatestVersion())
+	require.False(t, migrations[versionWithdraw-1].nonBreaking, "the engine reads the withdrawal")
+	require.True(t, migrations[versionRelease-1].nonBreaking, "no engine reads the release")
+	require.False(t, migrations[versionRefusalCut-1].nonBreaking, "the engine reads NO_SUCH_REVERT")
+	require.False(t, migrations[versionRefusalResources-1].nonBreaking, "the engine calls the new record_refusal")
+	require.False(t, migrations[versionGuardTypedDetails-1].nonBreaking, "the engine reads the typed details")
+	require.False(t, migrations[versionStoreNeutral-1].nonBreaking, "texts in the old form are not read")
+	require.True(t, migrations[versionRevertFilterName-1].nonBreaking)
 	require.True(t, migrations[versionEngineAddressRemoved-1].nonBreaking)
 	require.True(t, migrations[versionTrustPins-1].nonBreaking)
 	require.True(t, migrations[versionSetupCodeLife-1].nonBreaking)

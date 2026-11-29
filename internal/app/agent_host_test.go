@@ -1,7 +1,6 @@
 package app
 
 import (
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -9,6 +8,7 @@ import (
 	statussvc "github.com/basaltdbhq/basaltdb/internal/status"
 
 	"github.com/basaltdbhq/basaltdb/internal/engine"
+	"github.com/basaltdbhq/basaltdb/internal/engine/out/engineos"
 
 	"github.com/stretchr/testify/require"
 
@@ -20,8 +20,9 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/ledger"
-	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgerrors"
 	"github.com/basaltdbhq/basaltdb/internal/platform/vault"
+	"github.com/basaltdbhq/basaltdb/internal/status/out/crashfile"
 	"github.com/basaltdbhq/basaltdb/internal/status/out/updatecheck"
 )
 
@@ -29,12 +30,10 @@ import (
 // the app does, with the real adapters. A test sets the rest.
 func testDeps() Deps {
 	var d Deps
-	d.Core.ServiceManager = testManager()
-	d.Core.Errors = testErrors()
-	d.Write.Record = func(ch action.Change, rows []action.RowChange) any { return ledger.RecordFromDomain(ch, rows) }
-	d.Approval.ErrNotFound = ledger.ErrApprovalNotFound
+	d.Core.ServiceManager = osservice.Manager()
+	d.Core.Errors = pgerrors.Map()
+	d.Agent.Record = func(ch action.Change, rows []action.RowChange) any { return ledger.RecordFromDomain(ch, rows) }
 	d.Approval.SortSpec = ledger.ApprovalSortSpec
-	d.Revert.ErrNotFound = ledger.ErrRevertNotFound
 	d.Revert.AfterAnswer = vault.AfterAnswer
 	d.Revert.RotateSession = vault.RotateSession
 	d.Delivery.VaultConflict = vault.IsConflict
@@ -50,6 +49,7 @@ func testDeps() Deps {
 		}
 		return out
 	}
+	d.Status.CrashFile = crashfile.Find
 	d.Status.LatestGuardVersion = guard.LatestVersion
 	d.Status.UpdateMessage = func(n statussvc.ReleaseNotice, exe string) string {
 		return updatecheck.Notice{Current: n.Current, Latest: n.Latest, Security: n.Security, URL: n.URL}.AgentMessage(exe)
@@ -61,31 +61,13 @@ func testDeps() Deps {
 
 // useStore binds every port of d that reads the agent's store to s.
 func useStore(d *Deps, s SQLStore) {
-	d.Core.Store, d.Write.Store, d.Approval.Store, d.Revert.Store, d.Status.Passkeys = s, s, s, s, s
-}
-
-func testManager() guidance.ServiceManager {
-	return guidance.ServiceManager{StartCommand: osservice.StartCommand, RestartArgs: osservice.RestartArgs}
-}
-
-func testErrors() guidance.ErrorMap {
-	return guidance.ErrorMap{
-		InvalidParams: ledger.ErrInvalidParams,
-		InvalidIntent: guard.ErrInvalidIntent,
-		RowTooLarge: func(err error) (string, bool) {
-			var rl *resultsize.RowTooLargeError
-			if errors.As(err, &rl) {
-				return rl.Error(), true
-			}
-			return "", false
-		},
-	}
+	d.Core.Store, d.Agent.Data, d.Approval.Store, d.Revert.Store, d.Status.Passkeys = s, s, s, s, s
 }
 
 func testEngineHost() statussvc.EngineHost {
 	return statussvc.EngineHost{
 		LatestGuardVersion: guard.LatestVersion,
-		ReadLastStop:       engine.ReadLastStop,
+		ReadLastStop:       engine.LastStopReader(engineos.OS{}),
 		StartHoldOffUntil: func(stop guidance.LastStop, configPath string, now time.Time) (time.Time, bool) {
 			return laststop.StartHoldOffUntil(servicespec.LastStopFileRecord{Reason: stop.Reason, At: stop.At, EngineSHA256: stop.EngineSHA256}, configPath, now)
 		},
@@ -118,8 +100,8 @@ func TestNewServiceRequiresEveryAdapterPort(t *testing.T) {
 	missing := Deps{}.missing()
 	for _, name := range []string{
 		"Core.ServiceManager", "Core.Errors.InvalidParams", "Core.Errors.InvalidIntent", "Core.Errors.RowTooLarge",
-		"Write.Record", "Approval.ErrNotFound", "Revert.ErrNotFound", "Revert.AfterAnswer", "Revert.RotateSession",
-		"Delivery.VaultConflict", "Delivery.ErrVaultNotConnected", "Status.CrashReports",
+		"Agent.Record", "Revert.AfterAnswer", "Revert.RotateSession",
+		"Delivery.VaultConflict", "Delivery.ErrVaultNotConnected", "Status.CrashReports", "Status.CrashFile",
 		"Status.LatestGuardVersion", "Status.UpdateMessage", "Status.StartHoldOffUntil",
 	} {
 		require.Contains(t, missing, name)

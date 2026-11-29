@@ -28,6 +28,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/pluginproto"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/pluginpath"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/plugintransport/dial"
+	"github.com/basaltdbhq/basaltdb/internal/testkit/pluginsign"
 )
 
 // testPluginFlag makes this test binary a JSON-RPC test plugin.
@@ -201,7 +202,7 @@ func newPluginFixture(t *testing.T) *pluginFixture {
 	require.NoError(t, os.Mkdir(f.report, 0o700))
 	f.root, err = Root(pluginmodel.ModeSameUser, runtime.GOOS, configDir)
 	require.NoError(t, err)
-	f.trust, err = NewTrustStore(pluginmodel.ModeSameUser, runtime.GOOS, configDir)
+	f.trust, err = NewTrustStore(testFiles, pluginmodel.ModeSameUser, runtime.GOOS, configDir)
 	require.NoError(t, err)
 	// Socket paths must be short; t.TempDir() is too long on macOS.
 	f.sockBase, err = os.MkdirTemp("", "bs")
@@ -216,7 +217,7 @@ func newPluginFixture(t *testing.T) *pluginFixture {
 func (f *pluginFixture) install(instance, transport string, agents ...string) config.Plugin {
 	f.t.Helper()
 	t := f.t
-	key, err := GenerateKey()
+	key, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	pemBytes, err := MarshalPublicKey(&key.PublicKey)
 	require.NoError(t, err)
@@ -240,10 +241,10 @@ func (f *pluginFixture) install(instance, transport string, agents ...string) co
 }
 `, transport, args, sha256.Sum256(exe))
 	require.NoError(t, os.WriteFile(filepath.Join(src, ManifestFile), []byte(manifest), 0o644))
-	sig, err := SignManifest([]byte(manifest), key)
+	sig, err := pluginsign.SignManifest([]byte(manifest), key)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(src, SignatureFile), sig, 0o644))
-	v, err := Install(src, f.root, instance, f.trust, pluginmodel.ModeSameUser)
+	v, err := installCopy(src, f.root, instance, f.trust)
 	require.NoError(t, err)
 	p := config.Plugin{Name: "acme-ner", Instance: instance, ManifestSHA256: v.ManifestSHA256, Enabled: true, Agents: agents, TimeoutMs: config.MaxPluginTimeoutMs}
 	f.cfg.Plugins = append(f.cfg.Plugins, p)
@@ -263,7 +264,7 @@ func (f *pluginFixture) plugins(clock Clock) *Plugins {
 func (f *pluginFixture) pluginsWith(o Options, log *slog.Logger) *Plugins {
 	f.t.Helper()
 	o.SocketBase = f.sockBase
-	return New(f.cfg, f.configPath, o, log)
+	return NewPlugins(f.cfg, f.configPath, o, log)
 }
 
 // runPlugins runs ep until the returned stop is called (or the test ends).
@@ -496,12 +497,12 @@ func TestNoPluginsChangeNothing(t *testing.T) {
 	opts := Options{Ports: testPorts, Dialer: dial.Dialer{}, euid: os.Geteuid()}
 	discard := slog.New(slog.DiscardHandler)
 	missing := filepath.Join(t.TempDir(), "missing", "engine.json")
-	require.Nil(t, New(config.Config{}, missing, opts, discard))
+	require.Nil(t, NewPlugins(config.Config{}, missing, opts, discard))
 	off := config.Config{Plugins: []config.Plugin{
 		{Name: "acme-ner", ManifestSHA256: strings.Repeat("a", 64), Enabled: false, Agents: []string{"a"}},
 		{Name: "acme-ner", Instance: "none", ManifestSHA256: strings.Repeat("a", 64), Enabled: true, Agents: []string{}},
 	}}
-	require.Nil(t, New(off, missing, opts, discard))
+	require.Nil(t, NewPlugins(off, missing, opts, discard))
 	_, err := os.Stat(filepath.Dir(missing))
 	require.True(t, os.IsNotExist(err), "nothing was made on disk")
 }
@@ -522,4 +523,13 @@ func TestLocalPluginRefusedInServiceModeAndAsRoot(t *testing.T) {
 	for _, ep := range []*Plugins{service, root, user} {
 		require.Empty(t, ep.localRefusal(p, remote))
 	}
+}
+
+// run supervises the started entries until ctx is done and every one has
+// stopped.
+func (ep *Plugins) run(ctx context.Context) {
+	if err := ep.start(ctx); err != nil {
+		return
+	}
+	ep.sup.Wait()
 }

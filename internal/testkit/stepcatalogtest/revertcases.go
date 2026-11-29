@@ -1,6 +1,6 @@
 package stepcatalogtest
 
-import "sort"
+import "slices"
 
 // The catalog's revert cases run in the revert package's tests, on the
 // revert use case's own builders. These are their keys: the revert tests
@@ -48,16 +48,18 @@ func RevertResultKeys() []string {
 		"request_revert|REQUESTED_NO_PAGES",
 		"request_revert|REQUEST_TOO_LARGE",
 		"request_revert|WAIT_ENDED",
+		"request_revert|WITHDRAWN",
 		"revert_plan|APPLIED",
 		"revert_plan|APPLYING",
 		"revert_plan|EXPIRED",
 		"revert_plan|PENDING",
 		"revert_plan|REJECTED",
 		"revert_plan|REQUEST_TOO_LARGE",
+		"revert_plan|WITHDRAWN",
 	)
 }
 
 func sorted(keys ...string) []string {
-	sort.Strings(keys)
+	slices.Sort(keys)
 	return keys
 }

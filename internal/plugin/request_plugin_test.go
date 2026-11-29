@@ -15,6 +15,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgerrors"
 )
 
 const (
@@ -24,10 +25,10 @@ const (
 
 // pluginBinding is a level 3 binding (unknown publisher, local, not fenced
 // in) as open_plugin_approval returns it.
-const pluginBinding = `{"kind": "PLUGIN", "name": "local-ner", "hooks": ["wire.detect"], "roles": ["VALUE"], "agents": ["basalt_agent_bot"], ` +
-	`"egress": [], "signer": "UNKNOWN", "version": "0.3.1", "database": "app", "endpoint": {"kind": "LOCAL"}, "instance": "default", ` +
+const pluginBinding = `{"kind": "PLUGIN", "name": "local-ner", "hooks": ["wire.detect"], "roles": ["VALUE"], "store": {"kind": "POSTGRES", "name": "app"}, "agents": ["agent:bot"], ` +
+	`"egress": [], "signer": "UNKNOWN", "version": "0.3.1", "endpoint": {"kind": "LOCAL"}, "instance": "default", ` +
 	`"expiresAt": "2026-11-13T09:00:00.000000Z", "isolation": {"files": "NONE", "network": "NOT_ENFORCED"}, ` +
-	`"approvalId": "` + casePluginApproval + `", "requestedBy": "basalt_agent_bot", ` +
+	`"approvalId": "` + casePluginApproval + `", "requestedBy": "agent:bot", ` +
 	`"manifestSha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1", ` +
 	`"settingsSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"}`
 
@@ -115,7 +116,7 @@ func callPlugin(t *testing.T, s *Service, args map[string]any, meta json.RawMess
 
 func requireReason(t *testing.T, err error, code, reason string) *toolresult.ToolError {
 	t.Helper()
-	te := testErrorMap().ToolError(err)
+	te := pgerrors.Map().ToolError(err)
 	require.Equal(t, code, te.Code, te.Message)
 	require.Equal(t, reason, te.Reason)
 	return te
@@ -268,6 +269,10 @@ func (e endedApprovals) ReadPluginApproval(_ context.Context, id uuid.UUID) (gua
 
 func (endedApprovals) SubmitPluginApproval(context.Context, guardmodel.PluginApprovalResponse) (time.Time, error) {
 	return time.Time{}, errors.New("never")
+}
+
+func (endedApprovals) WithdrawPluginApproval(context.Context, uuid.UUID, string) (*time.Time, error) {
+	return nil, errors.New("never")
 }
 
 // The engine's refusals reach the agent as PLUGIN_REFUSED with their

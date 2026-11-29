@@ -17,7 +17,6 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/platform/cli"
-	"github.com/basaltdbhq/basaltdb/internal/setup"
 )
 
 // As root, init --remote reaches agents/ from / without following a link:
@@ -159,7 +158,7 @@ func TestEngineFinishesARootInitRotation(t *testing.T) {
 	clearSetup(t, cfg)
 	rotate := remoteDBRun(t, cfg, "--agent", "bot")
 	require.Equal(t, "AGENT", rotate.res.Kind)
-	pending := install.credFile + setup.PendingSuffix
+	pending := install.credFile + config.PendingSuffix
 	newPassword := credentialPassword(t, pending)
 	runViaConnect(t, d, rotate.res.Code)
 
@@ -186,4 +185,16 @@ func TestEngineFinishesARootInitRotation(t *testing.T) {
 	c, err := config.Load(cfg)
 	require.NoError(t, err)
 	require.Nil(t, c.Agents[0].Setup, "the setup is cleared from engine.json")
+}
+
+// requireEmptyDir fails when dir holds anything: root wrote nothing there.
+func requireEmptyDir(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name())
+	}
+	require.Empty(t, names, "root wrote through the planted link into %s", dir)
 }

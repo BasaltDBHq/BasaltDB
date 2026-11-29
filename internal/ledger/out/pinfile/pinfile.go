@@ -15,6 +15,7 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/chainpin"
+	"github.com/basaltdbhq/basaltdb/internal/lib/atomicfile"
 )
 
 const (
@@ -99,7 +100,9 @@ func (f File) Load(name string) (chainpin.Pin, bool, error) {
 	return pin, true, nil
 }
 
-// Save replaces the pin named name atomically (write, then rename).
+// Save replaces the pin named name atomically (write, then rename), and
+// syncs the directory: a pin lost in a crash would let the next start
+// trust the chain afresh.
 func (f File) Save(name string, pin chainpin.Pin) error {
 	h := pin.Head
 	path, err := f.path(name)
@@ -117,21 +120,5 @@ func (f File) Save(name string, pin chainpin.Pin) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(f.Dir, name+".*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // a no-op after the rename
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(fileMode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return atomicfile.Write(path, raw, atomicfile.Options{Mode: fileMode, SyncDir: true})
 }

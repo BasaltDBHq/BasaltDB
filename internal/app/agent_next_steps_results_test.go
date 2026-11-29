@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"sort"
 	"strconv"
 	"testing"
 	"time"
@@ -55,7 +54,7 @@ func resultCases() map[string]resultCase {
 		resultKey("describe", "NOT_GRANTED"): {
 			tool: "describe", args: map[string]any{},
 			build: func(t *testing.T, s *Service) (string, []toolresult.Link, []toolresult.NextStep) {
-				o, err := describeUseCase(guidance.Commands{}, &fakeCatalog{notGranted: 3}).DescribeOverview(context.Background())
+				o, err := describeUseCase(guidance.Commands{}, &fakeCatalog{notGranted: map[string]int{"auth": 3}}).DescribeOverview(context.Background())
 				require.NoError(t, err)
 				return o.PersonMessage, nil, o.NextSteps
 			},
@@ -96,7 +95,7 @@ func TestEveryCatalogResultHasACase(t *testing.T) {
 	for _, k := range slices.Concat(stepcatalogtest.RevertResultKeys(), stepcatalogtest.ApprovalResultKeys(), stepcatalogtest.PluginResultKeys()) {
 		require.NotContains(t, cases, k, "a revert, approval or plugin result case runs in its own package only")
 	}
-	sort.Strings(stale)
+	slices.Sort(stale)
 	require.Empty(t, stale, "result cases without a catalog entry")
 }
 

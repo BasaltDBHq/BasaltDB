@@ -56,7 +56,11 @@ function fakeNode(id, attrs) {
   node.replaceChildren = (...children) => {
     node.children = children;
   };
-  node.setAttribute = () => {};
+  node.attrs = {};
+  node.setAttribute = (k, v) => {
+    node.attrs[k] = String(v);
+  };
+  node.getAttribute = (k) => node.attrs[k] ?? null;
   node.select = () => {};
   node.classList = { toggle: () => {} };
   return node;
@@ -164,7 +168,7 @@ for (const v of vectors.filter((x) => x.expect.settingsMatch === true)) {
     assert.equal(page.$("settings").textContent, v.settings);
     const b = JSON.parse(v.binding);
     assert.equal(page.$("plugin").textContent, `${b.name} ${b.version}`);
-    assert.equal(page.$("database").textContent, b.database);
+    assert.equal(page.$("store").textContent, `Postgres \u00b7 ${b.store.name}`);
     if ("change" in b) {
       assert.equal(page.$("change").hidden, false, "a change leads with what changes");
       assert.equal(shown(page.nodes)[0], v.expect.sentences[0]);
@@ -294,7 +298,7 @@ const MUTATIONS = {
   "an unknown key in isolation": ["level-3-unknown-local", (b) => { b.isolation.sandbox = true; }],
   "a missing key": ["level-3-unknown-local", (b) => { delete b.requestedBy; }],
   "no agents": ["level-3-unknown-local", (b) => { b.agents = []; }],
-  "an agent twice": ["level-3-unknown-local", (b) => { b.agents = ["basalt_agent_a", "basalt_agent_a"]; }],
+  "an agent twice": ["level-3-unknown-local", (b) => { b.agents = ["agent:a", "agent:a"]; }],
   "a version that is not semantic": ["level-3-unknown-local", (b) => { b.version = "latest"; }],
   "an unknown change key": ["change-unknown-local", (b) => { b.change.trustChanged = true; }],
   "settingsChanged false": ["change-unknown-local", (b) => { b.change.settingsChanged = false; }],
@@ -391,6 +395,37 @@ test("a relay the engine refuses shows its error, and nothing to give by hand", 
   assert.ok(!page.$("code"));
 });
 
+const WITHDRAWN_ANSWER = {
+  status: 409,
+  body: JSON.stringify({
+    code: "APPROVAL_INVALID", reason: "WITHDRAWN", message: "plugin approval withdrawn by the agent",
+    personMessage: "The agent withdrew this request: wrong plugin. Nothing changed.",
+  }),
+};
+
+test("a plugin approval the agent withdrew shows Withdrawn and its line, with no approve button", async () => {
+  const v = vector("level-1-known-local");
+  const id = JSON.parse(v.binding).approvalId;
+  const fetch = async () => ({ status: WITHDRAWN_ANSWER.status, headers: [], text: async () => WITHDRAWN_ANSWER.body });
+  const page = await open(`${ORIGIN}/plugins/${id}#s=q3Jv8sLk2mT0xYp1aBcD9w`, { fetch });
+  assert.equal(page.$("state").textContent, "Withdrawn");
+  assert.equal(page.$("state").className, "pill bad");
+  assert.equal(page.$("error-text").textContent, "The agent withdrew this request: wrong plugin. Nothing changed.");
+  assert.equal(page.$("main").hidden, true, "nothing to approve");
+  assert.equal(page.$("paste-box").hidden, true);
+});
+
+test("a page opened before the agent withdrew refuses the signature with the same line", async () => {
+  const v = vector("level-1-known-local");
+  const id = JSON.parse(v.binding).approvalId;
+  const e = engine({ approvalId: id, binding: v.binding, settings: v.settings }, WITHDRAWN_ANSWER);
+  const page = await open(`${ORIGIN}/plugins/${id}#s=q3Jv8sLk2mT0xYp1aBcD9w`, { fetch: e.fetch });
+  await page.$("approve").listeners.click();
+  assert.equal(page.$("state").textContent, "Withdrawn");
+  assert.equal(page.$("error-text").textContent, "The agent withdrew this request: wrong plugin. Nothing changed.");
+  assert.equal(page.$("main").hidden, true, "the approve button is gone");
+});
+
 test("the engine's request is checked as a link's: settings that do not match are refused", async () => {
   const v = vector("settings-mismatch");
   const id = JSON.parse(v.binding).approvalId;
@@ -409,9 +444,9 @@ test("the engine's request may carry nothing the contract does not list", async 
 // The branches the vectors do not reach, from bindings built here.
 function binding(over) {
   return {
-    kind: "PLUGIN", name: "p", hooks: ["feed.observe"], agents: ["basalt_agent_a"], egress: [], signer: "UNKNOWN",
-    version: "2.0.0", database: "app", endpoint: { kind: "LOCAL" }, instance: "default", expiresAt: new Date(),
-    isolation: { files: "NONE", network: "NOT_ENFORCED" }, approvalId: "x", requestedBy: "basalt_agent_a",
+    kind: "PLUGIN", name: "p", hooks: ["feed.observe"], agents: ["agent:a"], egress: [], signer: "UNKNOWN",
+    version: "2.0.0", store: { kind: "POSTGRES", name: "app" }, endpoint: { kind: "LOCAL" }, instance: "default", expiresAt: new Date(),
+    isolation: { files: "NONE", network: "NOT_ENFORCED" }, approvalId: "x", requestedBy: "agent:a",
     manifestSha256: "c".repeat(64), settingsSha256: "d".repeat(64), ...over,
   };
 }
@@ -431,7 +466,7 @@ test("where it runs, and a limit this machine does not enforce", () => {
   assert.ok(known.includes(SENTENCES.sameAccess), "a known publisher still gets the plain line");
   assert.ok(!known.includes(SENTENCES.tick));
   const declared = pluginSentences(pluginView(binding({ egress: ["a.example:443", "b.example:443"], isolation: { files: "OS_USER", network: "DECLARED" } })));
-  assert.ok(declared.includes("It says it connects only to a.example:443, b.example:443. That is not enforced on the computer Basalt runs on."));
+  assert.ok(declared.includes("It says it connects only to a.example:443, b.example:443. That is not enforced on the computer BasaltDB runs on."));
   const level3 = pluginSentences(pluginView(binding({})));
   assert.ok(!level3.includes(SENTENCES.sameAccess), "at level 3 the warning says it");
   assert.equal(level3[0], SENTENCES.level3);
@@ -449,7 +484,7 @@ test("every change key leads with its sentence, in the contract's order", () => 
     signer: "KNOWN",
     endpoint: { kind: "REMOTE", host: "new.example:443" },
     isolation: undefined,
-    agents: ["basalt_agent_a"],
+    agents: ["agent:a"],
     change: {
       fromManifestSha256: "a".repeat(64),
       fromSigner: "UNKNOWN",
@@ -459,15 +494,15 @@ test("every change key leads with its sentence, in the contract's order", () => 
       hooksRemoved: ["wire.detect"],
       rolesRemoved: ["NAME_CUE", "VALUE"],
       egressRemoved: ["old.example:443"],
-      agentsRemoved: ["basalt_agent_b", "basalt_agent_c"],
+      agentsRemoved: ["agent:b", "agent:c"],
     },
   }));
   assert.deepEqual(view.change, [
     "This changes p, which you approved before.",
     "Its files change, but its version stays 2.0.0.",
-    "Its publisher was unknown; now it is Basalt.",
-    "It moves from the computer Basalt runs on to new.example:443.",
-    "How it is kept apart from Basalt changes.",
+    "Its publisher was unknown; now it is BasaltDB.",
+    "It moves from the computer BasaltDB runs on to new.example:443.",
+    "How it is kept apart from BasaltDB changes.",
     "It gets new access to: your approval links; the names of your tables and columns.",
     "It no longer gets: the text your agents send to the AI provider.",
     "It no longer looks for names in the text.",
@@ -486,7 +521,7 @@ test("every fixed sentence is written in CONTRACT.md word for word", () => {
   }
 });
 
-test("on the portal the page says, at every level, that Basalt and the agent share one user, between where it runs and a declared limit", () => {
+test("on the portal the page says, at every level, that BasaltDB and the agent share one user, between where it runs and a declared limit", () => {
   for (const b of [binding({}), binding({ signer: "KNOWN" }), binding({ endpoint: { kind: "REMOTE", host: "ner.example:443" }, isolation: undefined })]) {
     const here = pluginView(b, { portal: true });
     assert.ok(here.where.includes(SENTENCES.portalSameUser), JSON.stringify(b.endpoint));
@@ -545,4 +580,42 @@ test("a session that fails says so in a plugin approval's words, never offering 
   assert.equal(told(BUSY), PLUGIN_SESSION_TEXT.busy);
   assert.equal(told("The secure session to your engine failed (PROTOCOL), and this page used nothing from it."), PLUGIN_SESSION_TEXT.broken);
   for (const text of Object.values(PLUGIN_SESSION_TEXT)) assert.doesNotMatch(text, /long link|basalt approve|basalt revert/);
+});
+test("the approve button waits for the passkey and says so, a second press opens no second prompt, and a cancelled prompt puts it back", async () => {
+  const v = vector("level-1-known-local");
+  const id = JSON.parse(v.binding).approvalId;
+  const e = engine({ approvalId: id, binding: v.binding, settings: v.settings, credentialIds: goLinks.get(v.name).credentialIds },
+    { status: 200, body: JSON.stringify({ approvalId: id, status: "APPROVED", approvedAt: "2026-11-19T12:00:01Z" }) });
+  const page = await open(`${ORIGIN}/plugins/${id}#s=q3Jv8sLk2mT0xYp1aBcD9w`, { fetch: e.fetch });
+  const approve = page.$("approve");
+  approve.textContent = "Approve";
+  const real = navigator.credentials.get;
+  let asked = 0;
+  let answer;
+  navigator.credentials.get = () => {
+    asked++;
+    return new Promise((resolve, reject) => { answer = { resolve, reject }; });
+  };
+
+  const first = approve.listeners.click();
+  assert.equal(approve.getAttribute("aria-busy"), "true");
+  assert.equal(approve.textContent, "Waiting for your passkey…");
+  assert.equal(approve.disabled, true);
+  await approve.listeners.click();
+  assert.equal(asked, 1, "a second press opens no second prompt");
+  answer.reject(Object.assign(new Error("x"), { name: "NotAllowedError" }));
+  await first;
+  assert.notEqual(approve.getAttribute("aria-busy"), "true");
+  assert.equal(approve.textContent, "Approve");
+  assert.equal(approve.disabled, false, "not stuck busy");
+  assert.match(page.$("status").textContent, /cancelled or timed out/);
+
+  const second = approve.listeners.click();
+  assert.equal(approve.textContent, "Waiting for your passkey…");
+  answer.resolve(await real({}));
+  await second;
+  assert.notEqual(approve.getAttribute("aria-busy"), "true");
+  assert.equal(approve.textContent, "Approve");
+  assert.equal(approve.disabled, true, "signed: the page says how it went and the button stays off");
+  navigator.credentials.get = real;
 });

@@ -2,12 +2,12 @@
 // the engine for a short link /reverts/<id>), check the lines against the
 // binding, show what will be restored and what is left alone, and sign the
 // binding with the person's passkey. From a short link it posts the
-// signature to the engine that served it (its own pages, or through Basalt
+// signature to the engine that served it (its own pages, or through BasaltDB
 // Vault), which relays it to Postgres. A long link has no engine to send a
 // signature to: the page only shows it.
 //
 // From a short link the person may also change the scope (CONTRACT.md,
-// Rescope, widen and reject): untick agents, runs or tables, which posts a
+// Rescope, widen and reject): untick agents, runs or resources, which posts a
 // narrower select, or include other agents' changes, which first asks the
 // passkey for a widen proof (rescope.js). Each answer is a new request the
 // page checks and shows in full, as on load.
@@ -20,11 +20,14 @@ import {
   relyingParty,
   revertResponseJSON,
   revertShown,
+  signingRefusal,
+  storeName,
+  storeText,
   visibleText,
 } from "./codec.js";
 import { pageTransport } from "./transport.js";
 import { fetchRequest, isLongLink, linkSecret, pageId, postResponse, rejectRevert, revertDone, revertPaths } from "./local.js";
-import { $, NO_CARRIER, REVERT_REOPEN, el, fail, linkFailure, endSession, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showReceipt, showRelayFailed, webauthnError } from "./page.js";
+import { $, NO_CARRIER, busy, REVERT_REOPEN, el, fail, linkFailure, endSession, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showReceipt, showRelayFailed, showWithdrawn, webauthnError, withdrawnText } from "./page.js";
 import { canWiden, narrow, widen } from "./rescope.js";
 import { applyReveal, canReveal, clearReveal, hiddenLines, reveal, revealFailure, revealPath, SHOWN_TO_YOU } from "./reveal.js";
 import { changeGroups, countText, rawText, rowKeyText } from "./changes.js";
@@ -55,11 +58,11 @@ const SCOPES = { CHANGE: "One change", RUN: "One run", TASK: "One task" };
 // Why a row is left alone, in words (CONTRACT.md, Revert, Conflicts).
 const CONFLICTS = {
   CHANGED_AFTER: "Changed after the agent. Kept as it is now.",
-  ROW_GONE: "No longer there, or not visible to the revert.",
+  TARGET_GONE: "No longer there, or not visible to the revert.",
   KEY_TAKEN: "Another row now has this key.",
   ALREADY_REVERTED: "Already reverted.",
   VALUES_PRUNED: "Older than 30 days: the old values are gone.",
-  SCHEMA_CHANGED: "The table changed since the agent wrote it.",
+  SCHEMA_CHANGED: "The resource changed since the agent wrote it.",
   CASCADE: "Restoring it would change rows that are not part of this revert.",
   CONSTRAINT: "Restoring it would break a database constraint.",
 };
@@ -95,6 +98,21 @@ function settle(text, tone) {
   setPill("expires-in", text, tone);
 }
 
+// withdrawnNow shows the revert withdrawn when err is the engine's refusal
+// of a request the agent withdrew (a page opened before it did), and ends
+// the session: nothing is left to sign, reject, rescope or reveal.
+function withdrawnNow(relay, err) {
+  const text = withdrawnText(err);
+  if (text === null) return false;
+  if (relay) endSession(relay.session, ENGINE_BUTTONS);
+  settled = true;
+  // The note and scope sheets close with the page they sit over.
+  $("sheet-dim").hidden = true;
+  $("scope-panel").classList.toggle("open", false);
+  showWithdrawn("expires-in", text);
+  return true;
+}
+
 // showExpiry is the top bar's pill: amber while the link holds, red once it
 // expired.
 function showExpiry(expiresAt) {
@@ -113,9 +131,12 @@ export function signedText(req) {
   return `You sign sha256:${h.slice(0, 4)}\u2026${h.slice(-4)} over this revert of ${plural(req.binding.rows, "row")}.`;
 }
 
-const RESTORE_NOTE =
-  "Struck-through values are the row now; highlighted values are what it goes back to, as before the agent. " +
-  "Postgres checks these exact rows again before the revert runs; if any changed, nothing is written.";
+// restoreNote is the note above the rows; the store that checks them again
+// is named from store.kind.
+export function restoreNote(storeKind) {
+  return "Struck-through values are the row now; highlighted values are what it goes back to, as before the agent. " +
+    `${storeName(storeKind)} checks these exact rows again before the revert runs; if any changed, nothing is written.`;
+}
 
 // EXPIRY_TICK_MS is how often the top bar's time left is redrawn.
 const EXPIRY_TICK_MS = 30000;
@@ -123,8 +144,8 @@ const EXPIRY_TICK_MS = 30000;
 function renderSummary(req) {
   const b = req.binding;
   $("scope").textContent = `${SCOPES[b.select.scope]} (${b.select.scopeId})`;
-  $("agents").textContent = visibleText((b.select.agents ?? Object.keys(b.agentRows)).join(", "));
-  $("database").textContent = visibleText(b.database);
+  $("agents").textContent = visibleText((b.select.agents ?? Object.keys(b.agentRows)).map(agentName).join(", "));
+  $("store").textContent = visibleText(storeText(b.store));
   $("intent").textContent = visibleText(b.intent);
   $("rows").textContent = plural(b.rows, "row");
   $("skipped").textContent = plural(b.skipped, "row");
@@ -133,7 +154,7 @@ function renderSummary(req) {
     $("plan").textContent = `${plural(b.rows + b.skipped, "row")}, all shown below, restored in one step when you sign.`;
     $("restore-title").textContent = "What goes back";
     $("skip-title").textContent = "Rows left as they are";
-    $("restore-note").textContent = RESTORE_NOTE;
+    $("restore-note").textContent = restoreNote(b.store.kind);
     return;
   }
   // A large plan (decisions N12-1 to N12-4, RSS-1): the link carries a
@@ -171,11 +192,11 @@ const INSERTED_NOTE = "Rows marked \u2212 were inserted by the agent; the revert
 // to them only, and as not checked when Postgres left out secret columns;
 // until then its values show as dots, and on a long link it says where to
 // see them. A row with no values to show is named by its key.
-export function lineGroups(items, who = null, shown = new Map(), longLink = false, columns = new Map(), agents = null) {
+export function lineGroups(items, who = null, shown = new Map(), longLink = false, fields = new Map(), agents = null) {
   return changeGroups(items, {
     mid: "now",
     shown,
-    columns,
+    fields,
     longLink,
     who: who === null ? null : () => agentTag(who),
     agents,
@@ -184,7 +205,7 @@ export function lineGroups(items, who = null, shown = new Map(), longLink = fals
     why: (line) => {
       if (line.action !== "SKIP") return null;
       const reason = CONFLICTS[line.conflict];
-      return line.sqlState ? `${reason} (SQLSTATE ${visibleText(line.sqlState)})` : reason;
+      return line.storeCode ? `${reason} (${storeName(line.store.kind)} code ${visibleText(line.storeCode)})` : reason;
     },
     // Only the columns whose value changes are highlighted.
     highlights: (v, col) => rawText(v.line, "now", col) !== rawText(v.line, "set", col),
@@ -232,14 +253,16 @@ async function finish(response, relay, binding) {
     endSession(relay.session, ENGINE_BUTTONS);
     settle(result?.batched ? "Signed" : "Reverted", "ok");
   } catch (err) {
+    if (withdrawnNow(relay, err)) return;
     showRelayFailed(relayFailure(err, "revert"));
     settle("Not signed", "bad");
   }
 }
 
-async function sign(rp, state) {
+export async function sign(rp, state) {
   const { req, relay } = state;
-  $("sign").disabled = true;
+  const done = busy($("sign"), "Waiting for your passkey…");
+  if (!done) return;
   try {
     const cred = await navigator.credentials.get({
       publicKey: {
@@ -251,6 +274,7 @@ async function sign(rp, state) {
       },
     });
     const r = cred.response;
+    done.label("Sending…");
     await finish(
       {
         revertId: req.revertId,
@@ -262,8 +286,12 @@ async function sign(rp, state) {
       relay,
       state.req.binding,
     );
+    // Signed, and the page says how it went: the button stays off.
+    done();
+    $("sign").disabled = true;
   } catch (err) {
-    $("sign").disabled = nothingToSign(state.req.binding) !== null || state.expired;
+    done();
+    $("sign").disabled = blocked(state.req) !== null || state.expired;
     $("status").textContent = webauthnError(err, state.req.credentialIds.length);
   }
 }
@@ -287,21 +315,25 @@ function noteChanged() {
 
 // reject posts the person's Reject with their note. No passkey: rejecting
 // can only stop a revert (CONTRACT.md, Rescope, widen and reject).
-async function reject(state) {
+export async function reject(state) {
   const { req, relay } = state;
   const note = $("note").value;
-  $("reject-send").disabled = true;
+  const done = busy($("reject-send"), "Sending…");
+  if (!done) return;
   $("reject-cancel").disabled = true;
   $("reject-status").textContent = "";
   try {
     await rejectRevert(relay.session, relay.id, relay.secret, note);
   } catch (err) {
-    $("reject-send").disabled = false;
+    done();
+    if (withdrawnNow(relay, err)) return;
     $("reject-cancel").disabled = false;
     $("reject-status").textContent = err?.reason === "LINK_RESET" ? RESET_MESSAGE : personText(err) || `The engine did not take the reject: ${err.message}`;
     return;
   }
   // The engine revoked the link with the reject: the session is done.
+  done();
+  $("reject-send").disabled = true;
   endSession(relay.session, ENGINE_BUTTONS);
   $("reject-note").hidden = true;
   $("sheet-dim").hidden = true;
@@ -337,10 +369,11 @@ function render(state) {
   const agents = lineAgents(req.binding, state.catalog);
   const longLink = state.relay === null;
   const shown = state.valuesHidden ? new Map() : state.shown;
-  const items = req.lines.map((line, index) => ({ line, index }));
+  // Lines in a shape the page cannot draw are not drawn as records.
+  const items = signingRefusal(req) === null ? req.lines.map((line, index) => ({ line, index })) : [];
   const restore = items.filter((i) => i.line.action !== "SKIP");
-  $("restore").replaceChildren(...lineGroups(restore, who, shown, longLink, req.columns, agents));
-  $("skip").replaceChildren(...lineGroups(items.filter((i) => i.line.action === "SKIP"), who, shown, longLink, req.columns, agents));
+  $("restore").replaceChildren(...lineGroups(restore, who, shown, longLink, req.fields, agents));
+  $("skip").replaceChildren(...lineGroups(items.filter((i) => i.line.action === "SKIP"), who, shown, longLink, req.fields, agents));
   $("restore-count").replaceChildren(...countText(restore.map((i) => i.line)).map((c) => el("span", `count-${c.op.toLowerCase()}`, c.text)));
   $("signed-hash").textContent = signedText(req);
   renderReveal(state);
@@ -348,12 +381,22 @@ function render(state) {
   renderScope(state);
   // Sign and Reject wait while a scope change is in flight, and stay off
   // on a revert that had expired when the page loaded.
-  const nothing = nothingToSign(req.binding);
+  const nothing = blocked(req);
   // N is the rows the revert writes.
-  $("sign").textContent = `Sign with your passkey: ${plural(req.binding.rows, "row")}`;
-  $("sign").disabled = nothing !== null || state.busy || state.expired || longLink;
+  // Not while Sign is working: its own label and state come back with done().
+  if ($("sign").getAttribute("aria-busy") !== "true") {
+    $("sign").textContent = `Sign with your passkey: ${plural(req.binding.rows, "row")}`;
+    $("sign").disabled = nothing !== null || state.busy || state.expired || longLink;
+  }
   $("reject").disabled = state.busy || state.expired;
   $("status").textContent = state.expired ? EXPIRED : longLink ? NO_CARRIER : (nothing ?? "");
+}
+
+// blocked is why Sign stays off whatever the scope: a text the page cannot
+// draw (signingRefusal), or nothing to restore (nothingToSign); null when
+// neither.
+export function blocked(req) {
+  return signingRefusal(req) ?? nothingToSign(req.binding);
 }
 
 const EXPIRED = "This revert link expired. Nothing was reverted; ask the agent to request the revert again.";
@@ -392,7 +435,7 @@ function renderScope(state) {
   const editable = state.relay !== null;
   $("included-hint").textContent = editable ? "tap to leave out" : "";
   $("agent-chips").replaceChildren(...choices.agents.map((c) => chip(c, "agents", state)));
-  $("table-chips").replaceChildren(...choices.tables.map((c) => chip(c, "tables", state)));
+  $("table-chips").replaceChildren(...choices.resources.map((c) => chip(c, "resources", state)));
   $("runs-section").hidden = choices.runs === null;
   if (choices.runs !== null) {
     $("runs-count").textContent = String(choices.runs.length);
@@ -417,7 +460,7 @@ function applyScope(state, out) {
   if (out.secret) state.relay.secret = out.secret;
 }
 
-async function changeScope(state, run) {
+async function changeScope(state, run, done = () => {}) {
   state.busy = true;
   $("scope-status").textContent = "Updating the rows…";
   render(state);
@@ -425,9 +468,12 @@ async function changeScope(state, run) {
     applyScope(state, await run());
     $("scope-status").textContent = "";
   } catch (err) {
+    done();
+    if (withdrawnNow(state.relay, err)) return;
     $("scope-status").textContent = err?.name === "NotAllowedError" || err?.name === "SecurityError" ? webauthnError(err, state.req.credentialIds.length) : scopeFailure(err);
   }
   state.busy = false;
+  done();
   render(state);
 }
 
@@ -444,15 +490,20 @@ function rescope(state, kind, key) {
 
 // includeOthers widens to every agent's changes in the task: the passkey
 // signs the widen proof first, and nothing is sent without it.
-function includeOthers(state) {
-  return changeScope(state, () =>
-    widen({
-      req: state.req,
-      rpId: state.rp.rpId,
-      secret: state.relay.secret,
-      session: state.relay.session,
-      getAssertion: (options) => navigator.credentials.get(options),
-    }),
+export function includeOthers(state) {
+  const done = busy($("widen"), "Waiting for your passkey…");
+  if (!done) return;
+  return changeScope(
+    state,
+    () =>
+      widen({
+        req: state.req,
+        rpId: state.rp.rpId,
+        secret: state.relay.secret,
+        session: state.relay.session,
+        getAssertion: (options) => navigator.credentials.get(options),
+      }),
+    done,
   );
 }
 
@@ -469,7 +520,7 @@ function renderReveal(state) {
   $("hide-values").setAttribute("aria-pressed", String(state.valuesHidden === true));
   $("reveal-text").textContent = state.revealDone
     ? SHOWN_TO_YOU
-    : `${hiddenLines(req)} of these rows are in tables the agent cannot read. You can see their values with your passkey; the agent still cannot.`;
+    : `${hiddenLines(req)} of these rows are in resources the agent cannot read. You can see their values with your passkey; the agent still cannot.`;
   $("reveal").disabled = state.busy || state.revealFinal === req;
 }
 
@@ -482,8 +533,10 @@ function toggleValues(state) {
 
 // showValues asks the passkey once and shows every hidden row. Signing
 // still asks for the passkey again; nothing shown goes into the signature.
-async function showValues(state) {
+export async function showValues(state) {
   const { req, relay } = state;
+  const done = busy($("reveal"), "Waiting for your passkey…");
+  if (!done) return;
   // Busy: the scope chips, Sign and Reject wait for the reveal.
   state.busy = true;
   $("reveal-status").textContent = "";
@@ -502,11 +555,14 @@ async function showValues(state) {
       getAssertion: (options) => navigator.credentials.get(options),
     });
   } catch (err) {
+    done();
+    if (withdrawnNow(relay, err)) return;
     const failure = revealFailure(err, KIND_REVERT);
     status = failure?.text ?? (err?.name === "NotAllowedError" ? webauthnError(err, req.credentialIds.length) : personText(err) || err.message);
     if (failure?.final) state.revealFinal = req;
   }
   state.busy = false;
+  done();
   // Rows of an older request never land on the lines shown now.
   if (shown !== null) applyReveal(state, req, shown);
   if (state.req === req) $("reveal-status").textContent = status;
@@ -530,6 +586,7 @@ async function main() {
     rp = relyingParty(window.location);
     ({ req, relay } = await loadOrPaste(loadRequest, describe));
   } catch (err) {
+    if (withdrawnNow(null, err)) return;
     fail(describe(err));
     return;
   }

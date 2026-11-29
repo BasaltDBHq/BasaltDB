@@ -78,16 +78,18 @@ func personPasskey(t *testing.T) (*passkeytest.Authenticator, func(context.Conte
 	person, err := passkeytest.New(passkey.Production)
 	require.NoError(t, err)
 	return person, func(context.Context) (setup.Passkey, error) {
-		req, err := setup.NewPasskeyRequest(rand.Reader, "db · bot", "db")
+		c := setup.PasskeyChallenge{Challenge: make([]byte, 32), UserID: make([]byte, 16), UserName: "db · bot", DisplayName: "BasaltDB · db"}
+		if _, err := rand.Read(c.Challenge); err != nil {
+			return setup.Passkey{}, err
+		}
+		if _, err := rand.Read(c.UserID); err != nil {
+			return setup.Passkey{}, err
+		}
+		req, err := setup.PasskeyRequestFor(c, "db · bot")
 		if err != nil {
 			return setup.Passkey{}, err
 		}
-		link, err := req.Link()
-		if err != nil {
-			return setup.Passkey{}, err
-		}
-		_, frag, _ := strings.Cut(link, "#")
-		page, err := passkeytest.ParseRegistrationRequest(frag)
+		page, err := passkey.RegistrationRequestFor(c.Challenge, c.UserID, c.UserName, c.DisplayName)
 		if err != nil {
 			return setup.Passkey{}, err
 		}
@@ -274,9 +276,9 @@ func TestRunRefusesByTheDatabasesState(t *testing.T) {
 
 	// A revoked engine is refused, after the role checks.
 	eng, der, id := engineKey(t)
-	_, err = guard.RecordEngine(ctx, d.Admin, der)
+	_, err = guardtest.RecordEngine(ctx, d.Admin, der)
 	require.NoError(t, err)
-	_, err = guard.RevokeEngine(ctx, d.Admin, id)
+	_, err = guardtest.RevokeEngine(ctx, d.Admin, id)
 	require.NoError(t, err)
 	install := newCode(t, d, func(p *setupcode.Payload) { p.Engine = eng })
 	_, err = setup.Run(ctx, d.Admin, request(install), setup.RunInput{})
@@ -314,7 +316,7 @@ func TestRunRecordsTheEngine(t *testing.T) {
 	_, err := setup.Run(ctx, d.Admin, request(newCode(t, d, nil)), setup.RunInput{Passkey: verified(t, give)})
 	require.NoError(t, err)
 	_, oldDER, oldID := engineKey(t)
-	_, err = guard.RecordEngine(ctx, d.Admin, oldDER)
+	_, err = guardtest.RecordEngine(ctx, d.Admin, oldDER)
 	require.NoError(t, err)
 
 	eng, _, newID := engineKey(t)
@@ -343,7 +345,7 @@ func TestRunStopsWhenNotApproved(t *testing.T) {
 	d := guardtest.New(t).WithDemo(t)
 	stop := errors.New("not now")
 	_, err := setup.Run(ctx, d.Admin, request(newCode(t, d, nil)), setup.RunInput{Approve: func(setup.Plan) error { return stop }})
-	require.ErrorIs(t, err, stop)
+	require.Same(t, stop, err, "Approve's error comes back as it is, not as an *Error")
 	require.Zero(t, installedVersion(t, d))
 }
 
@@ -361,55 +363,6 @@ func TestRunWithoutTheNeededPasskey(t *testing.T) {
 	require.False(t, committed)
 	require.Zero(t, installedVersion(t, d), "the migrations rolled back")
 	require.False(t, roleExists(t, d, d.Names.Prefix+"_agent_bot"))
-
-	// AddPasskey asks for one even when the database has one.
-	_, give := personPasskey(t)
-	_, err = setup.Run(ctx, d.Admin, request(newCode(t, d, nil)), setup.RunInput{Passkey: verified(t, give)})
-	require.NoError(t, err)
-	change := func() string {
-		return newCode(t, d, func(p *setupcode.Payload) { p.Kind, p.Agent.Verifier = setupcode.KindAgent, "" })
-	}
-	_, err = setup.Run(ctx, d.Admin, request(change()), setup.RunInput{AddPasskey: true})
-	require.Equal(t, setup.CodePasskeyRequired, codeOf(t, err))
-
-	// Passkey and AskPasskey together are a mistake, refused before anything.
-	_, err = setup.Run(ctx, d.Admin, request(change()), setup.RunInput{Passkey: verified(t, give), AskPasskey: give})
-	require.Error(t, err)
-}
-
-// The laptop's passkey step comes after the setup committed: when it
-// fails, the setup has run and Run says so.
-func TestRunAsksForThePasskeyAfterCommitting(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	d := guardtest.New(t).WithDemo(t)
-	var order []string
-	res, err := setup.Run(ctx, d.Admin, request(newCode(t, d, nil)), setup.RunInput{
-		Committed: func(setup.Result) { order = append(order, "committed") },
-		AskPasskey: func(context.Context) (setup.Passkey, error) {
-			order = append(order, "asked")
-			return setup.Passkey{}, errors.New("no code pasted")
-		},
-	})
-	require.Equal(t, setup.CodePasskeyNotRegistered, codeOf(t, err))
-	require.Contains(t, err.Error(), "the setup ran but no passkey was registered")
-	require.True(t, res.Ran, "the setup ran")
-	require.Equal(t, []string{"committed", "asked"}, order)
-
-	// A Passkey that Verify did not make is refused.
-	res, err = setup.Run(ctx, d.Admin, request(newCode(t, d, func(p *setupcode.Payload) {
-		p.Kind, p.Agent.Verifier = setupcode.KindAgent, ""
-	})), setup.RunInput{AskPasskey: func(context.Context) (setup.Passkey, error) { return setup.Passkey{}, nil }})
-	require.Equal(t, setup.CodePasskeyNotRegistered, codeOf(t, err))
-	require.True(t, res.Ran)
-
-	// The person's passkey, asked for and registered.
-	person, give := personPasskey(t)
-	res, err = setup.Run(ctx, d.Admin, request(newCode(t, d, func(p *setupcode.Payload) {
-		p.Kind, p.Agent.Verifier = setupcode.KindAgent, ""
-	})), setup.RunInput{AskPasskey: give})
-	require.NoError(t, err)
-	require.Equal(t, person.ID, res.Passkey.CredentialID)
 }
 
 // A passkey the database refuses to register rolls the whole setup back:
@@ -601,7 +554,7 @@ func TestRunUpgrade(t *testing.T) {
 	}
 	checked, err := setup.Check(ctx, d.Admin, request(upgrade()))
 	require.NoError(t, err)
-	require.Contains(t, checked.Summary, fmt.Sprintf("This upgrades Basalt's guard from version %d to %d; no agent changes.", latest-1, latest))
+	require.Contains(t, checked.Summary, fmt.Sprintf("This upgrades BasaltDB's guard from version %d to %d; no agent changes.", latest-1, latest))
 	res, err := setup.Run(ctx, d.Admin, request(upgrade()), setup.RunInput{})
 	require.NoError(t, err)
 	require.True(t, res.Ran)

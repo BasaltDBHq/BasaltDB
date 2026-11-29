@@ -15,16 +15,6 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
 )
 
-const (
-	// PendingSuffix names the new password's file while an AGENT code that
-	// rotates it waits: the old password keeps working until the person runs
-	// the code (RI-5).
-	PendingSuffix = ".pending"
-	// LockSuffix names the lock file that keeps two runs of init --remote
-	// for one agent apart.
-	LockSuffix = ".lock"
-)
-
 // RemoteVaultWhy says why the vault is off by default for an engine
 // another init made person-operated.
 const RemoteVaultWhy = "default for a person-operated engine"
@@ -38,8 +28,11 @@ type RemoteFlags struct {
 	Agent, Prefix, ConfigPath string
 	Timeout                   time.Duration
 	OperatedBy                OperatedBy
-	// Vault is what init asks the config's vault to be (setupcli.ChooseVault).
+	// Vault is what init asks the config's vault to be (ChooseVault).
 	Vault VaultChoice
+	// Remove is basalt init --remove on an agent-operated engine: a
+	// removal link, not a setup code (InitRemoteRemoval).
+	Remove bool
 }
 
 // RemoteInitResult is what basalt init --remote prints.
@@ -66,23 +59,9 @@ type RemoteInitResult struct {
 	PasteAtPortal bool
 	// OSUser is the OS user the MCP command runs as, for the text output.
 	OSUser string
-}
-
-// CredFiles reads and writes the agent's credential file, its .pending and
-// its .lock for init --remote, each named by its full path.
-type CredFiles interface {
-	Lock(path string) (func(), error)
-	// Read reads a credential file this process wrote (with the checks of
-	// credfiles' readOwnCredential); an error wrapping fs.ErrNotExist when
-	// there is none.
-	Read(path string) (string, os.FileInfo, error)
-	// Stat is the file at path, not following a link.
-	Stat(path string) (os.FileInfo, error)
-	Write(path string, data []byte) error
-	Rename(from, to string) error
-	// Remove removes the file at path, not following a link.
-	Remove(path string) error
-	Close()
+	// Removal is a removal link (basalt init --remove): ConnectURL is the
+	// link to the connect page's removal, and nothing is set up.
+	Removal bool
 }
 
 // Credential is a credential file as read: its connection string, the
@@ -212,21 +191,12 @@ var ErrNoEngineForTrust = errors.New("the database's certificate changed, and th
 // StateDirName is the engine's state directory next to a per-user config.
 const StateDirName = "state"
 
-// RootConfigDir is the config directory init --remote opened as root: the
-// consumer is the setup CLI, whose host opens it, and the type is here so
-// the host's implementation need not import that controller.
-type RootConfigDir interface {
-	// Upsert is config.UpsertAgentVault on the config file name, relative to
-	// the opened directory.
-	Upsert(name string, s config.Settings, a config.Agent) (config.VaultWritten, error)
-	// Close closes the directory.
-	Close()
-}
-
-// ConnTarget is where a connection string connects.
-type ConnTarget struct {
-	Host string
-	Port int
-	// SystemRoots: TLS is on and the roots are the system's.
+// ConnTarget is where a connection string connects: its first host and
+// port, and SystemRoots, TLS on with the system's roots. It is an alias of
+// the struct itself, so the Postgres adapter (pgdial.ConnTarget) returns it
+// with no import of this package.
+type ConnTarget = struct {
+	Host        string
+	Port        int
 	SystemRoots bool
 }

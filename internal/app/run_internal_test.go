@@ -44,7 +44,7 @@ func TestListenPagesRefusesATakenPort(t *testing.T) {
 // What the agent is told).
 func TestInstructionsCarryTheLinkSentence(t *testing.T) {
 	t.Parallel()
-	require.Contains(t, Instructions, "When you show the person a link from Basalt, put it on its own line exactly as Basalt gave it, "+
+	require.Contains(t, Instructions, "When you show the person a link from BasaltDB, put it on its own line exactly as BasaltDB gave it, "+
 		"or as a Markdown link [label](url) with the label from links. Never put a link in a code block or inline code, "+
 		"never split, wrap, shorten, encode or rewrite it, and put nothing after it on its line. "+
 		"Show personMessage verbatim and keep its line breaks.")
@@ -105,8 +105,8 @@ func TestListenPagesServesAFreePort(t *testing.T) {
 func TestInstructionsKeepTheAdminCredentialAway(t *testing.T) {
 	t.Parallel()
 	require.Contains(t, Instructions, "Never ask the person for, or accept, their database admin connection string or password: "+
-		"to set up, repair or change your access, follow nextSteps or run basalt init (basalt init --remote on a computer the person cannot reach), and show the person the one link it prints; "+
-		"they finish on that page. If the person pastes an admin password, tell them to change it now.")
+		"to set up, repair or change your access, follow nextSteps or run basalt init (basalt init --remote on a computer the person cannot reach); to remove BasaltDB, run basalt init --remove (on a computer the person cannot reach, it prints a link to the connect page); show the person the one link it prints; "+
+		"they finish on that page. When basalt init prints the command line of an MCP server, register it in your client now. Never remove BasaltDB by hand (its service, files or system user): the page does it, and afterwards status answers REMOVED and says to drop your MCP entry. If the person pastes an admin password, tell them to change it now.")
 	// The one basalt command the instructions name is basalt init (CONTRACT.md,
 	// Next steps).
 	for _, m := range regexp.MustCompile(`basalt [a-z][a-z-]*`).FindAllString(Instructions, -1) {

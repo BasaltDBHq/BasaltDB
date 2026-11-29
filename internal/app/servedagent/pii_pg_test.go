@@ -24,16 +24,17 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	corepii "github.com/basaltdbhq/basaltdb/internal/core/pii"
-	"github.com/basaltdbhq/basaltdb/internal/lib/pgquerier"
 	"github.com/basaltdbhq/basaltdb/internal/pii"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgpii"
 )
 
 // piiService is the engine's agent service with the PII observer wired as
-// the engine wires it for query rows. (The write's RETURNING rows are
-// internal/agent's TestWriteRollsBackWhenItsReturnedValuesCannotBeAdded.)
+// the engine wires it, for query rows and a write's RETURNING rows. (A
+// write whose returned values cannot be added is internal/agent's
+// TestWriteRollsBackWhenItsReturnedValuesCannotBeAdded.)
 func piiService(t *testing.T, obs agentsvc.PIIObserver) (*app.Service, *guardtest.DB, *corepii.FuseDictionary, *corepii.Keys) {
 	t.Helper()
 	d := guardtest.New(t)
@@ -63,9 +64,9 @@ func piiService(t *testing.T, obs agentsvc.PIIObserver) (*app.Service, *guardtes
 	t.Cleanup(func() { _ = dict.Close() })
 	env := agenttest.PgService(t, a.URL, agenttest.WithDeps(func(deps *app.Deps, pool *pgxpool.Pool) {
 		if obs == nil {
-			obs = pii.NewObserver(pii.NewMap(slog.New(slog.DiscardHandler)), dict).On(pgquerier.Neutralize(pool))
+			obs = app.NewAgentPII(pii.NewObserver(pii.NewMap(slog.New(slog.DiscardHandler)), dict), pgpii.Classes(pool))
 		}
-		deps.Write.PII = obs
+		deps.Agent.PII = obs
 	}))
 	return env.Svc, d, dict, keys
 }
@@ -88,10 +89,30 @@ func TestQueryAddsIdentifierValuesBeforeItReturns(t *testing.T) {
 	require.False(t, ok, "a PUBLIC column is not added")
 }
 
+// A write's RETURNING values go in the dictionary through the agent's PII
+// port, as the engine wires it, before the write returns.
+func TestWriteAddsReturnedIdentifierValuesBeforeItReturns(t *testing.T) {
+	t.Parallel()
+	svc, _, dict, keys := piiService(t, nil)
+	body, isError := servedHarness(svc).call(t, "write", map[string]any{
+		"sql": `UPDATE people SET city = 'Pärnu' WHERE id = 1 RETURNING email, city`, "intent": "Move Ann",
+	})
+	require.False(t, isError, "%v", body)
+	require.Len(t, body["returning"], 1)
+	require.True(t, dict.Contains(corepii.EntityEmail, keys.TypedHash(corepii.EntityEmail, "ann@corp.ee", "")))
+	require.False(t, dict.Contains(corepii.EntityEmail, keys.TypedHash(corepii.EntityEmail, "ben@corp.ee", "")), "a row not returned is not added")
+	_, ok := dict.Lookup(keys.GenericHash("Pärnu"))
+	require.False(t, ok, "a PUBLIC column is not added")
+}
+
 // failingObserver cannot add any value.
 type failingObserver struct{}
 
 func (failingObserver) Observe(context.Context, []action.Column, []map[string]any) error {
+	return errors.New("pii: dictionary delta is full")
+}
+
+func (failingObserver) ObserveReturned(context.Context, pii.Classes, []action.Column, []map[string]any) error {
 	return errors.New("pii: dictionary delta is full")
 }
 
@@ -102,6 +123,6 @@ func TestQueryWithholdsRowsTheDictionaryCannotTake(t *testing.T) {
 	requireToolError(t, body, isError, guidance.CodeInternal, "", "")
 	require.NotContains(t, body, "rows")
 	var reads int
-	require.NoError(t, d.Admin.QueryRow(context.Background(), `SELECT count(change_id) FROM basalt_meta.changes WHERE op = 'SELECT'`).Scan(&reads))
+	require.NoError(t, d.Admin.QueryRow(context.Background(), `SELECT count(change_id) FROM basalt_meta.changes WHERE op = 'READ'`).Scan(&reads))
 	require.Zero(t, reads, "a read the agent did not get is not recorded as one")
 }

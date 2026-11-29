@@ -1,7 +1,7 @@
 package plugin
 
 import (
-	"sort"
+	"slices"
 	"testing"
 	"time"
 
@@ -102,7 +102,7 @@ func TestPluginCatalogCasesAreTheOnesTheAgentExpects(t *testing.T) {
 	for k := range pluginCatalogCases() {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	require.Equal(t, stepcatalogtest.PluginErrorKeys(), keys)
 	seen := map[string]bool{}
 	for _, e := range stepcatalogtest.CatalogOf(t).Errors {
@@ -174,6 +174,7 @@ func pluginResultCases() map[string]resultCase {
 		resultKey(toolRequestPlugin, "APPROVED"):   {tool: toolRequestPlugin, args: wait, build: state(PluginStateApproved)},
 		resultKey(toolRequestPlugin, "RUNNING"):    {tool: toolRequestPlugin, args: wait, build: state(PluginStateRunning)},
 		resultKey(toolRequestPlugin, "ENDED"):      {tool: toolRequestPlugin, args: wait, build: state(PluginStateEnded)},
+		resultKey(toolRequestPlugin, "WITHDRAWN"):  {tool: toolRequestPlugin, args: wait, build: state(PluginStateWithdrawn)},
 		resultKey(toolRequestPlugin, "NARROWED"):   {tool: toolRequestPlugin, args: source, build: call(source, narrowed)},
 		resultKey(toolRequestPlugin, "REMOVED"):    {tool: toolRequestPlugin, args: remove, build: call(remove, PluginOpened{})},
 	}
@@ -185,7 +186,7 @@ func TestPluginResultCasesAreTheOnesTheAgentExpects(t *testing.T) {
 	for k := range pluginResultCases() {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	require.Equal(t, stepcatalogtest.PluginResultKeys(), keys)
 	seen := map[string]bool{}
 	for _, e := range stepcatalogtest.CatalogOf(t).Results {

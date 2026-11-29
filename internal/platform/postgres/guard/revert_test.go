@@ -9,10 +9,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
@@ -21,7 +20,7 @@ import (
 // one parses with the Go codec and the text is in COLLATE "C" order.
 func previewRevert(t *testing.T, q guard.Querier, kind revert.Scope, id uuid.UUID) []revert.Line {
 	t.Helper()
-	texts, err := guard.PreviewRevert(context.Background(), q, action.Scope{Kind: kind, ID: id})
+	texts, err := guard.PreviewRevert(context.Background(), q, revertstore.Scope{Kind: kind, ID: id})
 	detail, hint, _ := guard.ScopeRefusal(err)
 	require.NoError(t, err, "%s: %s", detail, hint)
 	require.True(t, sort.StringsAreSorted(texts), "lines must be in byte order")
@@ -39,7 +38,7 @@ func previewRevert(t *testing.T, q guard.Querier, kind revert.Scope, id uuid.UUI
 func lineFor(t *testing.T, lines []revert.Line, table, key string) revert.Line {
 	t.Helper()
 	for _, l := range lines {
-		if l.Table != table {
+		if l.Resource != table {
 			continue
 		}
 		if key == "" || (len(l.Key) > 0 && compact(t, l.Key) == key) {
@@ -69,7 +68,7 @@ func field(t *testing.T, raw json.RawMessage, name string) any {
 // requireScopeRefused checks err is SCOPE_REFUSED (BS011) with detail.
 func requireScopeRefused(t *testing.T, err error, detail string) {
 	t.Helper()
-	requireCode(t, err, guardmodel.CodeScopeRefused)
+	requireCode(t, err, guard.CodeScopeRefused)
 	got, _, ok := guard.ScopeRefusal(err)
 	require.True(t, ok)
 	require.Equal(t, detail, got, err.Error())
@@ -96,7 +95,7 @@ func approvedWrite(t *testing.T, a *guardtest.Agent, p *passkeytest.Authenticato
 func changeIDOf(t *testing.T, a *guardtest.Agent, run uuid.UUID) uuid.UUID {
 	t.Helper()
 	return scalarOf[uuid.UUID](t, a.Conn, `SELECT change_id FROM basalt_meta.agent_changes
-		WHERE run_id = $1 AND op <> 'SELECT' ORDER BY change_id LIMIT 1`, run)
+		WHERE run_id = $1 AND op <> 'READ' ORDER BY change_id LIMIT 1`, run)
 }
 
 func TestRevertLinesUpdate(t *testing.T) {
@@ -112,7 +111,7 @@ func TestRevertLinesUpdate(t *testing.T) {
 	for _, l := range lines {
 		require.Equal(t, revert.ActionRestore, l.Action)
 		require.Equal(t, "UPDATE", l.Op)
-		require.Equal(t, "public.leads", l.Table)
+		require.Equal(t, "public.leads", l.Resource)
 		require.Equal(t, "open", field(t, l.Set, "status"))
 		require.Equal(t, "won", field(t, l.Now, "status"))
 		require.Len(t, l.ChangeIDs, 1)
@@ -121,11 +120,11 @@ func TestRevertLinesUpdate(t *testing.T) {
 	byChange := previewRevert(t, a.Conn, revert.ScopeChange, lines[0].ChangeIDs[0])
 	require.Len(t, byChange, 2, "the run is one change")
 
-	got, err := guard.PreviewRevert(ctx, a.Conn, action.Scope{Kind: revert.ScopeRun, ID: uuid.Must(uuid.NewV7())})
+	got, err := guard.PreviewRevert(ctx, a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: uuid.Must(uuid.NewV7())})
 	require.Empty(t, got)
-	requireScopeRefused(t, err, guardmodel.ScopeNotOwnRun)
-	_, err = guard.PreviewRevert(ctx, d.Admin, action.Scope{Kind: revert.ScopeRun, ID: in.RunID})
-	requireCode(t, err, guardmodel.CodeNotAllowed)
+	requireScopeRefused(t, err, guard.ScopeNotOwnRun)
+	_, err = guard.PreviewRevert(ctx, d.Admin, revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID})
+	requireCode(t, err, guard.CodeNotAllowed)
 }
 
 func TestRevertLinesInsertDeleteAndNetNoOp(t *testing.T) {
@@ -247,7 +246,7 @@ func TestRevertConflicts(t *testing.T) {
 	want := map[string]string{
 		`{"id":40}`:   revert.ConflictChangedAfter,
 		`{"id":41}`:   revert.ConflictChangedAfter,
-		`{"id":42}`:   revert.ConflictRowGone,
+		`{"id":42}`:   revert.ConflictTargetGone,
 		`{"id":43}`:   "",
 		`{"id":44}`:   "",
 		`{"id":45}`:   "",

@@ -1,11 +1,10 @@
 package pii
 
-import "context"
+import (
+	"context"
 
-// Store maps the store's errors to contract errors.
-type Store interface {
-	MapError(err error) error
-}
+	"github.com/basaltdbhq/basaltdb/internal/core/action"
+)
 
 // StoreClasses is the agent's PII classification read on its credential
 // (BoundMap), with its errors mapped like the store's, so the agent
@@ -16,13 +15,13 @@ type StoreClasses struct {
 }
 
 // Resolve is the classes of refs.
-func (m StoreClasses) Resolve(ctx context.Context, refs []ColumnRef) ([]Class, error) {
+func (m StoreClasses) Resolve(ctx context.Context, refs []action.FieldRef) ([]Class, error) {
 	c, err := m.BoundMap.Resolve(ctx, refs)
 	return c, m.Store.MapError(err)
 }
 
-// Secrets is the columns classed secret.
-func (m StoreClasses) Secrets(ctx context.Context) ([]ColumnRef, error) {
+// Secrets is the fields classed secret.
+func (m StoreClasses) Secrets(ctx context.Context) ([]action.FieldRef, error) {
 	s, err := m.BoundMap.Secrets(ctx)
 	return s, m.Store.MapError(err)
 }

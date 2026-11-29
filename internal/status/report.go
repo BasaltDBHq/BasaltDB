@@ -11,10 +11,8 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
-	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
-	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
 )
 
 // Status is the status tool: whether the agent is served and each problem
@@ -25,8 +23,7 @@ func (sc *Service) Status(ctx context.Context) (guidance.StatusReport, error) {
 	return sc.statusDeps().report(ctx)
 }
 
-// statusDeps are what a status report reads: the Service's own in the
-// engine, localStatus's for basalt status on an engine run as the person.
+// statusDeps are what a status report reads: the Service's own.
 type statusDeps struct {
 	name, operatedBy, build   string
 	startedBy                 string
@@ -42,14 +39,10 @@ type statusDeps struct {
 	linkBudget                int
 	access                    AccessReader
 	update                    *guidance.UpdateInfo
-	// engineKey is the engine id basalt status read from the running
-	// engine's key file ("" when it is refused), nil when it reports no
-	// engine record (localStatus.EngineKey); the engine uses vault.
-	engineKey    *string
-	engineRecord EngineRecordReader
-	trust        TrustReporter
-	cmds         guidance.Commands
-	probe        Probe
+	engineRecord              EngineRecordReader
+	trust                     TrustReporter
+	cmds                      guidance.Commands
+	probe                     Probe
 	// watch is the agent's pending setup as this report reads it.
 	watch    handoff.SetupWatch
 	passkeys func(context.Context) ([]passkey.Credential, error)
@@ -60,6 +53,7 @@ type statusDeps struct {
 	errs         guidance.ErrorMap
 	latestGuard  func() int
 	crashReports func(dirs ...string) []CrashReport
+	crashFile    func(dirs []string, id string) string
 }
 
 func (sc *Service) statusDeps() statusDeps {
@@ -68,87 +62,18 @@ func (sc *Service) statusDeps() statusDeps {
 		sameUser: sc.deps.SameUser, devLocalPages: sc.deps.DevLocalPages, connectBudget: sc.deps.ConnectBudget, engineReachable: true, vault: sc.deps.Vault, portal: sc.deps.Portal, plugins: sc.deps.Plugins,
 		crashDirs: sc.deps.CrashDirs, linkBudget: sc.core.LinkBudget, access: sc.deps.Access,
 		engineRecord: sc.deps.EngineRecord, trust: sc.deps.Trust, cmds: sc.core.Commands, probe: sc.deps.Probe, watch: sc.setupWatch(),
-		errs: sc.core.Errors, latestGuard: sc.deps.LatestGuardVersion, crashReports: sc.deps.CrashReports,
+		errs: sc.core.Errors, latestGuard: sc.deps.LatestGuardVersion, crashReports: sc.deps.CrashReports, crashFile: sc.deps.CrashFile,
 		update: sc.UpdateInfo(), passkeys: sc.deps.Passkeys.Passkeys, log: sc.core.Log, now: sc.core.Now,
 	}
 }
 
-// localStatus is what basalt status reads for an agent whose engine runs as
-// the person's own OS user (same-user mode): the config, the agent's own
-// credential and whether the engine process runs. Its report is the status
-// tool's, with engine.reachable from the process and ENGINE_UNREACHABLE
-// when it does not run.
-type localStatus struct {
-	Name       string
-	Commands   guidance.Commands
-	OperatedBy string
-	Setup      *config.Setup
-	// PagesBase is the config's pages base URL; PagesOrigin is the origin
-	// of the local pages when the running engine serves them, else empty.
-	PagesBase, PagesOrigin string
-	EngineRunning          bool
-	// EngineUnknown: whether the engine runs cannot be told, so there is
-	// no ENGINE_UNREACHABLE problem (engine.reachable stays false).
-	EngineUnknown bool
-	// DevLocalPages is the config's devLocalPages (problem DEV_LOCAL_PAGES).
-	DevLocalPages bool
-	// ConnectBudget is the config's config.ConnectLinkBudget (0: no connect
-	// link).
-	ConnectBudget int
-	// Portal is the last daily portal check the engine saved (problem
-	// PORTAL_MISMATCH); nil when the config names no portal.
-	Portal PortalReporter
-	// EngineKey, for an engine that runs and whose key file this user
-	// reads, is its engine id ("" when the key file is refused): the report
-	// then has engineRecord, read with EngineRecord, and its problems. Nil
-	// leaves engineRecord out, as for an engine that is down.
-	EngineKey    *string
-	EngineRecord EngineRecordReader
-	// Trust: see Deps.Trust.
-	Trust    TrustReporter
-	Probe    Probe
-	Passkeys func(context.Context) ([]passkey.Credential, error)
-	Log      *slog.Logger
-	Now      func() time.Time
-	// Errors maps a failure to the contract's tool error; LatestGuardVersion
-	// is the basalt_meta version this build installs.
-	Errors             guidance.ErrorMap
-	LatestGuardVersion func() int
-}
-
-// report is the status report. It panics on a missing probe, passkey
-// reader, logger or clock.
-func (l localStatus) report(ctx context.Context) (guidance.StatusReport, error) {
-	if l.Probe == nil || l.Passkeys == nil || l.Log == nil || l.Now == nil || l.LatestGuardVersion == nil {
-		panic("agent: local status needs a probe, a passkey reader, a logger, a clock and the guard version")
-	}
-	base := l.PagesBase
-	if base == "" {
-		base = links.DefaultLocal
-	}
-	return statusDeps{
-		name: l.Name, operatedBy: l.OperatedBy, build: buildinfo.Version, pagesBase: base, pagesOrigin: l.PagesOrigin,
-		sameUser: true, devLocalPages: l.DevLocalPages, connectBudget: l.ConnectBudget, portal: l.Portal, engineReachable: l.EngineRunning, engineUnknown: l.EngineUnknown, cmds: l.Commands, probe: l.Probe,
-		engineKey: l.EngineKey, engineRecord: l.EngineRecord, trust: l.Trust,
-		// basalt status reads; the running engine finishes the setup.
-		watch:    handoff.NewLocalWatch(l.Setup, l.Probe, l.Log, l.Now),
-		passkeys: l.Passkeys, log: l.Log, now: l.Now,
-		errs: l.Errors, latestGuard: l.LatestGuardVersion,
-	}.report(ctx)
-}
-
 func (s statusDeps) report(ctx context.Context) (guidance.StatusReport, error) {
 	s.cmds = s.cmds.OperatedBy(s.operatedBy)
-	r := guidance.StatusReport{
-		Agent: s.name, OperatedBy: OperatedBy(s.operatedBy), Enforcement: Enforcement(s.operatedBy, s.sameUser),
-		Engine: guidance.EngineStatus{Reachable: s.engineReachable, Build: s.build, StartedBy: StartedByEnum(s.startedBy)},
-		Pages:  guidance.PagesStatus{Served: s.pagesOrigin != "", URL: s.pagesBase},
-		Update: s.update,
-	}
-	if s.vault != nil {
-		v := s.vault.VaultStatus()
-		r.Vault = &v
-	}
+	r := Head{
+		Agent: s.name, OperatedBy: s.operatedBy, SameUser: s.sameUser, Build: s.build, StartedBy: s.startedBy,
+		PagesBase: s.pagesBase, PagesOrigin: s.pagesOrigin, Vault: s.vault,
+	}.report()
+	r.Engine.Reachable, r.Update = s.engineReachable, s.update
 	ps := guidance.Problems{Cmds: s.cmds, ConnectBudget: s.connectBudget}
 	if s.devLocalPages {
 		ps.Add(problemDevLocalPages, "the pages are development pages on this machine, not the portal",
@@ -191,7 +116,7 @@ func (s statusDeps) report(ctx context.Context) (guidance.StatusReport, error) {
 		}
 	}
 	if err == nil && st.State != guardmodel.GuardMissing {
-		r.Passkeys = s.countPasskeys(ctx, &ps, setup.Status.State == handoff.SetupDone)
+		r.Passkeys = s.countPasskeys(ctx, &ps, setup.Status.State == handoff.SetupDone, !st.BelowFloor)
 	}
 	if err == nil {
 		r.Ledger = s.ledgerStatus(ctx, st)
@@ -204,18 +129,10 @@ func (s statusDeps) report(ctx context.Context) (guidance.StatusReport, error) {
 	if readable {
 		s.addReinstalled(ctx, &ps)
 	}
-	switch {
-	case s.vault != nil && r.Vault != nil:
+	if s.vault != nil && r.Vault != nil {
 		r.EngineRecord = s.engineRecordStatus(ctx, r.Vault.EngineID, readable, &ps)
-	case s.engineKey != nil:
-		r.EngineRecord = s.engineRecordStatus(ctx, *s.engineKey, readable, &ps)
 	}
-	list, err := ps.Sorted()
-	if err != nil {
-		return guidance.StatusReport{}, err
-	}
-	r.Problems, r.Ready = list, Ready(list)
-	return r, nil
+	return finish(r, ps)
 }
 
 func configAgent(cfg *config.Config, name string) (config.Agent, bool) {
@@ -279,7 +196,7 @@ func (s statusDeps) ledgerStatus(ctx context.Context, st guardmodel.Status) *gui
 }
 
 // reinstalledAsk is LEDGER_REINSTALLED's ASK_PERSON step.
-const reinstalledAsk = "Show the person this notice and ask whether someone on their team reinstalled Basalt. " +
+const reinstalledAsk = "Show the person this notice and ask whether someone on their team reinstalled BasaltDB. " +
 	"The tools keep working, and the notice stays until an admin acknowledges it."
 
 // addReinstalled is LEDGER_REINSTALLED when the ledger or the engine's kept
@@ -303,8 +220,11 @@ func (s statusDeps) addReinstalled(ctx context.Context, ps *guidance.Problems) {
 
 // passkeys counts the active passkeys that can sign the agent's links:
 // those registered on the origin of its pages (pagesPasskeys); none is
-// NO_PASSKEY. A count that fails is logged and leaves active out.
-func (s statusDeps) countPasskeys(ctx context.Context, ps *guidance.Problems, setupDone bool) guidance.PasskeysStatus {
+// NO_PASSKEY when noPasskeyProblem. A count that fails is logged and leaves
+// active out. A guard below the update floor gets no NO_PASSKEY: its
+// install is removed with its passkeys, and the setup page's Update cannot
+// add one there.
+func (s statusDeps) countPasskeys(ctx context.Context, ps *guidance.Problems, setupDone, noPasskeyProblem bool) guidance.PasskeysStatus {
 	all, err := s.passkeys(ctx)
 	if err != nil {
 		s.log.Error("status: count passkeys", "err", err)
@@ -312,7 +232,7 @@ func (s statusDeps) countPasskeys(ctx context.Context, ps *guidance.Problems, se
 	}
 	keys, origin := passkey.OnPagesOrigin(all, s.pagesBase)
 	n := len(keys)
-	if n == 0 {
+	if n == 0 && noPasskeyProblem {
 		msg := "no passkey is registered, so held writes and reverts cannot be signed"
 		if len(all) > 0 {
 			msg = "no passkey is registered on " + origin + ", where this agent's links open, so held writes and reverts cannot be signed"

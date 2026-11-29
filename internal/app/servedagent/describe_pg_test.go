@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/action"
+
 	"github.com/basaltdbhq/basaltdb/internal/status"
 
 	"github.com/basaltdbhq/basaltdb/internal/testkit/agenttest"
@@ -23,12 +25,11 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
-	"github.com/basaltdbhq/basaltdb/internal/lib/pgquerier"
 	"github.com/basaltdbhq/basaltdb/internal/pii"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgpii"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
 )
 
@@ -92,8 +93,8 @@ func describeDBWithUpdate(t *testing.T, update func() *status.ReleaseNotice) des
 	classifyDescribe(t, d)
 
 	svc := agenttest.PgService(t, a.URL, agenttest.WithDeps(func(d *app.Deps, pool *pgxpool.Pool) {
-		d.Describe.Catalog = app.NewAgentCatalog(store.NewCatalog(pool, sqlguard.DefaultLimits(), pool.Config().ConnConfig.Database).WithHost("db.example.com"))
-		d.Describe.Classes = pii.NewMap(slog.New(slog.DiscardHandler)).On(pgquerier.Neutralize(pool))
+		d.Agent.Catalog = app.NewAgentCatalog(store.NewCatalog(pool, action.DefaultLimits(), pool.Config().ConnConfig.Database).WithHost("db.example.com"))
+		d.Agent.Classes = pii.NewMap(slog.New(slog.DiscardHandler)).On(pgpii.Classes(pool))
 		d.Status.Update = update
 	})).Svc
 	return describeHarness{harness: harness{server: mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, app.AgentTools(svc)...)}, db: d, role: a.Role}
@@ -195,7 +196,7 @@ func TestDescribePolicyOnlyOnGuardedTables(t *testing.T) {
 
 	notes, isError := h.describe(t, map[string]any{"resource": "shop.notes"})
 	require.False(t, isError, "%v", notes)
-	require.Equal(t, []any{"SELECT", "INSERT"}, notes["actions"])
+	require.Equal(t, []any{"READ", "INSERT"}, notes["actions"])
 	require.Contains(t, notes, "policy")
 	require.Nil(t, notes["policy"], "an unguarded table has no write policy")
 
@@ -332,8 +333,8 @@ func TestDescribeSearchScale(t *testing.T) {
 		GRANT SELECT ON ALL TABLES IN SCHEMA big TO `+pgx.Identifier{a.Role}.Sanitize())
 
 	svc := agenttest.PgService(t, a.URL, agenttest.WithDeps(func(d *app.Deps, pool *pgxpool.Pool) {
-		d.Describe.Catalog = app.NewAgentCatalog(store.NewCatalog(pool, sqlguard.DefaultLimits(), pool.Config().ConnConfig.Database).WithHost("db.example.com"))
-		d.Describe.Classes = pii.NewMap(slog.New(slog.DiscardHandler)).On(pgquerier.Neutralize(pool))
+		d.Agent.Catalog = app.NewAgentCatalog(store.NewCatalog(pool, action.DefaultLimits(), pool.Config().ConnConfig.Database).WithHost("db.example.com"))
+		d.Agent.Classes = pii.NewMap(slog.New(slog.DiscardHandler)).On(pgpii.Classes(pool))
 	})).Svc
 	h := harness{server: mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, app.AgentTools(svc)...)}
 	h.call(t, "describe", map[string]any{"resource": "public.anchor"}) // warm the pool and the class map
@@ -344,7 +345,7 @@ func TestDescribeSearchScale(t *testing.T) {
 		took := time.Since(start)
 		require.False(t, isError, "%s: %v", name, body)
 		t.Logf("%s: %s", name, took)
-		require.Less(t, took, sqlguard.DefaultLimits().StatementTimeout, name)
+		require.Less(t, took, action.DefaultLimits().StatementTimeout, name)
 	}
 	measure("overview", map[string]any{})
 	measure("search table prefix", map[string]any{"query": "t04"})
@@ -379,8 +380,8 @@ func TestDescribeOverviewScaleSchemas(t *testing.T) {
 	}
 
 	svc := agenttest.PgService(t, a.URL, agenttest.WithDeps(func(d *app.Deps, pool *pgxpool.Pool) {
-		d.Describe.Catalog = app.NewAgentCatalog(store.NewCatalog(pool, sqlguard.DefaultLimits(), pool.Config().ConnConfig.Database).WithHost("db.example.com"))
-		d.Describe.Classes = pii.NewMap(slog.New(slog.DiscardHandler)).On(pgquerier.Neutralize(pool))
+		d.Agent.Catalog = app.NewAgentCatalog(store.NewCatalog(pool, action.DefaultLimits(), pool.Config().ConnConfig.Database).WithHost("db.example.com"))
+		d.Agent.Classes = pii.NewMap(slog.New(slog.DiscardHandler)).On(pgpii.Classes(pool))
 	})).Svc
 	h := harness{server: mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, app.AgentTools(svc)...)}
 	h.call(t, "describe", map[string]any{"resource": "public.anchor"}) // warm the pool and the class map
@@ -390,12 +391,12 @@ func TestDescribeOverviewScaleSchemas(t *testing.T) {
 	took := time.Since(start)
 	require.False(t, isError, "%v", body)
 	t.Logf("overview of %d schemas: %s", schemas, took)
-	require.Less(t, took, sqlguard.DefaultLimits().StatementTimeout)
-	require.Len(t, body["schemas"], 50)
-	n, err := body["counts"].(map[string]any)["schemas"].(json.Number).Int64()
+	require.Less(t, took, action.DefaultLimits().StatementTimeout)
+	require.Len(t, body["namespaces"], 50)
+	n, err := body["counts"].(map[string]any)["namespaces"].(json.Number).Int64()
 	require.NoError(t, err)
-	require.GreaterOrEqual(t, n, int64(schemas), "counts.schemas is the full number")
-	require.NotNil(t, body["otherSchemas"])
+	require.GreaterOrEqual(t, n, int64(schemas), "counts.namespaces is the full number")
+	require.NotNil(t, body["otherNamespaces"])
 	raw, err := json.Marshal(body)
 	require.NoError(t, err)
 	require.Less(t, len(raw), 16<<10, "the overview stays small")

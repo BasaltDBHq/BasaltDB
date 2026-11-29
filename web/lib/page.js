@@ -8,6 +8,165 @@ import { BlockAssembler, HASH_PREFIX, MAX_REQUEST_FILE_BYTES, readRequestFile } 
 
 export const $ = (id) => document.getElementById(id);
 
+// controlsOf lists the buttons and boxes under the elements the ids name, to
+// lock while one of them works. A page with no such elements gives none.
+export const controlsOf = (...ids) => [...(globalThis.document?.querySelectorAll?.(ids.flatMap((id) => [`${id} button`, `${id} input`]).join(", ")) ?? [])];
+
+// secretBox wires one admin connection string box to its eye button: the box
+// is a password field until the eye is pressed, which shows it as text and
+// back. Showing sends and logs nothing. hide() puts it back hidden (the
+// pages call it on every screen change, on a new paste and when the string is
+// taken). controls are the box and the eye, for busy()'s lock list: both are
+// locked together while an action runs.
+export function secretBox(input, eye) {
+  const box = { input, controls: [input, eye], afterHide: null };
+  const hide = () => {
+    input.type = "password";
+    eye.setAttribute("aria-pressed", "false");
+    eye.setAttribute("aria-label", "Show connection string");
+    box.afterHide?.();
+  };
+  box.hide = hide;
+  eye.addEventListener("click", () => {
+    if (eye.disabled) return;
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    eye.setAttribute("aria-pressed", show ? "true" : "false");
+    eye.setAttribute("aria-label", show ? "Hide connection string" : "Show connection string");
+  });
+  // Every new paste starts hidden.
+  input.addEventListener("paste", hide);
+  hide();
+  return box;
+}
+
+// CHECK_DELAY_MS is how long every admin string box waits after its last
+// change before it checks the string by itself: a paste is one change.
+export const CHECK_DELAY_MS = 400;
+
+// parsesAsPostgresUrl is whether a box holds a string that can be checked:
+// postgres:// or postgresql:// with a user (something before the @, the
+// password is optional) and a host. A partial string is not one yet:
+// it sends nothing and shows no error.
+export function parsesAsPostgresUrl(text) {
+  const m = /^postgres(?:ql)?:\/\/([^/?#\s]*)([^\s]*)/i.exec(String(text).trim());
+  if (!m) return false;
+  const at = m[1].lastIndexOf("@");
+  if (at < 1) return false; // an admin string always names its user
+  if (m[1].slice(at + 1).replace(/:\d*$/, "") !== "") return true;
+  // The Unix-socket form names its host in the query: postgres://user@/db?host=/path.
+  return /[?&]host=[^&\s]/i.test(m[2]);
+}
+
+// NOT_A_URL is the line under a box after a paste that is not a connection
+// URL BasaltDB can read (keyword/value pairs, jdbc:, mysql://, a password
+// with an unencoded / # or ?). Typing a partial string shows nothing.
+export const NOT_A_URL = "BasaltDB needs a connection URL like postgresql://user@host/database, with your password after the user, as your provider shows it. If your password has a /, # or ?, write it as %2F, %23 or %3F.";
+
+// resetString empties a string box and puts it back hidden, for a page that
+// is left.
+export function resetString(input, eye) {
+  input.value = "";
+  input.type = "password";
+  eye.setAttribute("aria-pressed", "false");
+  eye.setAttribute("aria-label", "Show connection string");
+}
+
+// watchString wires one admin string box to its Check button, the same on
+// every page. The button is on only while the string parses. A paste is
+// checked for the person, delay ms after it, by pressing the button (an
+// input event of type insertFromPaste; one that is no connection URL calls
+// opts.notAUrl with NOT_A_URL, any other paste with ""). Typing
+// sends nothing: the person presses Check (Enter in the box presses it too).
+// A string is never sent again by itself, so a refused one stays refused
+// until Check is pressed. run() is called with the string in the box.
+// opts.onInput is called on every change. The returned sync() puts the
+// button's state right again after the page emptied the box.
+export function watchString(box, run, opts) {
+  const { input } = box;
+  const button = opts.button;
+  const delay = opts.delay ?? CHECK_DELAY_MS;
+  let timer = null;
+  const cancel = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  const sync = () => {
+    if (button.getAttribute("aria-busy") !== "true") button.disabled = !parsesAsPostgresUrl(input.value);
+  };
+  const press = () => {
+    cancel();
+    if (button.disabled || !parsesAsPostgresUrl(input.value)) return undefined;
+    return run();
+  };
+  box.afterHide = sync;
+  input.addEventListener("input", (e) => {
+    cancel();
+    opts.onInput?.();
+    sync();
+    // Any change clears the line; a paste may set it again.
+    opts.notAUrl?.("");
+    if (e?.inputType !== "insertFromPaste" && e?.inputType !== "insertFromDrop") return;
+    // A paste that is no connection URL says so; a typed partial one never does.
+    const ok = parsesAsPostgresUrl(input.value);
+    opts.notAUrl?.(!ok && input.value.trim() !== "" ? NOT_A_URL : "");
+    if (ok) timer = setTimeout(press, delay);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e?.key === "Enter") press();
+  });
+  button.addEventListener("click", press);
+  sync();
+  return { cancel, sync };
+}
+
+// busy marks a pressed button as working, at once and before any await: it
+// disables the button, sets aria-busy="true" (the stylesheet draws the
+// spinner from it) and swaps the label for the working one. It returns done,
+// which gives the button back as it was; done.label(text) changes the
+// working label while the button stays busy ("Waiting for your passkey…",
+// then "Setting up…"). It returns null while the button is already busy, so a
+// second press sends nothing: `const done = busy(b, "Checking…"); if (!done) return;`.
+// Every way out of the handler calls done(), also when the view moves on, so
+// a screen shown again does not come back stuck. done() puts the label and
+// the disabled state back, so paint the same button's disabled state after
+// it; a label the page painted meanwhile is left alone.
+// lock lists the other controls that would start or change the same action
+// (the Check button, the boxes): they are disabled while the button is busy,
+// and done() gives back the ones that were enabled.
+export function busy(button, label, lock = []) {
+  if (!button || button.getAttribute("aria-busy") === "true") return null;
+  // A button with an icon keeps it: its child nodes come back, not its text.
+  const kept = button.childNodes && button.replaceChildren ? [...button.childNodes] : null;
+  const label0 = button.textContent;
+  const disabled0 = button.disabled === true;
+  button.setAttribute("aria-busy", "true");
+  button.disabled = true;
+  button.textContent = label;
+  const locked = lock.filter((n) => n && n !== button && n.disabled !== true);
+  for (const n of locked) n.disabled = true;
+  let shown = label;
+  let over = false;
+  const done = () => {
+    if (over) return;
+    over = true;
+    button.setAttribute("aria-busy", "false");
+    // A page that painted the button's label meanwhile keeps its own.
+    if (button.textContent === shown) {
+      if (kept) button.replaceChildren(...kept);
+      else button.textContent = label0;
+    }
+    button.disabled = disabled0;
+    for (const n of locked) n.disabled = false;
+  };
+  done.label = (text) => {
+    if (over) return;
+    shown = text;
+    button.textContent = text;
+  };
+  return done;
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 // whenText is a moment in local time for a pill: "17:37" today, else with
@@ -46,6 +205,27 @@ export function personText(err) {
   return lines.join("\n");
 }
 
+// WITHDRAWN_TEXT is a withdrawn request's line when the engine gave no
+// message of its own.
+export const WITHDRAWN_TEXT = "The agent withdrew this request. Nothing changed.";
+
+// withdrawnText is what a page shows for err when the engine refused the
+// request because the agent withdrew it (reason WITHDRAWN, CONTRACT.md,
+// Withdrawn requests): the engine's line, "The agent withdrew this request:
+// <reason>. Nothing changed."; null for any other failure.
+export function withdrawnText(err) {
+  if (err?.name !== "RelayError" || err.reason !== "WITHDRAWN") return null;
+  return visibleText(err.personMessage || WITHDRAWN_TEXT);
+}
+
+// showWithdrawn shows a withdrawn request as an expired one is shown: the
+// pill (pill, its id) says Withdrawn, the line takes the page's place, and
+// nothing is left to sign.
+export function showWithdrawn(pill, text) {
+  setPill(pill, "Withdrawn", "bad");
+  fail(text);
+}
+
 // linkFailure is the sentence a page shows when its link cannot be used.
 // kind names the page ("approval", "revert"); reopen says how to get a
 // working link. A link that does not decode was most likely cut short when
@@ -79,11 +259,11 @@ export const APPROVE_REOPEN = "ask the agent for a new link to this approval";
 export const REVERT_REOPEN = "ask the agent for a new link to this revert";
 
 // NO_CARRIER is what a page says on a long link: it shows the change, but
-// only a short link (from the engine's own pages, or from Basalt Vault)
+// only a short link (from the engine's own pages, or from BasaltVault)
 // can send a signature to the engine, so the page offers no passkey prompt.
 export const NO_CARRIER =
   "This link shows the change but cannot send your signature to the engine, so it cannot be signed here. " +
-  "Only a short link from the engine's own pages or from Basalt Vault can. Nothing was signed.";
+  "Only a short link from the engine's own pages or from BasaltVault can. Nothing was signed.";
 
 const NO_LINK_IN_PASTE =
   "No link found in that text. Paste the whole message from your agent, from the line before the link to the line after it.";
@@ -133,15 +313,17 @@ function askForPaste(err, load, describe) {
         $("paste-status").textContent = NO_LINK_IN_PASTE;
         return;
       }
-      $("paste-read").disabled = true;
+      const done = busy($("paste-read"), "Checking…");
+      if (!done) return;
       try {
         resolve(await load(`#${fragment}`));
         $("paste-box").hidden = true;
         $("error").hidden = true;
       } catch (e) {
         $("paste-status").textContent = describe(e);
+      } finally {
+        done();
       }
-      $("paste-read").disabled = false;
     });
   });
 }
@@ -196,6 +378,15 @@ function askForRequest(h, load, describe) {
       await tryText(got.text);
     });
     $("request-read").addEventListener("click", async () => {
+      const done = busy($("request-read"), "Checking…");
+      if (!done) return;
+      try {
+        await readBlocks();
+      } finally {
+        done();
+      }
+    });
+    const readBlocks = async () => {
       const refused = assembler.add($("request-paste").value);
       $("request-paste").value = "";
       const progress = requestProgress(assembler);
@@ -207,7 +398,7 @@ function askForRequest(h, load, describe) {
         return;
       }
       if (got.text) await tryText(got.text);
-    });
+    };
   });
 }
 
@@ -225,7 +416,7 @@ export function showEngine(session) {
   const engine = session?.engine;
   if (!engine) return;
   const fp = engineFingerprint(engine.engineId);
-  $("engine").textContent = `Through the BasaltDB Vault to the engine with fingerprint ${fp}. Before you sign, check that your agent's status shows the same fingerprint (vault.fingerprint).`;
+  $("engine").textContent = `Through the BasaltVault relay to the engine with fingerprint ${fp}. Before you sign, check that your agent's status shows the same fingerprint (vault.fingerprint).`;
   $("engine").hidden = false;
 }
 

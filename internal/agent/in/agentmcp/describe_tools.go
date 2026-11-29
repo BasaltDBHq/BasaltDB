@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 
 	agentsvc "github.com/basaltdbhq/basaltdb/internal/agent"
-	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
@@ -30,7 +29,7 @@ func (a describeArgs) check() error {
 	case a.Sort != "":
 		return &guidance.ArgumentError{Message: "invalid arguments: describe has no sort; search results come ranked"}
 	case a.Query != nil && a.Resource != nil:
-		return &guidance.ArgumentError{Message: "invalid arguments: give query (search) or resource (one table), not both"}
+		return &guidance.ArgumentError{Message: "invalid arguments: give query (search) or resource (describe one resource), not both"}
 	case a.IfFingerprint != nil && a.Resource == nil:
 		return &guidance.ArgumentError{Message: "invalid arguments: ifFingerprint goes with resource"}
 	case (a.Limit != 0 || a.Cursor != "") && a.Query == nil:
@@ -48,11 +47,6 @@ type describeSearchResult struct {
 	Form       string                `json:"form"`
 	Items      []agentsvc.SearchItem `json:"items"`
 	NextCursor string                `json:"nextCursor,omitempty"`
-}
-
-type describeResourceResult struct {
-	Form string `json:"form"`
-	agentsvc.Resource
 }
 
 // describe serves the three forms, told apart by their arguments, with every
@@ -91,19 +85,13 @@ func (h handlers) describeForm(ctx context.Context, raw json.RawMessage) (any, e
 		if err != nil {
 			return nil, err
 		}
-		return describeResourceResult{Form: agentsvc.FormResource, Resource: res}, nil
+		// The resource writes its own members in order, form first.
+		res.Form = agentsvc.FormResource
+		return res, nil
 	}
 	o, err := h.svc.DescribeOverview(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return describeOverviewResult{Form: agentsvc.FormOverview, Overview: o}, nil
-}
-
-// DescribeTools are the tools that describe the database.
-func DescribeTools(svc Agent, mount func(name string, call func(context.Context, json.RawMessage) (any, error)) mcpserver.Tool) []mcpserver.Tool {
-	h := handlers{svc: svc}
-	return []mcpserver.Tool{
-		mount(guidance.ToolDescribe, h.describe),
-	}
 }

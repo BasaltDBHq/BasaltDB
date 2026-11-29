@@ -23,11 +23,11 @@ function fakeElement(tag) {
 }
 
 const lead = {
-  op: "DELETE", table: "public.leads", cascaded: false, redacted: false, rowHash: null,
+  op: "DELETE", resource: "public.leads", cascaded: false, redacted: false, rowHash: null,
   key: { id: 4 }, old: { id: 4, name: "Dana" }, set: null, texts: null,
 };
 const hidden = (n) => ({
-  op: "DELETE", table: "public.lead_notes", cascaded: true, redacted: true, rowHash: String(n).repeat(64),
+  op: "DELETE", resource: "public.lead_notes", cascaded: true, redacted: true, rowHash: String(n).repeat(64),
   key: null, old: null, set: null, texts: null,
 });
 
@@ -92,7 +92,7 @@ test("the count names each kind of change", () => {
 test("rows list by key, numbers as numbers, the table's own rows before cascaded ones", () => {
   globalThis.document = { createElement: fakeElement };
   const row = (id, extra = {}) => ({ ...lead, key: { id }, old: { id, name: `n${id}` }, ...extra });
-  const groups = lineGroups([hidden(1), row(10), row(9), row(100), { ...row(5), table: "public.a_first" }]);
+  const groups = lineGroups([hidden(1), row(10), row(9), row(100), { ...row(5), resource: "public.a_first" }]);
   assert.deepEqual(groups.map((g) => g.children[0].children[0].textContent), ["public.a_first", "public.leads", "public.lead_notes"]);
   assert.deepEqual(rows(groups[1]).slice(1).map((r) => r[1]), ["9", "10", "100"]);
   const big = [row(9007199254740993), row(9007199254740992)];
@@ -113,7 +113,7 @@ test("the approve button counts the write's own rows, and the cascade apart", ()
   assert.equal(approveLabel(summarize([update, { ...update, key: { id: 5 } }])), "Sign with your passkey: update 2 rows");
 });
 
-test("columns follow the table's order when the engine sends it, unlisted ones last; the rows' order without it", () => {
+test("columns follow the store's field order when the engine sends it, unlisted ones last; the rows' order without it", () => {
   globalThis.document = { createElement: fakeElement };
   const row = { ...lead, old: { id: 4, name: "Dana", score: 3, status: "open", extra: "x" } };
   const order = new Map([["public.leads", ["id", "name", "status", "score", "gone"]]]);
@@ -136,4 +136,13 @@ test("a value over 1 MiB of text shows by size and sha256, the hash filled in on
   // Exactly 1 MiB is drawn.
   const [h] = lineGroups([{ ...lead, old: { id: 4, body: "a".repeat(1 << 20) } }]);
   assert.equal(table(h).children[1].children[2].textContent.length, 1 << 20);
+});
+
+test("a short value has no wrap class; only a value over 32 characters is marked long", () => {
+  globalThis.document = { createElement: fakeElement };
+  const long = "x".repeat(33);
+  const [g] = lineGroups([{ ...lead, op: "UPDATE", set: { name: long } }]);
+  const [, was, now] = table(g).children;
+  assert.deepEqual(was.children.map((c) => c.className), ["mk", "", "was"]);
+  assert.deepEqual(now.children.map((c) => c.className), ["mk", "", "set long"]);
 });

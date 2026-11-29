@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/engine"
+	"github.com/basaltdbhq/basaltdb/internal/engine/out/engineos"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/shim"
 )
@@ -67,7 +68,7 @@ func startEngine(t *testing.T, agents ...engine.Agent) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	e := engine.New(slog.New(slog.DiscardHandler), mcpLines{}, agents)
+	e := engine.New(slog.New(slog.DiscardHandler), mcpLines{}, engineos.OS{}, agents)
 	go func() { done <- e.Serve(ctx) }()
 	t.Cleanup(func() {
 		cancel()
@@ -130,7 +131,7 @@ func callThroughShim(t *testing.T, socket string) string {
 	var out strings.Builder
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	require.NoError(t, shim.Serve(ctx, socket, fallback, in, &out))
+	require.NoError(t, shim.ServeWith(ctx, socket, fallback, in, &out, shim.Options{}))
 	return out.String()
 }
 
@@ -178,7 +179,7 @@ func TestConnectionFromAnotherOSUserIsRefused(t *testing.T) {
 	var out strings.Builder
 	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer rcancel()
-	err = shim.Serve(rctx, bot.SocketPath, fallback, strings.NewReader(shimRequests), &out)
+	err = shim.ServeWith(rctx, bot.SocketPath, fallback, strings.NewReader(shimRequests), &out, shim.Options{})
 	require.ErrorContains(t, err, `agent "bot"`)
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	require.Len(t, lines, 2, "one answer per request: %s", out.String())
@@ -194,7 +195,7 @@ func TestPeerCredentialFailureClosesTheConnection(t *testing.T) {
 	bot := agent("bot", dir, myUID())
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	e := engine.New(slog.New(slog.DiscardHandler), mcpLines{}, []engine.Agent{bot}).
+	e := engine.New(slog.New(slog.DiscardHandler), mcpLines{}, engineos.OS{}, []engine.Agent{bot}).
 		WithPeerUID(func(*net.UnixConn) (uint32, error) { return 0, io.ErrUnexpectedEOF })
 	go func() { _ = e.Serve(ctx) }()
 	waitListening(t, bot.SocketPath)
@@ -208,7 +209,7 @@ func TestPeerCredentialFailureClosesTheConnection(t *testing.T) {
 	var out strings.Builder
 	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer rcancel()
-	err := shim.Serve(rctx, bot.SocketPath, fallback, strings.NewReader(shimRequests), &out)
+	err := shim.ServeWith(rctx, bot.SocketPath, fallback, strings.NewReader(shimRequests), &out, shim.Options{})
 	if err != nil {
 		require.True(t, errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE), "unexpected error: %v", err)
 	}
@@ -234,7 +235,7 @@ func TestStaleSocketIsReplacedButOtherFilesAreNot(t *testing.T) {
 
 	other := agent("other", dir, myUID())
 	require.NoError(t, os.WriteFile(other.SocketPath, []byte("keep me"), 0o600))
-	err = engine.New(slog.New(slog.DiscardHandler), mcpLines{}, []engine.Agent{other}).Serve(context.Background())
+	err = engine.New(slog.New(slog.DiscardHandler), mcpLines{}, engineos.OS{}, []engine.Agent{other}).Serve(context.Background())
 	require.ErrorContains(t, err, "not a socket")
 	raw, err := os.ReadFile(other.SocketPath)
 	require.NoError(t, err)
@@ -244,7 +245,7 @@ func TestStaleSocketIsReplacedButOtherFilesAreNot(t *testing.T) {
 func TestShimAnswersItselfWithoutAnEngine(t *testing.T) {
 	t.Parallel()
 	var out strings.Builder
-	err := shim.Serve(context.Background(), filepath.Join(shortDir(t), "nobody.sock"), fallback, strings.NewReader(shimRequests), &out)
+	err := shim.ServeWith(context.Background(), filepath.Join(shortDir(t), "nobody.sock"), fallback, strings.NewReader(shimRequests), &out, shim.Options{})
 	require.NoError(t, err)
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	require.Len(t, lines, 2)
@@ -254,10 +255,14 @@ func TestShimAnswersItselfWithoutAnEngine(t *testing.T) {
 
 func TestNewPanicsWithoutAgents(t *testing.T) {
 	t.Parallel()
-	require.Panics(t, func() { engine.New(slog.New(slog.DiscardHandler), mcpLines{}, nil) })
-	require.Panics(t, func() { engine.New(nil, mcpLines{}, []engine.Agent{agent("a", "/tmp", 0)}) })
-	require.Panics(t, func() { engine.New(slog.New(slog.DiscardHandler), nil, []engine.Agent{agent("a", "/tmp", 0)}) })
-	require.Panics(t, func() { engine.New(slog.New(slog.DiscardHandler), mcpLines{}, []engine.Agent{{Name: "a"}}) })
+	require.Panics(t, func() { engine.New(slog.New(slog.DiscardHandler), mcpLines{}, engineos.OS{}, nil) })
+	require.Panics(t, func() { engine.New(nil, mcpLines{}, engineos.OS{}, []engine.Agent{agent("a", "/tmp", 0)}) })
+	require.Panics(t, func() {
+		engine.New(slog.New(slog.DiscardHandler), nil, engineos.OS{}, []engine.Agent{agent("a", "/tmp", 0)})
+	})
+	require.Panics(t, func() {
+		engine.New(slog.New(slog.DiscardHandler), mcpLines{}, engineos.OS{}, []engine.Agent{{Name: "a"}})
+	})
 }
 
 // Refused peers are drained a few at a time per agent; past the cap the
@@ -269,7 +274,7 @@ func TestRefusedDrainsAreCapped(t *testing.T) {
 	bot := agent("bot", dir, myUID()+1)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	e := engine.New(slog.New(slog.DiscardHandler), mcpLines{}, []engine.Agent{bot}).WithRefusedDrains(2).
+	e := engine.New(slog.New(slog.DiscardHandler), mcpLines{}, engineos.OS{}, []engine.Agent{bot}).WithRefusedDrains(2).
 		// A long drain window, so no drain times out while the test runs.
 		WithRefuseDrain(time.Minute)
 	done := make(chan struct{})

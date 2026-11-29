@@ -81,20 +81,18 @@ getent() {
 	return fakes, log
 }
 
-// The removal deletes an OS user's group only once the user is gone: a
-// user it cannot delete keeps its group, so the pair an install takes over
-// stays whole, and a group left without its user is named.
+// The Linux removal deletes an OS user's group only once the user is
+// gone: a user it cannot delete keeps its group, so the pair an install
+// takes over stays whole, and a group left without its user is named.
+// macOS deletes no account (TestRemoveScriptKeepsTheMacOSAccounts).
 func TestRemoveScriptDeletesTheGroupOnlyAfterItsUser(t *testing.T) {
 	t.Parallel()
-	for _, goos := range []string{"linux", "darwin"} {
+	for _, goos := range []string{"linux"} {
 		script, err := osservice.RemoveScript(goos)
 		require.NoError(t, err)
 		helpers, _, ok := strings.Cut(script, osservice.ScriptHelpersEnd)
 		require.True(t, ok)
 		deleteUser, deleteGroup := "userdel", "groupdel"
-		if goos == "darwin" {
-			deleteUser, deleteGroup = "dscl . -delete /Users/", "dscl . -delete /Groups/"
-		}
 		for _, v := range []struct {
 			name              string
 			groupExists       bool
@@ -129,14 +127,12 @@ func TestRemoveScriptDeletesTheGroupOnlyAfterItsUser(t *testing.T) {
 }
 
 // The service stops before its processes are waited for and its user is
-// deleted. A user kept with its group is said at the end (on macOS on
-// stdout: the dialog drops a script's stderr when it succeeds), and a group
-// left without its user fails the script.
+// deleted. A user kept with its group is said at the end, and a group left
+// without its user fails the script.
 func TestRemoveScriptOrder(t *testing.T) {
 	t.Parallel()
 	for goos, steps := range map[string][]string{
-		"linux":  {"systemctl disable --now basalt-engine.service", "remove_dir /etc/basalt", "delete_account basalt\n", "[ -z \"$kept\" ] ||\n\techo ", "[ -z \"$orphaned\" ] ||\n\tfail "},
-		"darwin": {"launchctl bootout system/dev.basaltdb.engine", "remove_dir '/Library/Application Support/Basalt'", "delete_account _basalt\n", "[ -z \"$kept\" ] ||\n\techo ", "[ -z \"$orphaned\" ] ||\n\tfail "},
+		"linux": {"systemctl disable --now basalt-engine.service", "remove_dir /etc/basalt", "delete_account basalt\n", "[ -z \"$kept\" ] ||\n\techo ", "[ -z \"$orphaned\" ] ||\n\tfail "},
 	} {
 		script, err := osservice.RemoveScript(goos)
 		require.NoError(t, err)
@@ -151,14 +147,11 @@ func TestRemoveScriptOrder(t *testing.T) {
 		_, kept, _ := strings.Cut(body, "[ -z \"$kept\" ] ||\n")
 		kept, _, _ = strings.Cut(kept, "\n")
 		require.Contains(t, kept, "the next install uses it again", goos)
-		require.Equal(t, goos == "linux", strings.HasSuffix(kept, ">&2"), "%s: on macOS the note goes to stdout", goos)
+		require.True(t, strings.HasSuffix(kept, ">&2"), goos)
 		_, fn, ok := strings.Cut(helpers, "delete_account() {")
 		require.True(t, ok, goos)
 		wait := strings.Index(fn, `pgrep -U "$1"`)
 		user, group := strings.Index(fn, `userdel "$1"`), strings.Index(fn, `groupdel "$1"`)
-		if goos == "darwin" {
-			user, group = strings.Index(fn, `dscl . -delete "/Users/$1"`), strings.Index(fn, `dscl . -delete "/Groups/$1"`)
-		}
 		require.True(t, wait >= 0 && wait < user && user < group, "%s: wait, then the user, then the group", goos)
 	}
 }
@@ -186,7 +179,7 @@ func TestRemoveScriptRemovesTheEngineFolders(t *testing.T) {
 // accounts and changes nothing.
 func accountBlock(t *testing.T, goos string) (helpers, block string) {
 	t.Helper()
-	script, err := osservice.InstallScript(goos, dialogBinary)
+	script, err := osservice.InstallScript(goos, dialogSource)
 	require.NoError(t, err)
 	helpers, rest, ok := strings.Cut(script, osservice.ScriptHelpersEnd)
 	require.True(t, ok)
@@ -272,7 +265,7 @@ getent() {
 		"darwin": "elif [ -n \"$make_group\" ]; then\n\tdscl . -create /Groups/_basalt\n\tdscl . -create /Groups/_basalt PrimaryGroupID \"$engine_gid\"\nfi\n",
 		"linux":  "elif [ -n \"$make_group\" ]; then\n\tgroupadd --system --gid \"$engine_gid\" basalt\nfi\n",
 	} {
-		script, err := osservice.InstallScript(goos, dialogBinary)
+		script, err := osservice.InstallScript(goos, dialogSource)
 		require.NoError(t, err)
 		_, body, ok := strings.Cut(script, osservice.ScriptPreflightEnd)
 		require.True(t, ok)
@@ -340,4 +333,40 @@ chown() { echo "chown $*"; }
 	require.Contains(t, out, "could not be given to _basalt:_basalt")
 	_, err = os.Lstat(made)
 	require.ErrorIs(t, err, os.ErrNotExist, "no root-owned folder is left for the next try")
+}
+
+// A user or group the removal could not delete is named in the command
+// the line gives, so it can be copied as it is.
+func TestRemoveScriptNamesTheAccountsLeft(t *testing.T) {
+	t.Parallel()
+	for goos, want := range map[string][2]string{
+		"linux": {"To delete it: userdel basalt; ", "delete it with groupdel basalt; "},
+	} {
+		script, err := osservice.RemoveScript(goos)
+		require.NoError(t, err)
+		i := strings.Index(script, `[ -z "$kept" ] ||`)
+		require.GreaterOrEqual(t, i, 0, goos)
+		tail := script[i:]
+		user := osservice.DefaultUser(goos)
+		out, err := runShell(t, `fail() { echo "$*"; }
+kept=" `+user+`" orphaned=" `+user+`"
+`+tail)
+		require.NoError(t, err, "%s: %s", goos, out)
+		require.Contains(t, out, want[0], goos)
+		require.Contains(t, out, want[1], goos)
+		require.NotContains(t, out, "NAME", goos)
+	}
+}
+
+// macOS keeps the engine's and its plugins' OS accounts: a root job cannot
+// delete a user without Full Disk Access, and a new install uses them
+// again. The script deletes no account and says so.
+func TestRemoveScriptKeepsTheMacOSAccounts(t *testing.T) {
+	t.Parallel()
+	script, err := osservice.RemoveScript("darwin")
+	require.NoError(t, err)
+	for _, never := range []string{"dscl . -delete", "sysadminctl", "dseditgroup", "delete_account"} {
+		require.NotContains(t, script, never)
+	}
+	require.Contains(t, script, "macOS keeps its hidden system accounts (_basalt and its plugins' _basalt-plugin-*): a new install uses them again.")
 }

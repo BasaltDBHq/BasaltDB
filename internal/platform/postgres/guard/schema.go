@@ -29,6 +29,13 @@ type migration struct {
 	// Breaking is the default; setting it needs the engine test that serves
 	// an agent on a guard without this version.
 	nonBreaking bool
+	// reinstall: an install below this version cannot be updated to it; it
+	// is removed and set up again. The update floor (updatableFrom) is the
+	// highest such version. It is not nonBreaking's opposite: nonBreaking
+	// says whether an engine serves an agent on a guard without the
+	// version, and an update to it keeps the data; reinstall says no update
+	// reaches it from below at all.
+	reinstall bool
 }
 
 // basalt_meta versions, in order.
@@ -54,7 +61,45 @@ const (
 	// versionEngineAddressRemoved drops the engine address with the direct
 	// transport: record_engine takes the key alone: schema/018.
 	versionEngineAddressRemoved
+	// versionRevertFilterName refuses a tables entry of a revert scope
+	// descriptor that is not one schema.table name with its own detail,
+	// NAME, naming the entry: schema/019.
+	versionRevertFilterName
+	// versionStoreNeutral writes every text a person signs, and the
+	// ledger's fields, in the store-neutral form (CONTRACT.md, Stores),
+	// and names agents agent:<name> from a record of their names. Clean
+	// state: the chain does not verify rows written before it, so an
+	// install from before reinstalls: schema/020 to 023.
+	versionStoreNeutral
+	// versionGuardTypedDetails gives apply_revert's REVERT_INVALID for a
+	// revert already applied or signed, a revoked passkey and rows changed
+	// since the preview, and NOTHING_TO_REVERT for a scope with no row to
+	// restore, a code as their detail and the sentence as their hint, and
+	// names the bad entry of a revert scope descriptor: schema/024.
+	versionGuardTypedDetails
+	// versionRefusalResources gives record_refusal the resources the
+	// refused statement names, recorded on the change and in the ledger
+	// row's detail: schema/025.
+	versionRefusalResources
+	// versionRefusalCut cuts a refusal's over-long intent, statement or
+	// reason with a marker and replaces over-long params with one, instead
+	// of raising, and gives REVERT_INVALID for a revert the role did not
+	// prepare and APPROVAL_INVALID for an approval it does not hold the
+	// codes NO_SUCH_REVERT and NO_SUCH_APPROVAL as their detail: schema/026.
+	versionRefusalCut
+	// versionRelease records, in schema_version, the BasaltDB release that
+	// wrote each version (planRelease): schema/027.
+	versionRelease
+	// versionWithdraw lets the agent withdraw its own held write, revert or
+	// plugin approval while it waits for the person, and refuses a
+	// signature of a withdrawn one: schema/028. Breaking: the engine reads
+	// the withdrawal from the agent views.
+	versionWithdraw
 )
+
+// StoreNeutralVersion is the basalt_meta version that writes store-neutral
+// texts and records agent names. Breaking: an engine needs it.
+const StoreNeutralVersion = versionStoreNeutral
 
 // EngineAddressRemovedVersion is the basalt_meta version whose
 // record_engine takes the key alone.
@@ -72,7 +117,7 @@ const PluginApprovalsVersion = versionPluginApprovals
 // versionFiles is how many schema files each version runs, in version
 // order: a new version appends its own schema files after the last and its
 // count here, and every earlier version keeps the files it has.
-var versionFiles = []int{versionGuard: guardFiles, versionInstallIDs: 1, versionPluginEvents: 1, versionPluginTrustRemoved: 1, versionPluginApprovals: 1, versionTrustPins: 1, versionSetupCodeLife: 1, versionEngineAddressRemoved: 1}
+var versionFiles = []int{versionGuard: guardFiles, versionInstallIDs: 1, versionPluginEvents: 1, versionPluginTrustRemoved: 1, versionPluginApprovals: 1, versionTrustPins: 1, versionSetupCodeLife: 1, versionEngineAddressRemoved: 1, versionRevertFilterName: 1, versionStoreNeutral: storeNeutralFiles, versionGuardTypedDetails: 1, versionRefusalResources: 1, versionRefusalCut: 1, versionRelease: 1, versionWithdraw: 1}
 
 // nonBreakingVersions are the versions an engine serves an agent without
 // (migration.nonBreaking). versionPluginEvents: without it the engine
@@ -89,13 +134,35 @@ var versionFiles = []int{versionGuard: guardFiles, versionInstallIDs: 1, version
 // versionEngineAddressRemoved: the engine reads only an engine's key and
 // revocation from agent_engines, which a guard without it has too; only
 // basalt init records an engine, after the migrations.
+// versionRevertFilterName: without it a badly formed name in a revert
+// filter is refused as SHAPE with a hint that names no entry, which the
+// engine answers as a refused scope (INVALID_ARGUMENT with that hint);
+// every tool is served as before. versionRelease: only the setup reads
+// the release column, to name the release of a guard too old to update;
+// an engine never reads it.
 var nonBreakingVersions = map[int]bool{
 	versionPluginEvents: true, versionPluginTrustRemoved: true, versionPluginApprovals: true, versionTrustPins: true, versionSetupCodeLife: true,
-	versionEngineAddressRemoved: true,
+	versionEngineAddressRemoved: true, versionRevertFilterName: true, versionRelease: true,
 }
+
+// reinstallVersions are the versions an older install is never updated to
+// (migration.reinstall): it is removed and set up again. A guard change that
+// cannot be applied over an older install sets its version here and nothing
+// else, and CHANGELOG.md names it under "Breaking for alpha installs". The
+// same release bumps config.BreakingEpoch: the setup page replaces such a
+// guard only in an INSTALL, which only an engine with no config runs.
+// versionInstallIDs: every 0.0.1 release shipped only version 1, and its
+// SQL is different from today's version 1 (schema/001, 004, 005 and 006
+// changed after it), so versions 2 and later were not written for it.
+var reinstallVersions = map[int]bool{versionInstallIDs: true}
 
 // guardFiles is how many schema files version 1 has: 001 to 011.
 const guardFiles = 11
+
+// storeNeutralFiles is how many schema files versionStoreNeutral has: 020
+// (agent names and the ledger), 021 (approvals), 022 (reverts) and 023
+// (plugin approvals).
+const storeNeutralFiles = 4
 
 // migrations lists every version in order.
 var migrations = mustSplitMigrations(schema, versionFiles)
@@ -111,13 +178,32 @@ func mustSplitMigrations(files []string, counts []int) []migration {
 		if end > len(files) {
 			panic(fmt.Sprintf("schema: version %d needs %d files, %d left", v, counts[v], len(files)-next))
 		}
-		out = append(out, migration{version: v, sql: strings.Join(files[next:end], ""), nonBreaking: nonBreakingVersions[v]})
+		out = append(out, migration{version: v, sql: strings.Join(files[next:end], ""), nonBreaking: nonBreakingVersions[v], reinstall: reinstallVersions[v]})
 		next = end
 	}
 	if next != len(files) {
 		panic(fmt.Sprintf("schema: %d files belong to no version", len(files)-next))
 	}
 	return out
+}
+
+// updatableFrom is the update floor: the lowest installed version this
+// build updates in place, the highest version marked reinstall (1 when
+// none is). A guard below it is unusable (CheckUsable), and the engine
+// tells the person to remove it and set up again instead of offering the
+// update (guardmodel.Status.BelowFloor).
+func updatableFrom() int { return floorOf(migrations) }
+
+// floorOf is the update floor of ms: the highest version marked reinstall,
+// else versionGuard.
+func floorOf(ms []migration) int {
+	floor := versionGuard
+	for _, m := range ms {
+		if m.reinstall {
+			floor = max(floor, m.version)
+		}
+	}
+	return floor
 }
 
 // LatestVersion is the basalt_meta version this build installs.

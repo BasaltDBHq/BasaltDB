@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+
+	"github.com/basaltdbhq/basaltdb/internal/lib/atomicfile"
 )
 
 const (
@@ -82,15 +84,6 @@ func (s Settings) changesOperatedBy(prev Config) bool {
 		was = operatedByPerson
 	}
 	return was != s.OperatedBy
-}
-
-// UpsertAgent adds agent a to the config at path, or replaces the agent of
-// the same name, creating the file from s when it does not exist. The file is
-// written atomically with FileMode. Only tests call it: basalt init uses
-// UpsertAgentVault, which also returns the vault it wrote.
-func UpsertAgent(path string, s Settings, a Agent) error {
-	_, err := UpsertAgentVault(path, s, a)
-	return err
 }
 
 // UpsertAgentVault is UpsertAgent, returning the vault it wrote. It holds
@@ -220,6 +213,7 @@ func UpsertedVault(path string, open func(string) (*os.File, error), s Settings,
 	if err := c.checkOrigins(); err != nil {
 		return nil, VaultWritten{}, fmt.Errorf("config %s: %w", path, err)
 	}
+	c.Breaking = BreakingEpoch
 	raw, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return nil, VaultWritten{}, err
@@ -228,7 +222,7 @@ func UpsertedVault(path string, open func(string) (*os.File, error), s Settings,
 }
 
 // ClearSetup removes agent's pending setup from the config at path, once
-// the engine found it recorded (CONTRACT.md, Setup from your laptop, On the
+// the engine found it recorded (CONTRACT.md, Setup, On the
 // engine). Only setup id is cleared: when the agent's pending setup is
 // another one (basalt init --remote made a new code meanwhile) or none,
 // the file is left as it is and cleared is false. The file is read without
@@ -261,6 +255,7 @@ func clearSetupWith(f configFile, agent, id string) (cleared bool, err error) {
 		return false, nil
 	}
 	c.Agents[i].Setup = nil
+	c.Breaking = BreakingEpoch
 	raw, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return false, err
@@ -304,6 +299,7 @@ func updateWith(f configFile, ch Change) error {
 	if err := c.check(); err != nil {
 		return fmt.Errorf("config %s: %w", f.path(), err)
 	}
+	c.Breaking = BreakingEpoch
 	raw, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
@@ -328,26 +324,7 @@ func WriteFile(path string, data []byte) error {
 	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return err
 	}
-	if fi, err := os.Lstat(path); err == nil && !fi.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file (a symlink?); refusing to write it", path)
-	}
-	tmp, err := os.CreateTemp(dir, ".basalt-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(FileMode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return atomicfile.Write(path, data, atomicfile.Options{Mode: FileMode, RefuseNonRegular: true})
 }
 
 // addUIDs is have with every uid of add it lacks, in order.
@@ -388,6 +365,7 @@ func RemoveAgents(path string, names []string) (removedFile bool, err error) {
 	if err := c.check(); err != nil {
 		return false, fmt.Errorf("config %s: %w", path, err)
 	}
+	c.Breaking = BreakingEpoch
 	raw, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return false, err

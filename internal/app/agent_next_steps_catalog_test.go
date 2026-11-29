@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"sort"
 	"testing"
 	"time"
 
@@ -26,8 +25,11 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
+	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
+	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/ledger"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
@@ -77,12 +79,12 @@ type catalogReverts struct {
 	by    uuid.UUID
 }
 
-func (r catalogReverts) PreviewRevert(context.Context, action.Scope, string, int) (action.PreviewPage, error) {
-	out := action.PreviewPage{Lines: len(r.lines), AllAlreadyReverted: true, CursorFound: true}
+func (r catalogReverts) PreviewRevert(context.Context, revertstore.Scope, string, int) (revertstore.PreviewPage, error) {
+	out := revertstore.PreviewPage{Lines: len(r.lines), AllAlreadyReverted: true, CursorFound: true}
 	for _, text := range r.lines {
 		l, err := revert.ParseLine(text)
 		if err != nil {
-			return action.PreviewPage{}, err
+			return revertstore.PreviewPage{}, err
 		}
 		if l.Action == revert.ActionRestore {
 			out.Restore++
@@ -92,7 +94,7 @@ func (r catalogReverts) PreviewRevert(context.Context, action.Scope, string, int
 	return out, nil
 }
 
-func (r catalogReverts) RevertedBy(context.Context, action.Scope) (uuid.UUID, error) {
+func (r catalogReverts) RevertedBy(context.Context, revertstore.Scope) (uuid.UUID, error) {
 	return r.by, nil
 }
 
@@ -193,6 +195,14 @@ func catalogCases() map[string]catalogCase {
 		stepcatalogtest.CaseKey("APPROVAL_INVALID", "NOT_SIGNED", ""):      {"write", withApproval(writeArgs0), approvalLink(guidance.ReasonNotSigned)},
 		stepcatalogtest.CaseKey("APPROVAL_INVALID", "BAD_SIGNATURE", ""):   {"write", withApproval(writeArgs0), approvalLink(guidance.ReasonBadSignature)},
 		stepcatalogtest.CaseKey("APPROVAL_INVALID", "PASSKEY_REVOKED", ""): {"write", withApproval(writeArgs0), approvalLink(guidance.ReasonPasskeyRevoked)},
+		stepcatalogtest.CaseKey("APPROVAL_INVALID", "WITHDRAWN", ""): {"write", withApproval(writeArgs0), asToolError(&toolresult.ToolError{
+			Code: guidance.CodeApprovalInvalid, Reason: guidance.ReasonWithdrawn, Message: "approval withdrawn",
+			PersonMessage: guidance.WithdrawnMessage("the person changed their mind"),
+		})},
+		stepcatalogtest.CaseKey("REVERT_INVALID", "WITHDRAWN", ""): {"revert_page", nil, asToolError(&toolresult.ToolError{
+			Code: guidance.CodeRevertInvalid, Reason: guidance.ReasonWithdrawn, Message: "revert withdrawn",
+			PersonMessage: guidance.WithdrawnMessage("the person changed their mind"),
+		})},
 
 		stepcatalogtest.CaseKey("PERMISSION_DENIED", "", ""): {"query", queryArgs0, pgFail("42501", "permission denied for table events", "")},
 
@@ -216,23 +226,23 @@ func catalogCases() map[string]catalogCase {
 			}),
 		},
 
-		stepcatalogtest.CaseKey("SQL_ERROR", "", ""):            {"write", writeArgs0, pgFail("42703", `column "x" does not exist`, "")},
-		stepcatalogtest.CaseKey("SQL_ERROR", "NO_ROWS_NOW", ""): {"write", writeArgs0, asToolError(&toolresult.ToolError{Code: guidance.CodeSQLError, Reason: guidance.ReasonNoRowsNow, Message: "changes no rows now"})},
-		stepcatalogtest.CaseKey("INVALID_ARGUMENT", "", ""):     {"write", writeArgs0, plain(&guidance.ArgumentError{Message: "invalid arguments"})},
+		stepcatalogtest.CaseKey("STORE_ERROR", "", ""):            {"write", writeArgs0, pgFail("42703", `column "x" does not exist`, "")},
+		stepcatalogtest.CaseKey("STORE_ERROR", "NO_ROWS_NOW", ""): {"write", writeArgs0, asToolError(&toolresult.ToolError{Code: guidance.CodeStoreError, Reason: guidance.ReasonNoRowsNow, Message: "changes no rows now"})},
+		stepcatalogtest.CaseKey("INVALID_ARGUMENT", "", ""):       {"write", writeArgs0, plain(&guidance.ArgumentError{Message: "invalid arguments"})},
 		stepcatalogtest.CaseKey("INVALID_ARGUMENT", "STALE_CURSOR", ""): {
 			"run_history",
 			map[string]any{"runId": caseRunID, "cursor": "x"},
-			plain(fmt.Errorf("%w: %w", ledger.ErrInvalidParams, errors.New("invalid cursor: missing id"))),
+			plain(fmt.Errorf("%w: %w: missing id", ledger.ErrInvalidParams, pagination.ErrStaleCursor)),
 		},
 
 		stepcatalogtest.CaseKey("INVALID_ARGUMENT", "SCOPE_FILTER", ""): {
 			"preview_revert",
-			map[string]any{"runId": caseRunID, "tables": []any{"public.ghost"}},
-			plain(&guidance.ArgumentError{Reason: guidance.ReasonScopeFilter, Message: "the revert filter names work that is not yours, nothing was prepared: public.ghost has no change of yours in this scope. runs lists only your own runs in the task, and tables only tables you wrote in this scope; run_history shows them"}),
+			map[string]any{"runId": caseRunID, "resources": []any{"public.ghost"}},
+			plain(&guidance.ArgumentError{Reason: guidance.ReasonScopeFilter, Message: "the revert filter names work that is not yours, nothing was prepared: public.ghost has no change of yours in this scope. runs lists only your own runs in the task, and resources only resources you wrote in this scope; run_history shows them"}),
 		},
 		stepcatalogtest.CaseKey("INVALID_ARGUMENT", "SCOPE_FILTER_CAP", ""): {
 			"request_revert",
-			map[string]any{"taskId": caseRunID, "intent": "Undo", "tables": []any{"public.leads"}},
+			map[string]any{"taskId": caseRunID, "intent": "Undo", "resources": []any{"public.leads"}},
 			plainFunc(revertsvc.ScopeFilterCapped),
 		},
 		stepcatalogtest.CaseKey("INVALID_ARGUMENT", "ADMIN_CREDENTIAL", ""): {"query", queryArgs0, plain(mcpserver.AdminCredentialError())},
@@ -293,7 +303,7 @@ func TestEveryCatalogErrorHasACase(t *testing.T) {
 			stale = append(stale, k)
 		}
 	}
-	sort.Strings(stale)
+	slices.Sort(stale)
 	require.Empty(t, stale, "cases without a catalog entry")
 }
 
@@ -307,7 +317,7 @@ func serviceFor(t *testing.T, goos, configPath string, opts ...func(*Deps)) *Ser
 // operatedService is serviceFor on an engine whose operatedBy is operatedBy.
 func operatedService(t *testing.T, goos, configPath, operatedBy string, opts ...func(*Deps)) *Service {
 	t.Helper()
-	cmds, err := newCommands("bot", configPath, goos, testManager())
+	cmds, err := newCommands("bot", configPath, goos, osservice.Manager())
 	require.NoError(t, err)
 	d := deps()
 	d.Core.Commands = cmds
@@ -423,6 +433,26 @@ func TestPermissionDeniedHandsTheGrantToTheSetupPage(t *testing.T) {
 		require.Equal(t, toolresult.ActorAgent, last.Actor, message)
 		require.Equal(t, "basalt init --agent bot", last.Command, message)
 		require.Contains(t, te.PersonMessage, "read access to "+table, message)
+		require.NotContains(t, te.PersonMessage, "basalt ", "the person runs no command")
+		stepcatalogtest.RequirePersonMessage(t, te.PersonMessage, te.Links)
+	}
+}
+
+// A write that row-level security refuses is PERMISSION_DENIED with the
+// row-level security guidance: it names the table and the question, not a
+// missing grant, and hands the answer to the same setup page.
+func TestRowLevelSecurityRefusalGivesTheRLSGuidance(t *testing.T) {
+	t.Parallel()
+	s := serviceFor(t, "linux", "")
+	for _, message := range []string{
+		`new row violates row-level security policy for table "leads"`,
+		`new row violates row-level security policy (USING expression) for table "leads"`,
+	} {
+		te := s.Failure("write", writeArgs0, store.MapError(&pgconn.PgError{Code: "42501", Message: message}))
+		require.Equal(t, guidance.CodePermissionDenied, te.Code, message)
+		last := te.NextSteps[len(te.NextSteps)-1]
+		require.Equal(t, "basalt init --agent bot", last.Command, message)
+		require.Contains(t, te.PersonMessage, "Row-level security blocks the agent from writing to leads", message)
 		require.NotContains(t, te.PersonMessage, "basalt ", "the person runs no command")
 		stepcatalogtest.RequirePersonMessage(t, te.PersonMessage, te.Links)
 	}

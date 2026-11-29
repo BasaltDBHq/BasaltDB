@@ -3,7 +3,6 @@ package revert
 import (
 	"context"
 	"crypto/rand"
-	"errors"
 	"log/slog"
 	"runtime"
 	"testing"
@@ -13,14 +12,15 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	linksvc "github.com/basaltdbhq/basaltdb/internal/links"
-	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
+	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/ledger"
-	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgerrors"
 	"github.com/basaltdbhq/basaltdb/internal/platform/vault"
 )
 
@@ -28,6 +28,7 @@ import (
 // case's own core and deps, and the delivery use case it sits on.
 type settings struct {
 	core     Core
+	store    Store
 	deps     Deps
 	links    linksvc.Core
 	delivery linksvc.Deps
@@ -45,7 +46,7 @@ func pagesOrigin(origin string) option { return func(s *settings) { s.links.Page
 func linkBudget(n int) option { return func(s *settings) { s.core.LinkBudget = n } }
 
 // withStore binds the revert store.
-func withStore(st Store) option { return func(s *settings) { s.deps.Store = st } }
+func withStore(st Store) option { return func(s *settings) { s.store = st } }
 
 // withRuns binds the finder of the agent's runs.
 func withRuns(r RunFinder) option { return func(s *settings) { s.runs = r } }
@@ -73,21 +74,6 @@ func withOperatedBy(by string) option {
 	}
 }
 
-// testErrors is the error map the app fills with the adapters' errors.
-func testErrors() guidance.ErrorMap {
-	return guidance.ErrorMap{
-		InvalidParams: ledger.ErrInvalidParams,
-		InvalidIntent: guard.ErrInvalidIntent,
-		RowTooLarge: func(err error) (string, bool) {
-			var rl *resultsize.RowTooLargeError
-			if errors.As(err, &rl) {
-				return rl.Error(), true
-			}
-			return "", false
-		},
-	}
-}
-
 // newService builds the revert use case on a real delivery use case, with
 // the settings a test sets after goos and configPath (the platform default
 // config when configPath is empty).
@@ -96,11 +82,11 @@ func newService(t *testing.T, goos, configPath string, opts ...option) *Service 
 	if goos == "" {
 		goos = runtime.GOOS
 	}
-	cmds := guidance.NewCommands("bot", configPath, config.DefaultPath(goos), goos, testManager())
+	cmds := guidance.NewCommands("bot", configPath, config.DefaultPath(goos), goos, osservice.Manager())
 	st := settings{
-		core: Core{Name: "bot", Log: slog.New(slog.DiscardHandler), Now: time.Now, Commands: cmds, Errors: testErrors()},
+		core:  Core{Name: "bot", Log: slog.New(slog.DiscardHandler), Now: time.Now, Commands: cmds, Errors: pgerrors.Map()},
+		store: struct{ Store }{},
 		deps: Deps{
-			Store: struct{ Store }{}, ErrNotFound: ledger.ErrRevertNotFound,
 			AfterAnswer: vault.AfterAnswer, RotateSession: vault.RotateSession,
 		},
 		runs: foundRuns{},
@@ -120,7 +106,14 @@ func newService(t *testing.T, goos, configPath string, opts ...option) *Service 
 		return st.core.Errors.ToolError(err)
 	}
 	delivery := linksvc.New(st.links, &st.delivery, noApprovals{}, failure)
-	return New(st.core, &st.deps, st.runs, delivery, describing{st.timeout}, admitted{})
+	return New(st.core, storeSet(st.store), &st.deps, st.runs, delivery, describing{st.timeout}, admitted{})
+}
+
+// storeSet is the store set over st, as the wiring builds it.
+func storeSet(st Store) StoreSet {
+	return StoreSet{
+		Limits: Limits{Prepare: guardmodel.MCPPrepareTimeout}, Records: st, Undo: st, Proofs: st,
+	}
 }
 
 // noApprovals is the approvals the delivery use case reads: none.

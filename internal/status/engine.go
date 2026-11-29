@@ -34,9 +34,17 @@ func EngineDownStatusAfterStart(host EngineHost, name string, cmds guidance.Comm
 		cmds = cmds.OperatedBy(cfg.OperatedBy)
 	}
 	ps := guidance.Problems{Cmds: cmds}
+	if host.ConfigDirGone != nil && host.ConfigDirGone(configPath) {
+		// No engine and no config on the disk now: the removal took it all.
+		// Read at each call, so a shim that started while the config
+		// existed (cfg) answers REMOVED too.
+		ps.Add(problemRemoved, "BasaltDB is removed from this computer: no engine answers and its config folder is gone",
+			func(b *guidance.Steps) string { return guidance.RemovedSteps(b, cmds) })
+		return finish(r, ps)
+	}
 	msg := "the engine does not answer, so no tool but status works"
-	if config.IsOldCredentialFile(cfgErr) {
-		// The engine cannot start on this config: say what to edit.
+	if config.IsBreaking(cfgErr) {
+		// The engine cannot start on this config: say what fixes it.
 		msg += "; engine.json: " + cfgErr.Error()
 	}
 	if startFailure != "" {
@@ -62,12 +70,7 @@ func EngineDownStatusAfterStart(host EngineHost, name string, cmds guidance.Comm
 			setup.AddProblem(&ps)
 		}
 	}
-	list, err := ps.Sorted()
-	if err != nil {
-		return guidance.StatusReport{}, err
-	}
-	r.Problems, r.Ready = list, Ready(list)
-	return r, nil
+	return finish(r, ps)
 }
 
 // engineRecordStatus reads this engine's record for status and adds its
@@ -110,7 +113,7 @@ func engineRevokedSteps(b *guidance.Steps) string {
 // StartedByEnum is the status enum of a --started-by value ("" for none).
 func StartedByEnum(v string) string {
 	switch v {
-	case "hand", "mcp", "crash":
+	case "hand", "mcp", "crash", "service":
 		return strings.ToUpper(v)
 	}
 	return ""
@@ -128,10 +131,12 @@ func EngineGaveUpMessage(host EngineHost, stop guidance.LastStop, configPath str
 
 // EngineHost is what the status of an engine that is down reads from the
 // host: the guard version this build installs, why the supervisor gave up
-// (last-stop.json in the state directory), and when it tries the engine
-// again after that.
+// (last-stop.json in the state directory), when it tries the engine again
+// after that, and whether the config's folder is gone (a removal; nil
+// reads as no).
 type EngineHost struct {
 	LatestGuardVersion func() int
 	ReadLastStop       func(stateDir string) (guidance.LastStop, bool)
 	StartHoldOffUntil  func(stop guidance.LastStop, configPath string, now time.Time) (time.Time, bool)
+	ConfigDirGone      func(configPath string) bool
 }

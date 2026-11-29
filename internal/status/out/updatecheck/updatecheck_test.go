@@ -10,34 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-)
 
-func TestCompare(t *testing.T) {
-	order := []string{"0.0.1-alpha.1", "0.0.1-alpha.2", "0.0.1-alpha.10", "0.0.1-beta", "0.0.1", "0.0.2", "0.1.0", "1.0.0"}
-	for i := range order {
-		for j := range order {
-			a, _ := parseVersion(order[i])
-			b, _ := parseVersion(order[j])
-			want := 0
-			if i < j {
-				want = -1
-			} else if i > j {
-				want = 1
-			}
-			if got := a.compare(b); got != want {
-				t.Errorf("%s vs %s = %d, want %d", order[i], order[j], got, want)
-			}
-		}
-	}
-	for _, bad := range []string{"", "1.2", "dev", "1.2.x", "1.2.3-", "v1.2.3.4"} {
-		if _, ok := parseVersion(bad); ok {
-			t.Errorf("parseVersion(%q) accepted", bad)
-		}
-	}
-	if v, ok := parseVersion("v1.2.3+build5"); !ok || v.core != [3]uint64{1, 2, 3} {
-		t.Errorf("v1.2.3+build5 = %v %v", v, ok)
-	}
-}
+	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
+)
 
 func TestNotice(t *testing.T) {
 	rels := []Release{
@@ -247,14 +222,14 @@ func TestAFlaggedPreReleaseIsNotOfferedToAStableBuild(t *testing.T) {
 	}
 }
 
-func TestParseVersionRefusesOddPreReleaseIdentifiers(t *testing.T) {
+func TestParseVersionPreReleaseIdentifiers(t *testing.T) {
 	for _, s := range []string{"1.2.3-alpha.2", "1.2.3-rc-1", "v1.2.3-0.3.7"} {
-		if _, ok := parseVersion(s); !ok {
+		if _, ok := buildinfo.ParseVersion(s); !ok {
 			t.Errorf("%q refused", s)
 		}
 	}
 	for _, s := range []string{"1.2.3-al pha", "1.2.3-a_b", "1.2.3-é", "1.2.3-a..b", "1.2.3-a.", "1.2.3-"} {
-		if _, ok := parseVersion(s); ok {
+		if _, ok := buildinfo.ParseVersion(s); ok {
 			t.Errorf("%q accepted", s)
 		}
 	}
@@ -277,15 +252,34 @@ func TestHomebrewFollowsSymlinks(t *testing.T) {
 	if !homebrew(link) {
 		t.Error("a symlink into a Cellar is not seen")
 	}
+	// The cask installs into a Caskroom, /usr/local/Caskroom on an Intel Mac.
+	if !homebrew("/usr/local/Caskroom/basaltdb/0.1.0/basalt") {
+		t.Error("a Caskroom binary is not seen")
+	}
 	if homebrew(filepath.Join(dir, "other")) {
 		t.Error("a plain path counted as Homebrew")
 	}
 }
 
-func TestAgentMessageSaysToRestartTheEngine(t *testing.T) {
+// After the upgrade the agent runs basalt init, which moves the engine
+// service onto the new binary; it never hands the person a root command.
+func TestAgentMessageSaysToRunBasaltInit(t *testing.T) {
 	n := Notice{Current: "0.0.1", Latest: "0.0.2", URL: "u"}
 	for _, exe := range []string{"/opt/homebrew/bin/basalt", "/usr/local/bin/basalt"} {
-		if got := n.AgentMessage(exe); !strings.Contains(got, "restart the engine") {
+		got := n.AgentMessage(exe)
+		if !strings.Contains(got, "you run basalt init so the engine runs the new binary") || strings.Contains(got, "sudo") {
+			t.Errorf("%s: %q", exe, got)
+		}
+	}
+}
+
+// The engine service runs its own copy, which does not say how basalt was
+// installed: its message names both ways, then basalt init.
+func TestAgentMessageFromTheServiceCopyNamesBothWays(t *testing.T) {
+	n := Notice{Current: "0.0.1", Latest: "0.0.2", URL: "u"}
+	for _, exe := range []string{"/usr/local/libexec/basalt", "/usr/libexec/basalt"} {
+		want := "They upgrade the way they installed it: brew upgrade basaltdbhq/tap/basaltdb if it came from Homebrew, otherwise the new release at u, then you run basalt init so the engine runs the new binary (with the engine service, it asks for their password once)."
+		if got := n.AgentMessage(exe); !strings.Contains(got, want) {
 			t.Errorf("%s: %q", exe, got)
 		}
 	}

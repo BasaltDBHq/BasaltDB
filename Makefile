@@ -26,6 +26,10 @@ lint: deps ## Run golangci-lint (includes formatters check and a config check)
 vet: ## go vet
 	@go vet ./...
 
+.PHONY: deadcode
+deadcode: bin/deadcode ## Fail on dead code not in scripts/deadcode-allowlist.txt, and on entries there that are no longer dead (linux and darwin)
+	@sh scripts/deadcode.sh $(CURDIR)/bin/deadcode
+
 .PHONY: test
 test: bin/gotestsum portal-build ## Race tests (gotestsum; builds dist/portal first so TestPortalBuildMatchesEmbed never skips)
 	@$(GOTESTSUM) --format pkgname-and-test-fails --hide-summary=skipped -- -race -count=1 -timeout 15m $(PKG)
@@ -37,11 +41,13 @@ GO_VERSION := $(shell awk '/^toolchain go/{sub(/^go/,"",$$2); print $$2; f=1} /^
 # make ci still runs all of them through the test target.
 SHARD ?= rest
 SHARD_JSON ?=
+# Per package binary timeout of go test; CI passes 6m so a stuck test fails fast.
+SHARD_TIMEOUT ?= 15m
 
 .PHONY: test-shard
 test-shard: bin/gotestsum portal-build ## Race tests for one shard: make test-shard SHARD=1 (or rest)
 	@pkgs=$$(sh scripts/test-packages.sh $(SHARD)) && \
-	$(GOTESTSUM) $(if $(SHARD_JSON),--jsonfile $(SHARD_JSON)) --format pkgname-and-test-fails --hide-summary=skipped -- -race -count=1 -timeout 15m $$pkgs
+	$(GOTESTSUM) $(if $(SHARD_JSON),--jsonfile $(SHARD_JSON)) --format pkgname-and-test-fails --hide-summary=skipped -- -race -count=1 -timeout $(SHARD_TIMEOUT) $$pkgs
 
 .PHONY: shard-check
 shard-check: ## Every Go package is in exactly one CI test shard
@@ -65,7 +71,7 @@ test-systemd: ## A plugin under its systemd unit, isolation checked live (throwa
 
 .PHONY: check-provider-roots
 check-provider-roots: ## Download each built-in trust profile's source (one per roots file) and compare with the file's pinned SHA-256 (needs the network; not in CI)
-	@go test -tags providerroots -run '^TestProviderRootsCurrent$$' -count=1 -v ./pkg/trustprofile/
+	@go test -tags providerroots -run '^TestProviderRootsCurrent$$' -count=1 -v ./internal/core/trustprofile/
 
 .PHONY: test-cover
 test-cover: bin/gotestsum ## Tests with coverage.out
@@ -104,9 +110,11 @@ install-sh-check: ## POSIX syntax, default repo, and archive names for install.s
 	@sh -n scripts/require-v-tag.sh
 	@sh -n scripts/release-notes.sh
 	@sh -n scripts/rc-gate.sh
+	@sh -n scripts/baseline-shrink.sh
 	@sh scripts/release-kind_test.sh
 	@sh scripts/release-notes_test.sh
 	@sh scripts/rc-gate_test.sh
+	@sh scripts/baseline-shrink_test.sh
 	@test "$$(grep -Fc 'GORELEASER_CURRENT_TAG: $${{ github.ref_name }}' .github/workflows/release.yml)" -eq 2
 	@grep -Fq 'tags: ["v*"]' .github/workflows/release.yml
 	@if grep -E '^[[:space:]]*(branches|workflow_dispatch):' .github/workflows/release.yml; then echo 'release.yml must not trigger on branches or workflow_dispatch' >&2; exit 1; fi
@@ -166,7 +174,7 @@ PORTAL_DIR ?= dist/portal
 portal-build: ## Copy only the served portal files to dist/portal (Cloudflare Pages output)
 	@rm -rf "$(PORTAL_DIR)"
 	@mkdir -p "$(PORTAL_DIR)/lib" "$(PORTAL_DIR)/fonts"
-	@for d in approve revert plugin register connect setup; do mkdir -p "$(PORTAL_DIR)/$$d" && cp "web/$$d/index.html" "$(PORTAL_DIR)/$$d/index.html" || exit 1; done
+	@for d in approve revert plugin register connect setup home; do mkdir -p "$(PORTAL_DIR)/$$d" && cp "web/$$d/index.html" "$(PORTAL_DIR)/$$d/index.html" || exit 1; done
 	@for f in web/lib/*.js; do cp "$$f" "$(PORTAL_DIR)/lib/" || exit 1; done
 	@cp web/fonts/*.woff2 web/fonts/OFL.txt "$(PORTAL_DIR)/fonts/"
 	@cp web/index.html web/404.html web/style.css web/_headers web/_redirects web/_routes.json "$(PORTAL_DIR)/"
@@ -177,4 +185,4 @@ portal-verify: ## Compare the hosted portal with the pages this build embeds and
 	@go run ./scripts/portal-verify --manifest web/portal.sha256
 
 .PHONY: ci
-ci: lint vet shard-check install-sh-check npm-check web-check portal-build test ## Same steps as the GitHub check job
+ci: lint vet deadcode shard-check install-sh-check npm-check web-check portal-build test ## Local subset of the GitHub check job, which also runs the tests against Postgres, the secret scan and the container, systemd and macOS jobs

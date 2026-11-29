@@ -10,10 +10,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
-	"github.com/basaltdbhq/basaltdb/internal/lib/pgquerier"
+	"github.com/basaltdbhq/basaltdb/internal/core/piistore"
 	"github.com/basaltdbhq/basaltdb/internal/pii"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgpii"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgquerier"
 )
 
 // want is a column's expected suggestion.
@@ -112,7 +114,7 @@ func fixtureDB(t *testing.T) *guardtest.DB {
 }
 
 // suggestAll runs the classify pipeline as basalt classify does.
-func suggestAll(t *testing.T, d *guardtest.DB, opts pii.Options, keep bool) []pii.Result {
+func suggestAll(t *testing.T, d *guardtest.DB, opts pii.Options) []pii.Result {
 	t.Helper()
 	ctx := context.Background()
 	var st guardmodel.ClassificationState
@@ -121,21 +123,14 @@ func suggestAll(t *testing.T, d *guardtest.DB, opts pii.Options, keep bool) []pi
 		st, err = guard.ReadClassification(ctx, tx, d.Names)
 		return err
 	}))
-	keys, err := pii.KeyColumns(ctx, pgquerier.Neutralize(d.Admin))
-	require.NoError(t, err)
-	bases, err := pii.BaseTypes(ctx, pgquerier.Neutralize(d.Admin))
-	require.NoError(t, err)
-	cols := make([]pii.Column, 0, len(st.Readable))
+	listed := make([]piistore.Column, 0, len(st.Readable))
 	for _, r := range st.Readable {
-		ref := pii.KeyRef{TableOID: r.TableOID, Attnum: r.Attnum}
-		cols = append(cols, pii.Column{
-			Schema: r.Schema, Table: r.Table, Name: r.Column, DataType: r.DataType,
-			Key: keys[ref].Key, Generated: keys[ref].Generated, BaseType: bases[ref],
-		})
+		listed = append(listed, piistore.Column{Namespace: r.Schema, Resource: r.Table, Name: r.Column, DataType: r.DataType})
 	}
-	sampler := pii.Sampler{ReadOnly: pgquerier.ReadOnlyTx(d.Admin), Timeout: 5 * time.Second}
-	results, err := pii.SuggestAll(ctx, cols, sampler.Sample, opts,
-		func(pii.Column, pii.Suggestion) bool { return keep })
+	cols, err := pgpii.Columns(ctx, pgquerier.Neutralize(d.Admin), listed)
+	require.NoError(t, err)
+	sampler := pgpii.Sampler{ReadOnly: pgquerier.ReadOnlyTx(d.Admin), Timeout: 5 * time.Second}
+	results, err := pii.SuggestAll(ctx, cols, sampler.Sample, opts)
 	require.NoError(t, err)
 	return results
 }
@@ -143,7 +138,7 @@ func suggestAll(t *testing.T, d *guardtest.DB, opts pii.Options, keep bool) []pi
 func TestFixtureSchemaSuggestions(t *testing.T) {
 	t.Parallel()
 	d := fixtureDB(t)
-	results := suggestAll(t, d, pii.Options{}, false)
+	results := suggestAll(t, d, pii.Options{})
 	got := map[string]want{}
 	for _, r := range results {
 		s := r.Suggestion
@@ -172,67 +167,11 @@ func reasonOf(results []pii.Result, name string) string {
 func TestFixtureSchemaFixedPhoneRegion(t *testing.T) {
 	t.Parallel()
 	d := fixtureDB(t)
-	for _, r := range suggestAll(t, d, pii.Options{PhoneRegion: "ID"}, false) {
+	for _, r := range suggestAll(t, d, pii.Options{PhoneRegion: "ID"}) {
 		if r.Suggestion.EntityType == guardmodel.EntityPhone {
 			require.Equal(t, "ID", r.Suggestion.PhoneRegion, r.Column.FullName())
 		}
 	}
-}
-
-func TestFixtureSchemaRoundTrip(t *testing.T) {
-	t.Parallel()
-	d := fixtureDB(t)
-	results := suggestAll(t, d, pii.Options{}, true)
-	checks, err := pii.Check(results, func(r pii.Result) (pii.CheckTarget, bool) {
-		s := r.Suggestion
-		return pii.CheckTarget{EntityType: s.EntityType, PhoneRegion: s.PhoneRegion}, s.Class == guardmodel.ClassIdentifier
-	})
-	require.NoError(t, err)
-	for name, w := range fixtureWant {
-		ck, ok := checks[name]
-		require.Equal(t, w.class == guardmodel.ClassIdentifier, ok, name)
-		if !ok || name == "public.customers.dob" || name == "public.bad_cast.n" {
-			continue
-		}
-		require.Positive(t, ck.Sampled, name)
-		require.Zero(t, ck.RoundTripFailures, name)
-	}
-}
-
-func TestSampleTimesOutAndIsReviewed(t *testing.T) {
-	t.Parallel()
-	d := guardtest.New(t)
-	d.Exec(t, `CREATE VIEW public.slow AS SELECT pg_sleep(2)::text || 'x' AS v FROM generate_series(1, 3)`)
-	ctx := context.Background()
-	s, err := pii.Sampler{ReadOnly: pgquerier.ReadOnlyTx(d.Admin), Timeout: 50 * time.Millisecond}.Sample(ctx,
-		pii.Column{Schema: "public", Table: "slow", Name: "v", DataType: "text"})
-	require.NoError(t, err)
-	require.Equal(t, pii.UnavailableTimeout, s.Unavailable)
-	require.Empty(t, s.Values)
-	got := pii.Suggest(pii.Column{Schema: "public", Table: "slow", Name: "v", DataType: "text"}, s, pii.Options{})
-	require.Equal(t, pii.Suggestion{
-		Class: guardmodel.ClassIdentifier, EntityType: guardmodel.EntityOther, NeedsReview: true,
-		Reason: "SAMPLE:timed out",
-	}, got)
-}
-
-// TestSampleErrorKeepsOnlyTheSQLState: an error that would quote a value
-// (invalid input syntax for type integer: "Blue Widget") leaves the column
-// for review with its SQLSTATE only.
-func TestSampleErrorKeepsOnlyTheSQLState(t *testing.T) {
-	t.Parallel()
-	d := guardtest.New(t)
-	d.Exec(t, `CREATE TABLE public.items (id bigint, label text);
-		INSERT INTO public.items VALUES (1, 'Blue Widget');
-		CREATE VIEW public.bad AS SELECT label::integer AS n FROM public.items`)
-	col := pii.Column{Schema: "public", Table: "bad", Name: "n", DataType: "integer"}
-	s, err := pii.Sampler{ReadOnly: pgquerier.ReadOnlyTx(d.Admin), Timeout: 5 * time.Second}.Sample(context.Background(), col)
-	require.NoError(t, err)
-	require.Equal(t, pii.Sample{Unavailable: "error 22P02"}, s)
-	require.Equal(t, pii.Suggestion{
-		Class: guardmodel.ClassIdentifier, EntityType: guardmodel.EntityOther, NeedsReview: true,
-		Reason: "SAMPLE:error 22P02",
-	}, pii.Suggest(col, s, pii.Options{}))
 }
 
 // TestDomainsAreJudgedByTheirBaseType: a domain over citext, and a domain
@@ -241,37 +180,11 @@ func TestDomainsAreJudgedByTheirBaseType(t *testing.T) {
 	t.Parallel()
 	d := fixtureDB(t)
 	got := map[string]pii.Result{}
-	for _, r := range suggestAll(t, d, pii.Options{}, false) {
+	for _, r := range suggestAll(t, d, pii.Options{}) {
 		got[r.Column.FullName()] = r
 	}
 	require.Equal(t, "public.email_address", got["public.leads.primary_ref"].Column.DataType)
-	require.Equal(t, "citext", got["public.leads.primary_ref"].Column.BaseType)
-	require.Equal(t, "text", got["public.leads.alt_line"].Column.BaseType)
+	require.Equal(t, piistore.KindText, got["public.leads.primary_ref"].Column.Kind)
+	require.Equal(t, piistore.KindText, got["public.leads.alt_line"].Column.Kind)
 	require.Equal(t, guardmodel.EntityEmail, got["public.leads.primary_ref"].Suggestion.EntityType)
-}
-
-func TestSampleIsBounded(t *testing.T) {
-	t.Parallel()
-	d := guardtest.New(t)
-	d.Exec(t, `CREATE TABLE public.big (v text); INSERT INTO public.big SELECT repeat('x', 5000) FROM generate_series(1, 1500)`)
-	s, err := pii.Sampler{ReadOnly: pgquerier.ReadOnlyTx(d.Admin), Timeout: 5 * time.Second}.Sample(context.Background(),
-		pii.Column{Schema: "public", Table: "big", Name: "v", DataType: "text"})
-	require.NoError(t, err)
-	require.Len(t, s.Values, pii.SampleRows)
-	for _, v := range s.Values {
-		require.LessOrEqual(t, len(v), 1024)
-	}
-}
-
-func TestSampleCutsEachValueToMaxChars(t *testing.T) {
-	t.Parallel()
-	d := guardtest.New(t)
-	d.Exec(t, `CREATE TABLE public.wide (v text); INSERT INTO public.wide SELECT repeat('é', 5000) FROM generate_series(1, 5)`)
-	s, err := pii.Sampler{ReadOnly: pgquerier.ReadOnlyTx(d.Admin), Timeout: 5 * time.Second, MaxChars: 256}.Sample(context.Background(),
-		pii.Column{Schema: "public", Table: "wide", Name: "v", DataType: "text"})
-	require.NoError(t, err)
-	require.Len(t, s.Values, 5)
-	for _, v := range s.Values {
-		require.Equal(t, 256, len([]rune(v)), "characters, not bytes")
-	}
 }

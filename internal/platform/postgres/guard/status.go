@@ -7,6 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
 )
 
 // Migrations lists every version this build installs, in order. Each one
@@ -83,13 +84,14 @@ func judge(installed []int, migs []guardmodel.Migration) guardmodel.Status {
 		}
 		st.MissingNonBreaking = append(st.MissingNonBreaking, m.Version)
 	}
+	st.BelowFloor = st.Installed > 0 && st.Installed < updatableFrom()
 	st.State = stateOf(st)
 	return st
 }
 
 func stateOf(st guardmodel.Status) string {
 	switch {
-	case len(st.MissingBreaking) > 0:
+	case st.BelowFloor, len(st.MissingBreaking) > 0:
 		return guardmodel.GuardOutdated
 	case len(st.MissingNonBreaking) > 0:
 		return guardmodel.GuardUpgradeAvailable
@@ -105,7 +107,7 @@ func installedVersions(ctx context.Context, q Querier, readable bool) ([]int, er
 	if !readable {
 		return nil, nil
 	}
-	sql, args, err := psql.Select("version").From("basalt_meta.schema_version").OrderBy("version").ToSql()
+	sql, args, err := sqlport.Builder.Select("version").From("basalt_meta.schema_version").OrderBy("version").ToSql()
 	if err != nil {
 		return nil, err
 	}

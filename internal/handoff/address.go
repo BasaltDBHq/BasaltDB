@@ -1,5 +1,5 @@
 // Package handoff is the engine's side of the address hand-off of a
-// connect-only setup code (CONTRACT.md, Setup from your laptop, The engine
+// connect-only setup code (CONTRACT.md, Setup, The engine
 // and a connect-only code; Connect, The address hand-off). The engine
 // collects the address of the database the person's setup ran in from the
 // connect service, checks it itself, probes it with a login bound to fail,
@@ -10,39 +10,11 @@ package handoff
 import (
 	"context"
 	"errors"
-	"fmt"
-	"net"
 	"net/netip"
+	"slices"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 )
-
-// Resolver looks up a host name. *net.Resolver's LookupNetIP is one.
-type Resolver interface {
-	LookupNetIP(ctx context.Context, network, host string) ([]netip.Addr, error)
-}
-
-// SystemResolver resolves with the system's DNS. It asks for A and AAAA
-// records separately, so an A record is an IPv4 address.
-type SystemResolver struct{ R *net.Resolver }
-
-// LookupNetIP returns the A addresses and then the AAAA addresses of host.
-func (s SystemResolver) LookupNetIP(ctx context.Context, _, host string) ([]netip.Addr, error) {
-	r := s.R
-	if r == nil {
-		r = net.DefaultResolver
-	}
-	v4, err4 := r.LookupNetIP(ctx, "ip4", host)
-	v6, err6 := r.LookupNetIP(ctx, "ip6", host)
-	if err4 != nil && err6 != nil {
-		return nil, fmt.Errorf("resolve the database's host: %w", errors.Join(err4, err6))
-	}
-	out := make([]netip.Addr, 0, len(v4)+len(v6))
-	for _, a := range v4 {
-		out = append(out, a.Unmap())
-	}
-	return append(out, v6...), nil
-}
 
 // refusedPrefixes are the ranges the engine never connects a collected
 // address to, IPv4 and IPv6: the connect service's own (CONTRACT.md,
@@ -114,14 +86,17 @@ func Allowed(a netip.Addr) bool {
 	return true
 }
 
+// RefusedPrefixes is a copy of the ranges Allowed refuses.
+func RefusedPrefixes() []netip.Prefix { return slices.Clone(refusedPrefixes) }
+
 // errUnresolved is a host that resolves to nothing: the database cannot be
 // reached from the bot's machine.
 var errUnresolved = errors.New("the database's host does not resolve")
 
-// pick resolves host once and returns the address to connect to: every
+// Pick resolves host once and returns the address to connect to: every
 // address the name resolves to must be allowed (setupcode.ErrAddressInvalid
 // otherwise), and IPv4 is preferred. An IP literal is checked as it is.
-func pick(ctx context.Context, r Resolver, host string) (netip.Addr, error) {
+func Pick(ctx context.Context, r Resolver, host string) (netip.Addr, error) {
 	var addrs []netip.Addr
 	if a, err := netip.ParseAddr(host); err == nil {
 		addrs = []netip.Addr{a}

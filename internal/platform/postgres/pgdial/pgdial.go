@@ -25,6 +25,7 @@ package pgdial
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgquerier"
 	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
 )
 
@@ -85,7 +87,7 @@ func connConfigTrusting(dsn string, set *trustprofile.Set) (*pgx.ConnConfig, err
 	if set == nil {
 		set = Trust()
 	}
-	trustprofile.Trust(&cfg.Config, set)
+	trustConfig(&cfg.Config, set)
 	return cfg, nil
 }
 
@@ -112,7 +114,7 @@ func ConnConfigPinned(dsn string, p *trustprofile.Profile) (*pgx.ConnConfig, err
 		}
 		t.RootCAs = nil // a root the string or the environment named is not the pin
 	}
-	trustprofile.Trust(&cfg.Config, trustprofile.NewSet(nil, []*trustprofile.Profile{p}, nil))
+	trustConfig(&cfg.Config, trustprofile.NewSet(nil, []*trustprofile.Profile{p}, nil))
 	if !p.VerifiesCA() {
 		for _, t := range tlsConfigs {
 			t.RootCAs = p.OwnPool()
@@ -141,20 +143,10 @@ func PoolConfig(dsn string) (*pgxpool.Config, error) {
 	}
 	apply(dsn, cfg.ConnConfig)
 	cfg.BeforeConnect = func(_ context.Context, cc *pgx.ConnConfig) error {
-		trustprofile.Trust(&cc.Config, Trust())
+		trustConfig(&cc.Config, Trust())
 		return nil
 	}
 	return cfg, nil
-}
-
-// TrustOf is what verifies the certificate of dsn's first host (TrustOfConfig).
-func TrustOf(dsn string) (trustprofile.Applied, []trustprofile.Refused, error) {
-	cfg, err := pgconn.ParseConfig(dsn)
-	if err != nil {
-		return trustprofile.Applied{}, nil, err
-	}
-	a, refused := TrustOfConfig(cfg)
-	return a, refused, nil
 }
 
 // TrustOfConfig is what verifies the certificate of cfg's first host, a
@@ -164,7 +156,42 @@ func TrustOf(dsn string) (trustprofile.Applied, []trustprofile.Refused, error) {
 // refused.
 func TrustOfConfig(cfg *pgconn.Config) (trustprofile.Applied, []trustprofile.Refused) {
 	set := Trust()
-	return trustprofile.Explain(cfg, set), set.Refused()
+	return explainConfig(cfg, set), set.Refused()
+}
+
+// Pinned is a database host a trust profile pins: its name as pinned, its
+// port, and the certificates it is pinned to. An unnamed struct, so the
+// CLI declares the same type with no import of this package.
+type Pinned = struct {
+	Host  string
+	Port  int
+	Roots []*x509.Certificate
+}
+
+// PinnedHost is dsn's host, as pinned, when the trust profile a connection
+// opened now uses for it (Trust) is that host's pin (trustprofile.PinName).
+// ok is false otherwise, and for a string pgx cannot parse.
+func PinnedHost(dsn string) (p Pinned, ok bool) {
+	cfg, err := pgconn.ParseConfig(dsn)
+	if err != nil {
+		return Pinned{}, false
+	}
+	a := explainConfig(cfg, Trust())
+	host := trustprofile.NormalizeHost(cfg.Host)
+	if a.Profile == nil || a.Profile.Name != trustprofile.PinName(host) {
+		return Pinned{}, false
+	}
+	return Pinned{Host: host, Port: int(cfg.Port), Roots: a.Profile.Certificates()}, true
+}
+
+// ConnectNeutral is Connect seen through driver-free types
+// (pgquerier.NeutralConn): a nil Closer with the error when it fails.
+func ConnectNeutral(ctx context.Context, dsn string) (pgquerier.Closer, error) {
+	conn, err := Connect(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	return pgquerier.NeutralConn(conn), nil
 }
 
 // CertificateNotVerified reports whether err is a server certificate that
@@ -182,7 +209,7 @@ func WithCertificateHint(dsn string, err error) error {
 	}
 	a := trustprofile.Applied{Host: "the database's host", Applies: trustprofile.AppliesSystem}
 	if cfg, perr := pgconn.ParseConfig(dsn); perr == nil && cfg.Host != "" {
-		a = trustprofile.Explain(cfg, Trust())
+		a = explainConfig(cfg, Trust())
 	}
 	switch a.Applies {
 	case trustprofile.AppliesRootCert:

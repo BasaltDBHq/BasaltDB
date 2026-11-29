@@ -23,11 +23,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/platform/pageserver"
 	"github.com/basaltdbhq/basaltdb/internal/setup/in/setuppage"
@@ -55,8 +55,8 @@ func (probeAgent) RevertRequest(context.Context, uuid.UUID, string) (revert.Requ
 	return revert.Request{}, errors.New("RevertRequest")
 }
 
-func (probeAgent) RelayRevert(context.Context, revert.Response) (action.AppliedRevert, linksvc.Receipt, error) {
-	return action.AppliedRevert{}, linksvc.Receipt{}, errors.New("RelayRevert")
+func (probeAgent) RelayRevert(context.Context, revert.Response) (revertstore.AppliedRevert, linksvc.Receipt, error) {
+	return revertstore.AppliedRevert{}, linksvc.Receipt{}, errors.New("RelayRevert")
 }
 
 func (probeAgent) RescopeRevert(context.Context, uuid.UUID, string, revertsvc.ScopeRequest) (revertsvc.ScopeResponse, error) {
@@ -117,7 +117,7 @@ var setupProbes = []string{
 // fileProbes are the pages, their files and what is not served.
 var fileProbes = []string{
 	"/healthz", "/setup/", "/setup/x", "/style.css", "/lib/codec.js", "/lib/x.css", "/fonts/OFL.txt", "/fonts/x.ttf",
-	"/", "/index.html", "/approve/index.html", "/api/v1/", "/approvals/x",
+	"/", "/index.html", "/home/index.html", "/approve/index.html", "/api/v1/", "/api/v1/home", "/approvals/x",
 }
 
 // probe is one request and what it got, as one golden line.
@@ -198,7 +198,7 @@ func probeSession(t *testing.T, srv *pageserver.Server) []string {
 		paths = append(paths, fmt.Sprintf(p.path, probeID))
 	}
 	paths = append(paths, setupProbes...)
-	paths = append(paths, "/healthz", "/approvals/"+probeID.String())
+	paths = append(paths, "/healthz", "/", pageserver.HomeDataPath, "/approvals/"+probeID.String())
 	out := make([]string, 0, 2*len(paths))
 	for _, path := range paths {
 		for _, method := range []string{http.MethodGet, http.MethodPost} {

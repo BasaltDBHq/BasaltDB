@@ -3,6 +3,7 @@ package guard_test
 import (
 	"context"
 	"crypto/sha256"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -10,7 +11,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
@@ -85,6 +85,8 @@ type rerun struct {
 	in         *guard.Intent
 	skipFinish bool
 	after      func(ctx context.Context, tx pgx.Tx)
+	// id is the approval reveal_approval_rows names; the held one when nil.
+	id uuid.UUID
 }
 
 func (e heldEnv) reveal(t *testing.T, ticket []byte, r rerun) ([]approval.RevealedRow, error) {
@@ -114,7 +116,11 @@ func (e heldEnv) reveal(t *testing.T, ticket []byte, r rerun) ([]approval.Reveal
 	// deferred rollback runs cleanly.
 	_, err = tx.Exec(ctx, `SAVEPOINT reveal`)
 	require.NoError(t, err)
-	rows, rerr := guard.RevealApprovalRows(ctx, tx, e.held.ApprovalID, ticket)
+	id := e.held.ApprovalID
+	if r.id != uuid.Nil {
+		id = r.id
+	}
+	rows, rerr := guard.RevealApprovalRows(ctx, tx, id, ticket)
 	if rerr != nil {
 		_, err = tx.Exec(ctx, `ROLLBACK TO SAVEPOINT reveal`)
 		require.NoError(t, err)
@@ -133,8 +139,16 @@ func setMode(t *testing.T, mode string) func(ctx context.Context, tx pgx.Tx) {
 
 func requireApprovalInvalid(t *testing.T, err error, detail string) {
 	t.Helper()
-	requireCode(t, err, guardmodel.CodeApprovalInvalid)
+	requireCode(t, err, guard.CodeApprovalInvalid)
 	require.Contains(t, scopeErrorText(t, err), "|"+detail+"|")
+}
+
+// requireNoSuchApproval is APPROVAL_INVALID with the typed detail
+// NO_SUCH_APPROVAL and the sentence as its hint (version 13).
+func requireNoSuchApproval(t *testing.T, err error) {
+	t.Helper()
+	requireCode(t, err, guard.CodeApprovalInvalid)
+	require.True(t, strings.HasSuffix(scopeErrorText(t, err), "|"+guard.NoSuchApproval+"|no such approval"), scopeErrorText(t, err))
 }
 
 // The person's proof opens a ticket; a re-run preview with it returns the
@@ -182,6 +196,10 @@ func TestRevealApprovalRows(t *testing.T) {
 	_, err = e.reveal(t, ticket, rerun{})
 	require.NoError(t, err)
 
+	// An approval the role does not hold, or none, is the typed detail.
+	_, err = e.reveal(t, ticket, rerun{id: uuid.Must(uuid.NewV7())})
+	requireNoSuchApproval(t, err)
+
 	_, err = guard.SubmitApproval(ctx, e.a.Conn, e.held.ApprovalID, sign(t, e.p, e.held, nil))
 	require.NoError(t, err)
 	require.NoError(t, applyApproved(ctx, e.a.Conn, e.in, e.held.ApprovalID, heldDelete, heldParams))
@@ -217,7 +235,7 @@ func TestRevealApprovalRowsRefused(t *testing.T) {
 	for name, c := range cases {
 		rows, err := e.reveal(t, c.ticket, c.r)
 		require.Nil(t, rows, name)
-		requireApprovalInvalid(t, err, guardmodel.RevealRefused)
+		requireApprovalInvalid(t, err, guard.RevealRefused)
 		got := scopeErrorText(t, err, e.held.ApprovalID)
 		if text == "" {
 			text = got
@@ -228,7 +246,7 @@ func TestRevealApprovalRowsRefused(t *testing.T) {
 	// The ticket after its window.
 	e.d.Exec(t, `UPDATE basalt_meta.approvals SET reveal_until = now() - interval '1 second' WHERE approval_id = $1`, e.held.ApprovalID)
 	_, err := e.reveal(t, ticket, rerun{})
-	requireApprovalInvalid(t, err, guardmodel.RevealRefused)
+	requireApprovalInvalid(t, err, guard.RevealRefused)
 	require.Equal(t, text, scopeErrorText(t, err, e.held.ApprovalID))
 
 	// A hidden row changed since the hold.
@@ -236,7 +254,7 @@ func TestRevealApprovalRowsRefused(t *testing.T) {
 	e.d.Exec(t, `UPDATE public.lead_notes SET note = 'edited by a person' WHERE id = 39`)
 	rows, err := e.reveal(t, ticket, rerun{})
 	require.Nil(t, rows)
-	requireApprovalInvalid(t, err, guardmodel.RevealRowsChanged)
+	requireApprovalInvalid(t, err, guard.RevealRowsChanged)
 }
 
 // open_reveal refuses every proof but the person's for this approval, with
@@ -265,14 +283,14 @@ func TestOpenRevealRefused(t *testing.T) {
 		"a guessed key":              {valid, revealKeyOf(t, "guess")},
 		"a proof of the REVERT kind": {signed(revealChallenge(t, approval.KindRevert, id, nonce, key, hash)), key},
 		"another nonce":              {signed(revealChallenge(t, approval.KindApprove, id, make([]byte, 16), key, hash)), key},
-		"the approval signature":     {signed(approval.Challenge(e.held.BindingText)), key},
+		"the approval signature":     {signed(passkeytest.Challenge(e.held.BindingText)), key},
 		"a widen proof":              {signed(reverttest.RescopeChallenge(id, nonce, widenKey, `{}`)), widenKey},
 		"a broken DER signature":     {withSig(valid, []byte{0x30, 0x00}), key},
 	}
 	var text string
 	for name, c := range cases {
 		_, err := guard.OpenReveal(ctx, e.a.Conn, id, c.proof, c.key)
-		requireApprovalInvalid(t, err, guardmodel.RevealRefused)
+		requireApprovalInvalid(t, err, guard.RevealRefused)
 		got := scopeErrorText(t, err)
 		if text == "" {
 			text = got
@@ -285,14 +303,16 @@ func TestOpenRevealRefused(t *testing.T) {
 	_, err = guard.OpenReveal(ctx, e.a.Conn, id, valid, key)
 	require.NoError(t, err)
 	_, err = guard.OpenReveal(ctx, e.a.Conn, id, valid, key)
-	requireApprovalInvalid(t, err, guardmodel.RevealRefused)
+	requireApprovalInvalid(t, err, guard.RevealRefused)
 	require.Equal(t, text, scopeErrorText(t, err), "a replay reads like any other refusal")
 
 	helper := e.d.NewAgent(t, "helper", leads, leads)
 	_, theirs := guard.OpenReveal(ctx, helper.Conn, id, valid, key)
 	_, unknown := guard.OpenReveal(ctx, e.a.Conn, uuid.Must(uuid.NewV7()), valid, key)
-	requireApprovalInvalid(t, theirs, "no such approval")
+	requireNoSuchApproval(t, theirs)
 	require.Equal(t, scopeErrorText(t, theirs, id), scopeErrorText(t, unknown))
+	_, err = guard.RevealNonce(ctx, helper.Conn, approval.KindApprove, id)
+	requireNoSuchApproval(t, err)
 
 	// Approved, then used: no reveal either way.
 	_, err = guard.SubmitApproval(ctx, e.a.Conn, id, sign(t, e.p, e.held, nil))
@@ -308,7 +328,7 @@ func TestOpenRevealRefused(t *testing.T) {
 	other.d.Exec(t, `UPDATE basalt_meta.approvals SET expires_at = now() - interval '1 second'`)
 	as, k := other.proof(t, "secret")
 	_, err = guard.OpenReveal(ctx, other.a.Conn, other.held.ApprovalID, as, k)
-	requireCode(t, err, guardmodel.CodeApprovalExpired)
+	requireCode(t, err, guard.CodeApprovalExpired)
 }
 
 // A SECRET column comes back null and named, and grants and ownership

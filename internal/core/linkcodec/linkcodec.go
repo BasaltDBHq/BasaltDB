@@ -1,10 +1,10 @@
 // Package linkcodec encodes and decodes the request a long approval or
 // revert link carries in its fragment (CONTRACT.md, Codes):
 //
-//	1.<base64url(deflate-raw(request JSON))>   format 1, read only
-//	2.<base64url(deflate-raw(compact JSON))>   format 2, what the engine emits
+//	2.<base64url(deflate-raw(compact JSON))>
 //
-// Format 2 carries the preview or revert lines as shapes and values (Lines)
+// Format 1 (the request JSON itself) is no longer read (clean state). Format
+// 2 carries the preview or revert lines as shapes and values (Lines)
 // that the page rebuilds to the exact line text before hashing. Links are
 // untrusted input: every length is capped, and anything after the deflate
 // stream or after the JSON value is refused.
@@ -21,13 +21,11 @@ import (
 	"unicode/utf8"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
+	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
-// Fragment formats: the prefix after '#'.
-const (
-	Format1 = "1."
-	Format2 = "2."
-)
+// Format2 is the prefix after '#' of the one fragment format read.
+const Format2 = "2."
 
 const (
 	// MaxFragmentLen caps the base64url payload before decoding.
@@ -67,18 +65,6 @@ func Marshal(v any) ([]byte, error) {
 	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
-// Split returns the format and the payload of a fragment, with or without
-// '#'.
-func Split(fragment string) (format, payload string, err error) {
-	text := strings.TrimPrefix(fragment, "#")
-	for _, f := range []string{Format1, Format2} {
-		if rest, ok := strings.CutPrefix(text, f); ok {
-			return f, rest, nil
-		}
-	}
-	return "", "", fmt.Errorf("must start with %q or %q", Format1, Format2)
-}
-
 // Decode decodes a payload into v: base64url, then deflate-raw with nothing
 // after the end of its stream, then at most MaxInflatedBytes of UTF-8 JSON
 // holding one value with only v's fields and nothing after it.
@@ -101,13 +87,10 @@ func Decode(payload string, v any) error {
 	if !utf8.Valid(raw) {
 		return errors.New("is not UTF-8")
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("is not a request: %w", err)
-	}
-	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+	if err := strictjson.Decode(raw, v); errors.Is(err, strictjson.ErrTrailingData) {
 		return fmt.Errorf("JSON %w", errTrailing)
+	} else if err != nil {
+		return fmt.Errorf("is not a request: %w", err)
 	}
 	return nil
 }
@@ -172,39 +155,3 @@ func EncodeRequest(binding string, lines []string, ids []passkey.Bytes) (string,
 // refuse to decode it. Only a short link to pages that fetch the request
 // from the engine can carry it (CONTRACT.md, Large values).
 var ErrRequestTooLarge = errors.New("the request is too large for a link")
-
-// DecodeRequest decodes a request fragment of either format, with or
-// without '#'. Format 1 decodes into R as it is. Format 2 rebuilds the
-// binding text and at most maxLines lines and hands them, with the
-// credential ids it carries (nil for none), to expand. The caller still
-// checks the request against its binding.
-func DecodeRequest[R any](fragment string, maxLines int, expand func(binding string, lines []string, ids []passkey.Bytes) R) (R, error) {
-	var zero R
-	format, payload, err := Split(fragment)
-	if err != nil {
-		return zero, err
-	}
-	if format == Format1 {
-		var r R
-		if err := Decode(payload, &r); err != nil {
-			return zero, err
-		}
-		return r, nil
-	}
-	var c Lines
-	if err := Decode(payload, &c); err != nil {
-		return zero, err
-	}
-	// The binding travels as the first text.
-	switch {
-	case len(c.Lines) < 2:
-		return zero, errors.New("has no lines after its binding")
-	case len(c.Lines) > maxLines+1:
-		return zero, fmt.Errorf("has %d lines, at most %d", len(c.Lines)-1, maxLines)
-	}
-	lines, err := c.Rebuild(maxLines + 1)
-	if err != nil {
-		return zero, err
-	}
-	return expand(lines[0], lines[1:], c.CredentialIDs), nil
-}

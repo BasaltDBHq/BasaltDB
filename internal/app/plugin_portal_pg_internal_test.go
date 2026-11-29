@@ -44,6 +44,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/vault/pagetest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/vault/vaulttest"
 	"github.com/basaltdbhq/basaltdb/internal/plugin"
+	"github.com/basaltdbhq/basaltdb/internal/plugin/out/pluginfs"
 )
 
 // portalPerson is the person's OS user id in these tests: any id but the
@@ -87,7 +88,7 @@ func newPortalFixture(t *testing.T, name string, set func(*config.Config)) *port
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	cc := pool.Config().ConnConfig
-	agents := map[string]plugin.KeptAgent{name: plugin.NewKeptAgent(pool, cc.Host, cc.Port, cc.Database, cc.User)}
+	agents := map[string]plugin.KeptAgent{name: plugin.NewKeptAgent(pool, cc.Host, cc.Port, cc.Database)}
 	f.cfg.Agents = append(f.cfg.Agents, config.Agent{Name: name, OSUser: me.Username})
 	raw, err := json.Marshal(f.cfg)
 	require.NoError(t, err)
@@ -95,7 +96,7 @@ func newPortalFixture(t *testing.T, name string, set func(*config.Config)) *port
 	if set != nil {
 		set(&f.cfg)
 	}
-	f.store, err = plugin.NewPluginhost(state, time.Now)
+	f.store, err = plugin.NewPluginhost(pluginfs.Files{}, state, time.Now)
 	require.NoError(t, err)
 	f.s = plugin.NewKeptPlugins(f.store, f.cfg, configPath, agents, slog.New(slog.DiscardHandler), pluginPorts)
 	f.pk, err = passkeytest.New(passkey.Production)
@@ -309,7 +310,7 @@ func TestPluginApprovalThroughThePortal(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "acme-ner", b.Name)
 	require.Equal(t, "1.0.0", b.Version)
-	require.Equal(t, []string{f.roles["bot"].Role}, b.Agents)
+	require.Equal(t, []string{f.roles["bot"].Name}, b.Agents)
 	require.NotEmpty(t, req.CredentialIDs)
 
 	// The session is for this plugin approval only.
@@ -360,7 +361,7 @@ func TestPluginApprovalThroughThePortal(t *testing.T) {
 // page was shown.
 func pluginSigned(t *testing.T, signer *passkeytest.Authenticator, req approval.PluginRequest) string {
 	t.Helper()
-	as, err := signer.Sign(approval.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
+	as, err := signer.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	body, err := json.Marshal(approvaltest.NewResponse(req.ApprovalID, as))
 	require.NoError(t, err)

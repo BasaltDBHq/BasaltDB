@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"testing"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/action"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
@@ -65,9 +66,11 @@ var unreachableCodes = map[string]string{
 	"write QUERY_TIMEOUT":               "needs a write that runs past the statement timeout",
 	"write UNAVAILABLE":                 "needs the database to be down",
 	"write INTERNAL":                    "needs a failure the engine does not expect",
-	"request_plugin NOT_FOUND":          "the harness keeps no engine-kept plugins; tools_plugin_test.go and the engine's plugin_requests tests cover request_plugin",
+	"request_plugin NOT_FOUND":          "the harness keeps no engine-kept plugins; internal/plugin's request_plugin and requests tests and pluginmcp's tools_test.go cover request_plugin",
 	"request_plugin UNAVAILABLE":        "needs the database to be down",
 	"request_plugin INTERNAL":           "needs a failure the engine does not expect",
+	"withdraw UNAVAILABLE":              "needs the database to be down",
+	"withdraw INTERNAL":                 "needs a failure the engine does not expect",
 }
 
 // declaredErrors reads every served tool's error codes from the contract's
@@ -94,7 +97,7 @@ func declaredErrors(t *testing.T) []string {
 			out = append(out, tool.Name+" "+code)
 		}
 	}
-	sort.Strings(out)
+	slices.Sort(out)
 	return out
 }
 
@@ -117,7 +120,7 @@ func requireEveryToolAndErrorPinned(t *testing.T, gs ...*servedGolden) {
 	}
 	for _, tool := range []string{
 		"run_start", "run_history", "list_runs", "list_pending", "query", "write",
-		"preview_revert", "request_revert", "revert_plan", "apply_revert_batch", "status",
+		"preview_revert", "request_revert", "revert_plan", "apply_revert_batch", "status", "withdraw",
 	} {
 		require.True(t, tools[tool], "%s has no success golden", tool)
 	}
@@ -138,7 +141,7 @@ func (h harness) toolsList(t *testing.T) map[string]any {
 func TestServedToolsListGolden(t *testing.T) {
 	t.Parallel()
 	_, agentURL := testDB(t)
-	h := newHarness(t, agentURL, sqlguard.DefaultLimits())
+	h := newHarness(t, agentURL, action.DefaultLimits())
 	requireGoldenFile(t, "served", "tools_list", h.toolsList(t))
 }
 
@@ -167,7 +170,7 @@ func servedMainScenario(t *testing.T) (*servedGolden, agentEnv) {
 	g.callErr("query_row_limit", "query", map[string]any{
 		"sql": "SELECT g FROM generate_series(1, 1001) g", "runId": runID,
 	}, "QUERY_TIMEOUT")
-	g.callErr("query_bad_column", "query", map[string]any{"sql": "SELECT nope FROM leads", "runId": runID}, "SQL_ERROR")
+	g.callErr("query_bad_column", "query", map[string]any{"sql": "SELECT nope FROM leads", "runId": runID}, "STORE_ERROR")
 	g.callErr("query_not_granted", "query", map[string]any{"sql": "SELECT amount FROM payroll", "runId": runID}, "PERMISSION_DENIED")
 	g.callErr("query_no_sql", "query", map[string]any{"runId": runID}, "INVALID_ARGUMENT")
 
@@ -195,7 +198,7 @@ func servedMainScenario(t *testing.T) (*servedGolden, agentEnv) {
 	}, "PERMISSION_DENIED")
 	g.callErr("write_bad_column", "write", map[string]any{
 		"sql": "UPDATE leads SET nope = 1 WHERE id = 5", "intent": "Set a column that is not there", "runId": runID,
-	}, "SQL_ERROR")
+	}, "STORE_ERROR")
 	g.callErr("write_no_sql", "write", map[string]any{"intent": "Nothing", "runId": runID}, "INVALID_ARGUMENT")
 
 	// A stale write: the agent read row 42, a person changed it, the agent writes.
@@ -281,6 +284,14 @@ func servedMainScenario(t *testing.T) (*servedGolden, agentEnv) {
 	// engine it runs on.
 	g.callErr("request_plugin_no_form", "request_plugin", map[string]any{}, "INVALID_ARGUMENT")
 	g.callErr("request_plugin_not_served", "request_plugin", map[string]any{"name": "local-ner", "remove": true}, "PLUGIN_REFUSED")
+	// withdraw: the agent takes back its own revert, which still waits for
+	// the person; the wait form then answers WITHDRAWN at once. Last, so no
+	// step above sees the revert withdrawn.
+	const reason = "the person changed their mind"
+	g.callErr("withdraw_no_id", "withdraw", map[string]any{"reason": reason}, "INVALID_ARGUMENT")
+	g.callErr("withdraw_unknown_approval", "withdraw", map[string]any{"approvalId": uuid.Must(uuid.NewV7()).String(), "reason": reason}, "NOT_FOUND")
+	g.callOK("withdraw_revert", "withdraw", map[string]any{"revertId": str(t, requested["revertId"]), "reason": reason})
+	g.callOK("request_revert_withdrawn", "request_revert", map[string]any{"revertId": str(t, requested["revertId"]), "waitForSignature": 0})
 	return g, e
 }
 

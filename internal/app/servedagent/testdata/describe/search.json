@@ -3,34 +3,34 @@
   "items": [
     {
       "access": [
-        "SELECT"
+        "READ"
       ],
       "comment": "Line items, one per product in an order",
       "estimatedRows": 0,
       "kind": "TABLE",
-      "matched": "table",
+      "matched": "resource",
       "resource": "\"Sales\".\"Order Items\""
     },
     {
       "access": [
-        "SELECT"
+        "READ"
       ],
       "comment": "Customer orders",
       "estimatedRows": 20,
       "kind": "TABLE",
-      "matched": "table",
+      "matched": "resource",
       "resource": "shop.orders"
     },
     {
       "access": [
-        "SELECT",
+        "READ",
         "INSERT",
         "UPDATE",
         "DELETE"
       ],
       "estimatedRows": 20,
       "kind": "TABLE",
-      "matched": "column order_id",
+      "matched": "field order_id",
       "resource": "shop.lines"
     }
   ]

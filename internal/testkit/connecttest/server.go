@@ -55,9 +55,6 @@ const ChallengeLife = 15 * time.Minute
 // grace record_setup also allows).
 const OpenGrace = 30 * time.Minute
 
-// maxPasskeyLabel is the longest passkey picker label, in bytes.
-const maxPasskeyLabel = 64
-
 var b64 = base64.RawURLEncoding
 
 // Server is the service. Its zero value is not usable: use Start.
@@ -116,10 +113,9 @@ func (s *Server) Advance(d time.Duration) { s.skew.Add(int64(d)) }
 // Now is the service's clock.
 func (s *Server) Now() time.Time { return time.Now().Add(time.Duration(s.skew.Load())) }
 
-// request is a setup request as the connect service makes it: a
-// connect-only code is accepted (ConnectPage).
+// request is a setup request as the connect service makes it.
 func (s *Server) request(code string) setup.Request {
-	return setup.Request{Code: code, Now: s.Now(), ConnectPage: true}
+	return setup.Request{Code: code, Now: s.Now()}
 }
 
 // afterOpen is the request for CheckSetup and RunSetup: a code the page
@@ -165,10 +161,7 @@ func (s *Server) DescribeSetup(_ context.Context, r *connect.Request[connectv1.D
 		label = d.Target.Database
 	}
 	ch.UserName = label
-	ch.DisplayName = "BasaltDB · " + label
-	if len(ch.DisplayName) > maxPasskeyLabel {
-		ch.DisplayName = label
-	}
+	ch.DisplayName = passkey.FitLabel("BasaltDB · " + label)
 	ch.ExpiresAt = s.Now().Add(ChallengeLife).UTC().Format(time.RFC3339)
 	ch.MAC = s.mac(ch, d.Fingerprint)
 	return connect.NewResponse(&connectv1.DescribeSetupResponse{Summary: summary(d), Challenge: ch.proto()}), nil
@@ -594,7 +587,7 @@ func fromSetup(e *setup.Error) *refusalError {
 	case "NOT_A_SETUP_CODE", "INVALID", "UNSUPPORTED_FORMAT", "DAMAGED", "EXPIRED", "SETUP_ID_IN_FUTURE", "EXPIRY_TOO_FAR", "GUARD_TOO_OLD":
 		return &refusalError{connect.CodeInvalidArgument, e.Code, e.Message}
 	case "BINARY_TOO_OLD":
-		return &refusalError{connect.CodeUnavailable, e.Code, "Basalt Vault is being updated: try again shortly, or use the laptop command."}
+		return &refusalError{connect.CodeUnavailable, e.Code, "BasaltVault is being updated: try again shortly."}
 	case setup.CodeTargetMismatch, "PREFIX_MISMATCH", codeUsed, "SUPERSEDED", "ROLE_EXISTS", "ROLE_MISSING", setup.CodeEngineRevoked, setup.CodeTablesMissing,
 		setup.CodeNoTables, setup.CodeTablesChanged, setup.CodeClassesChanged, setup.CodeGuardUnusable,
 		setup.CodeSetupUnconfirmed:
@@ -626,19 +619,41 @@ func (s *Server) CheckRemove(ctx context.Context, r *connect.Request[connectv1.C
 	}), nil
 }
 
-// RunRemove connects and removes BasaltDB in one transaction once
-// confirm_name is the database's name.
+// RunRemove connects and removes BasaltDB in one transaction; the admin
+// login is the confirmation. With a removal link's code it checks the code
+// first (live, a target and an engine key, the pasted string names the
+// target) and, after the removal, keeps a REMOVED hold and returns its
+// ticket (CONTRACT.md, Connect, The removal hand-off).
 func (s *Server) RunRemove(ctx context.Context, r *connect.Request[connectv1.RunRemoveRequest]) (*connect.Response[connectv1.RunRemoveResponse], error) {
+	code := r.Msg.GetCode()
+	var d setup.Description
+	if code != "" {
+		var err error
+		if d, err = setup.Describe(s.afterOpen(code)); err != nil {
+			return nil, refuse(err)
+		}
+	}
 	conn, err := s.dial(ctx, r.Msg.GetDatabaseUrl())
 	if err != nil {
 		return nil, refuse(err)
 	}
 	defer conn.Close(ctx)
-	done, err := setup.RunRemove(ctx, conn, r.Msg.GetConfirmName())
+	var done setup.Removed
+	if code == "" {
+		done, err = setup.RunRemove(ctx, conn)
+	} else {
+		done, err = setup.RunRemoveCode(ctx, conn, s.afterOpen(code))
+	}
 	if err != nil {
 		return nil, refuse(err)
 	}
-	return connect.NewResponse(&connectv1.RunRemoveResponse{Database: done.Database, Bots: done.Bots, Lines: done.Lines, Warnings: done.Warnings}), nil
+	out := &connectv1.RunRemoveResponse{Database: done.Database, Bots: done.Bots, Lines: done.Lines, Warnings: done.Warnings}
+	if code != "" {
+		if out.Ticket, err = s.removedFor(d); err != nil {
+			return nil, err
+		}
+	}
+	return connect.NewResponse(out), nil
 }
 
 // RevokePasskey removes a passkey with the admin connection alone, for a

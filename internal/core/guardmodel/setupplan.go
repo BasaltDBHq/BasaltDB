@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 )
 
@@ -110,16 +111,18 @@ type RoleTimeouts struct {
 	ThisDatabase string
 }
 
-// Uncovered is an agent-writable table or cascade target without the guard.
-type Uncovered struct {
-	Table string
-	Why   string
-}
+// Uncovered is an agent-writable table or cascade target without the guard:
+// the ledger's action.Uncovered, which the store hands to the ledger as is.
+type Uncovered = action.Uncovered
 
 // DemoPlan is what seeding the sample schema will run.
 type DemoPlan struct {
 	// SQL is what runs, in order; empty when the sample already exists.
 	SQL []string
+	// Ours: the schema is the demo's own, made by this plan or carrying the
+	// demo's comment from an earlier one. Only then does the install add the
+	// agent's policies on its tables where row-level security is on.
+	Ours bool
 }
 
 // Shown is the SQL the person reads before confirming.

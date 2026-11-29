@@ -21,6 +21,9 @@ import (
 	mcpcontract "github.com/basaltdbhq/basaltdb/api/mcp"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
+	"github.com/basaltdbhq/basaltdb/internal/core/pii"
+	"github.com/basaltdbhq/basaltdb/internal/lib/ownerfile"
+	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
 // Platform defaults. The engine service runs as its own OS user; the config
@@ -36,9 +39,6 @@ const (
 	linuxStateDir  = "/var/lib/basalt"
 	darwinStateDir = darwinConfigDir + "/state"
 
-	// credentialPermMask is the permission bits a credential file must not
-	// have: nothing for group or others.
-	credentialPermMask = 0o077
 	// maxConfigBytes bounds the config and credential files read at start.
 	maxConfigBytes = 1 << 20
 	socketSuffix   = ".sock"
@@ -78,6 +78,10 @@ func (c Config) StateDirFor(goos string) string {
 
 // Config is the engine configuration file.
 type Config struct {
+	// Breaking is the breaking epoch the file was written in
+	// (BreakingEpoch): every write sets it. A file without it is read by its
+	// shape (EpochOf).
+	Breaking int `json:"breaking,omitempty"`
 	// SocketDir holds one socket per agent, <SocketDir>/<name>.sock.
 	SocketDir string  `json:"socketDir" validate:"required"`
 	Agents    []Agent `json:"agents" validate:"required,min=1,unique=Name,dive"`
@@ -148,7 +152,7 @@ type PII struct {
 
 // PII defaults (CONTRACT.md, PII classification, Engine config).
 const (
-	DefaultPIIMaxMemoryMB       = 512
+	DefaultPIIMaxMemoryMB       = pii.DefaultMaxMemoryMB
 	DefaultPIIScanRowsPerSecond = 20_000
 	// MaxPIIMemoryMB is the largest pii.maxMemoryMB (64 GiB); the validate
 	// tag on PII.MaxMemoryMB holds the same number.
@@ -167,11 +171,8 @@ func (c Config) PIIOrDefault() PII {
 	return p
 }
 
-// bytesPerMB converts pii.maxMemoryMB.
-const bytesPerMB = 1 << 20
-
 // MaxMemoryBytes is MaxMemoryMB in bytes.
-func (p PII) MaxMemoryBytes() int64 { return int64(p.MaxMemoryMB) * bytesPerMB }
+func (p PII) MaxMemoryBytes() int64 { return int64(p.MaxMemoryMB) * pii.BytesPerMB }
 
 // Mode is how the engine runs (owner decision SM-3).
 type Mode string
@@ -210,7 +211,26 @@ type Agent struct {
 	// Setup is the pending setup code basalt init --remote made for this
 	// agent; nil when none is pending.
 	Setup *Setup `json:"setup,omitempty"`
+	// Removal is the pending removal link basalt init --remove made for this
+	// agent on an agent-operated engine (CONTRACT.md, Connect, The removal
+	// hand-off); nil when none is pending. The engine collects its REMOVED
+	// hold and removes itself from this machine.
+	Removal *Removal `json:"removal,omitempty"`
 }
+
+// Removal is an agent's pending removal link: the setup code it carries
+// (an AGENT code with no change, a target and the engine's key), kept so a
+// re-run hands out the same link and the engine collects for its setupId.
+type Removal struct {
+	SetupID string `json:"setupId" validate:"required,uuid"`
+	// ExpiresAt is RFC 3339 UTC, whole seconds: the code's expiry.
+	ExpiresAt   string `json:"expiresAt" validate:"required"`
+	Code        string `json:"code" validate:"required"`
+	Fingerprint string `json:"fingerprint" validate:"required"`
+}
+
+// Expires is when r's code expires.
+func (r Removal) Expires() (time.Time, error) { return time.Parse(time.RFC3339, r.ExpiresAt) }
 
 // StorePostgres is the store kind the engine serves (CONTRACT.md, Stores).
 const StorePostgres = "POSTGRES"
@@ -272,6 +292,18 @@ func (s Setup) CollectsCertificate() bool { return s.CertificateChanged && !s.Co
 // SecretSuffix names the file that holds the password of a connect-only
 // setup until the person confirms its database: agents/<agent>.secret.
 const SecretSuffix = ".secret"
+
+// The files basalt init --remote keeps next to an agent's credential file
+// (CONTRACT.md, basalt init --remote).
+const (
+	// PendingSuffix names the new password's file while an AGENT code that
+	// rotates it waits: the old password keeps working until the person runs
+	// the code.
+	PendingSuffix = ".pending"
+	// LockSuffix names the lock file that keeps two runs of init --remote
+	// for one agent apart, and that the engine takes too.
+	LockSuffix = ".lock"
+)
 
 // SecretPath is agent's .secret, next to its credential file credFile
 // (CONTRACT.md, Connect-only setup codes): init writes it there and the
@@ -363,14 +395,9 @@ func LoadNoFollow(path string) (Config, error) {
 	return load(path, openNoFollow)
 }
 
-// LoadOpen is Load with the file opened by open: a root process opens it
-// without following links (service.OpenTrustedFile) and checks the open
-// file before it is read.
-func LoadOpen(path string, open func(string) (*os.File, error)) (Config, error) {
-	return load(path, open)
-}
-
-// LoadOpenRaw is LoadOpen that also returns the bytes it read, so a caller
+// LoadOpenRaw is Load with the file opened by open (a root process opens it
+// without following links and checks the open file before it is read), and
+// it also returns the bytes it read, so a caller
 // that watches the file for changes compares what it parsed and never reads
 // the file a second time. The bytes are nil when the file could not be
 // opened or read (open refused it, or it is over 1 MiB); a file that was
@@ -400,14 +427,12 @@ func parse(path string, raw []byte) (Config, error) {
 	if err := refuseParked(raw); err != nil {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
 	}
-	if err := refuseOldCredentialFile(raw); err != nil {
+	if err := refuseBreaking(raw); err != nil {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
 	}
 	raw = dropInitArgs(raw)
 	var c Config
-	dec := json.NewDecoder(strings.NewReader(string(raw)))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&c); err != nil {
+	if err := strictjson.Decode(raw, &c); err != nil {
 		return Config{}, fmt.Errorf("config %s: %w", path, err)
 	}
 	if err := c.check(); err != nil {
@@ -507,51 +532,6 @@ func dropInitArgs(raw []byte) []byte {
 	return out
 }
 
-// OldCredentialFileError is the error of a config with the older per-agent
-// "credentialFile" key.
-type OldCredentialFileError struct{ msg string }
-
-func (e *OldCredentialFileError) Error() string { return e.msg }
-
-// IsOldCredentialFile reports whether err (from Load) is that refusal, so a
-// caller that otherwise ignores a config it cannot read can still show it.
-func IsOldCredentialFile(err error) bool {
-	var e *OldCredentialFileError
-	return errors.As(err, &e)
-}
-
-// refuseOldCredentialFile refuses an agent that still has the older
-// per-agent "credentialFile" key (it moved into "store"), with the exact
-// edit. The key is never read as a credential: only its value, as the path
-// to put into the edit, and only when it is a string. Every command that
-// loads engine.json gets this error, not the decoder's unknown-field one.
-func refuseOldCredentialFile(raw []byte) error {
-	var top struct {
-		Agents []map[string]json.RawMessage `json:"agents"`
-	}
-	//nolint:nilerr // not this shape: left to the decoder
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return nil
-	}
-	for _, a := range top.Agents {
-		old, ok := a["credentialFile"]
-		if !ok {
-			continue
-		}
-		var name, path string
-		if err := json.Unmarshal(a["name"], &name); err != nil || name == "" {
-			name = "?"
-		}
-		if err := json.Unmarshal(old, &path); err != nil || path == "" {
-			path = "<path>"
-		}
-		return &OldCredentialFileError{msg: fmt.Sprintf(`agent %q: "credentialFile" now goes inside "store"; `+
-			`replace "credentialFile": %q with "store": {"kind": "POSTGRES", "credentialFile": %q}`,
-			name, path, path)}
-	}
-	return nil
-}
-
 // ConnectLinkBudget is the link budget for the connect link, or 0 when the
 // engine hands none: the engine is agent-operated, the vault is ON, the pages
 // are the portal's and devLocalPages is off (CONTRACT.md, Connect, The connect
@@ -586,29 +566,39 @@ func (c Config) checkLinkBudget() error {
 // with one link, owned by this process's user or root, that group and others
 // cannot read, so a credential never sits readable by the agent and a link
 // never sends the read to another file. Every check is on the descriptor
-// read from (openCredential).
+// read from (ownerfile.Read).
 func ReadCredential(path string) (string, error) {
-	f, err := openCredential(path)
+	raw, _, err := ownerfile.Read(path, credentialRules())
 	if err != nil {
-		return "", err
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return "", err
-	}
-	if fi.Mode().Perm()&credentialPermMask != 0 {
-		return "", fmt.Errorf("credential file %s is mode %o; it must be readable by the engine's user only (0600)", path, fi.Mode().Perm())
-	}
-	raw, err := readSmallFrom(path, f)
-	if err != nil {
-		return "", err
+		return "", credentialFileErr(path, err)
 	}
 	url := strings.TrimSpace(string(raw))
 	if url == "" {
 		return "", fmt.Errorf("credential file %s is empty", path)
 	}
 	return url, nil
+}
+
+// credentialFileErr words ReadCredential's refusals as the contract does
+// (CONTRACT.md, Commands, basalt engine). A missing file stays
+// fs.ErrNotExist.
+func credentialFileErr(path string, err error) error {
+	re := ownerfile.Refusal(err)
+	if re == nil {
+		return err
+	}
+	switch re.Rule {
+	case ownerfile.Symlink:
+		return fmt.Errorf("credential file %s is a symbolic link; the engine reads only a regular file at that path, so replace the link with the file itself", path)
+	case ownerfile.Owner:
+		return fmt.Errorf("credential file %s is owned by uid %d, not this process's user or root", path, re.UID)
+	case ownerfile.Mode:
+		return fmt.Errorf("credential file %s is mode %o; it must be readable by the engine's user only (0600)", path, re.Perm)
+	case ownerfile.TooLarge:
+		return errors.New("file " + path + " is larger than 1 MiB")
+	case ownerfile.NotRegular, ownerfile.HardLinks, ownerfile.Changed, ownerfile.Unlinked:
+	}
+	return fmt.Errorf("credential file %s: %w", path, re)
 }
 
 func readSmall(path string, open func(string) (*os.File, error)) ([]byte, error) {

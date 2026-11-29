@@ -5,22 +5,21 @@
 package revertpage
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 
+	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 	revertsvc "github.com/basaltdbhq/basaltdb/internal/revert"
 
 	linksvc "github.com/basaltdbhq/basaltdb/internal/links"
 
 	"github.com/google/uuid"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/platform/pageserver"
 )
@@ -38,14 +37,14 @@ func NewRevertHandlers(s *pageserver.Server) pageserver.RevertHandlers {
 // appliedDTO is the relay's answer for a revert: the applied revert, with
 // the engine's receipt or why there is none.
 type appliedDTO struct {
-	action.AppliedRevert
+	revertstore.AppliedRevert
 	Receipt   string `json:"receipt,omitempty"`
 	NoReceipt string `json:"noReceipt,omitempty"`
 }
 
 // relayedRevert is what RelayRevert returns, for Find.
 type relayedRevert struct {
-	applied action.AppliedRevert
+	applied revertstore.AppliedRevert
 	receipt linksvc.Receipt
 }
 
@@ -93,7 +92,7 @@ func (p revertPage) postRevert(w http.ResponseWriter, r *http.Request) {
 // postScope narrows or widens a revert's scope for the page (CONTRACT.md,
 // Local pages, POST …/scope). The body is decoded strictly: an unknown key
 // (the reserved store included) or a proof without its new secret is
-// refused on its shape, before anything is looked up. Postgres checks the
+// refused on its shape, before anything is looked up. The store checks the
 // rest in the contract's order.
 func (p revertPage) postScope(w http.ResponseWriter, r *http.Request) {
 	id, ok := p.s.LinkedID(w, r, pageserver.RevertParam)
@@ -105,9 +104,7 @@ func (p revertPage) postScope(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in revertsvc.ScopeRequest
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil || dec.More() || (in.Proof == nil) != (in.NewSecret == "") {
+	if err := strictjson.Decode(body, &in); err != nil || (in.Proof == nil) != (in.NewSecret == "") {
 		p.s.Fail(w, &toolresult.ToolError{
 			Code:    guidance.CodeInvalidArgument,
 			Message: "the body must be {\"select\", \"proof\"?, \"newSecret\"?} (revert-scope-request.schema.json), proof and newSecret together",
@@ -127,7 +124,7 @@ func (p revertPage) postScope(w http.ResponseWriter, r *http.Request) {
 
 // postReject rejects a revert for the page (CONTRACT.md, Local pages, POST
 // …/reject). The body is decoded strictly, { "note"? }; the note's length is
-// the service's to check. Postgres decides the rest.
+// the service's to check. The store decides the rest.
 func (p revertPage) postReject(w http.ResponseWriter, r *http.Request) {
 	id, ok := p.s.LinkedID(w, r, pageserver.RevertParam)
 	if !ok {
@@ -138,9 +135,7 @@ func (p revertPage) postReject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in revertsvc.RejectRequest
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil || dec.More() {
+	if err := strictjson.Decode(body, &in); err != nil {
 		p.s.Fail(w, &toolresult.ToolError{
 			Code:    guidance.CodeInvalidArgument,
 			Message: "the body must be {\"note\"?} (revert-reject-request.schema.json)",

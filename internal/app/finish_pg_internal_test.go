@@ -18,13 +18,12 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
-	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
 
 // These tests run the engine's agent runtime against a real Postgres
-// through a setup from the laptop (CONTRACT.md, Setup from your laptop): the
+// through a setup (CONTRACT.md, Setup): the
 // engine serves only status until the database, read with the agent's own
 // credential, shows the setup recorded; then status clears the setup from
 // engine.json and the tools are served, with no restart.
@@ -52,8 +51,9 @@ func newRemoteAgent(t *testing.T, dsn, kind string) remoteAgent {
 		ExpiresAt: r.expires.Format(time.RFC3339), Code: "basalt-setup.1.abc.def", Fingerprint: "a1b2 c3d4 e5f6 0718 293a",
 	}
 	setup := r.setup
-	require.NoError(t, config.UpsertAgent(r.cfgPath, config.Settings{SocketDir: "/run/basalt", StateDir: dir, OperatedBy: mcpcontract.OperatedByAgent, PagesURL: links.Portal},
-		config.Agent{Name: "bot", OSUser: "bot", Store: config.PostgresStore(r.credFile), Setup: &setup}))
+	_, err := config.UpsertAgentVault(r.cfgPath, config.Settings{SocketDir: "/run/basalt", StateDir: dir, OperatedBy: mcpcontract.OperatedByAgent, PagesURL: links.Portal},
+		config.Agent{Name: "bot", OSUser: "bot", Store: config.PostgresStore(r.credFile), Setup: &setup})
+	require.NoError(t, err)
 	return r
 }
 
@@ -79,7 +79,7 @@ func (r remoteAgent) configSetup(t *testing.T) *config.Setup {
 
 func (r remoteAgent) record(t *testing.T, d *guardtest.DB, kind string) {
 	t.Helper()
-	_, err := guard.RecordSetup(context.Background(), d.Admin, d.Names,
+	_, err := guardtest.RecordSetup(context.Background(), d.Admin, d.Names,
 		guardmodel.Setup{ID: r.setupID, Kind: kind, Agent: "bot", GuardVersion: guard.LatestVersion(), ExpiresAt: r.expires})
 	require.NoError(t, err)
 }
@@ -99,7 +99,7 @@ func problemCodes(r guidance.StatusReport) []string {
 	return out
 }
 
-func TestALaptopInstallIsFinishedByStatusWithoutARestart(t *testing.T) {
+func TestAnInstallIsFinishedByStatusWithoutARestart(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d := guardtest.New(t).WithDemo(t)
@@ -111,7 +111,7 @@ func TestALaptopInstallIsFinishedByStatusWithoutARestart(t *testing.T) {
 	r := newRemoteAgent(t, dsn, guardmodel.SetupInstall)
 	rt := r.start(t)
 
-	// Before the person's laptop: every tool but status is held.
+	// Before the setup runs: every tool but status is held.
 	var se *guidance.SetupError
 	require.ErrorAs(t, rt.svc.Admit(ctx), &se)
 	st, err := rt.svc.status.Status(ctx)
@@ -125,7 +125,7 @@ func TestALaptopInstallIsFinishedByStatusWithoutARestart(t *testing.T) {
 	require.ErrorAs(t, rt.svc.Admit(ctx), &se)
 	require.NotNil(t, r.configSetup(t))
 
-	// The laptop records the code in the install's transaction.
+	// The setup records the code in the install's transaction.
 	r.record(t, d, guardmodel.SetupInstall)
 	st, err = rt.svc.status.Status(ctx)
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestARotatedCredentialIsPromotedWhenItsSetupIsRecorded(t *testing.T) {
 	pw2 := guard.NewPassword()
 	pending, err := guard.AgentConnString(d.URL, a.Role, pw2)
 	require.NoError(t, err)
-	require.NoError(t, config.WriteFile(r.credFile+handoff.PendingSuffix, []byte(pending+"\n")))
+	require.NoError(t, config.WriteFile(r.credFile+config.PendingSuffix, []byte(pending+"\n")))
 	rt := r.start(t)
 
 	st, err := rt.svc.status.Status(ctx)
@@ -158,7 +158,7 @@ func TestARotatedCredentialIsPromotedWhenItsSetupIsRecorded(t *testing.T) {
 	require.Equal(t, "PENDING", st.Setup.State)
 	require.Contains(t, problemCodes(st), "SETUP_CHANGE_PENDING")
 
-	// The laptop rotates the password to the one in .pending and records
+	// The setup rotates the password to the one in .pending and records
 	// the code: the engine's own password stops working.
 	d.Init(t, guardmodel.AgentSpec{Name: "bot", Verifier: verifierOf(t, pw2), Write: demoTables, Read: demoTables})
 	r.record(t, d, guardmodel.SetupAgent)
@@ -171,7 +171,7 @@ func TestARotatedCredentialIsPromotedWhenItsSetupIsRecorded(t *testing.T) {
 	got, err := os.ReadFile(r.credFile)
 	require.NoError(t, err)
 	require.Equal(t, pending+"\n", string(got))
-	_, err = os.Lstat(r.credFile + handoff.PendingSuffix)
+	_, err = os.Lstat(r.credFile + config.PendingSuffix)
 	require.True(t, os.IsNotExist(err), "moved over the credential file")
 	require.Nil(t, r.configSetup(t))
 	_, err = rt.svc.agent.StartRun(ctx, "check the leads", uuid.Nil)
@@ -188,11 +188,11 @@ func TestTheSetupIsNotClearedWhileInitHoldsTheLock(t *testing.T) {
 	a := d.NewAgent(t, "bot", demoTables, demoTables)
 	r := newRemoteAgent(t, a.URL, guardmodel.SetupUpgrade)
 	rt := r.start(t)
-	_, err := guard.RecordSetup(ctx, d.Admin, d.Names,
+	_, err := guardtest.RecordSetup(ctx, d.Admin, d.Names,
 		guardmodel.Setup{ID: r.setupID, Kind: guardmodel.SetupUpgrade, GuardVersion: guard.LatestVersion(), ExpiresAt: r.expires})
 	require.NoError(t, err)
 
-	unlock, err := config.LockFile(r.credFile + handoff.LockSuffix)
+	unlock, err := config.LockFile(r.credFile + config.LockSuffix)
 	require.NoError(t, err)
 	_, err = rt.svc.status.Status(ctx)
 	require.NoError(t, err)

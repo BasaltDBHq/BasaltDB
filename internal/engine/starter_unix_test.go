@@ -19,6 +19,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
+	"github.com/basaltdbhq/basaltdb/internal/engine/out/engineos"
 	"github.com/basaltdbhq/basaltdb/internal/engine/out/laststop"
 	"github.com/basaltdbhq/basaltdb/internal/lib/pidlock"
 )
@@ -66,6 +67,7 @@ func (r *starterRig) socket() string { return filepath.Join(r.cfg.SocketDir, "bo
 
 func (r *starterRig) deps(owner int, launchErr error) engine.StarterDeps {
 	return engine.StarterDeps{
+		OS:    engineos.OS{},
 		Owner: func(string) (int, error) { return owner, nil },
 		Launch: func(exe string, args []string, logFile *os.File) error {
 			r.launches.Add(1)
@@ -116,6 +118,41 @@ func (r *starterRig) deps(owner int, launchErr error) engine.StarterDeps {
 		},
 		Wait: 3 * time.Second,
 	}
+}
+
+// A shim that started while the config existed starts nothing once the
+// config is gone (the engine removed itself), and makes no folder again.
+func TestEngineStarterStartsNothingAfterTheConfigWentAway(t *testing.T) {
+	t.Parallel()
+	r := newStarterRig(t)
+	d := r.deps(testEuid, nil)
+	gone := false
+	d.Owner = func(string) (int, error) {
+		if gone {
+			return 0, os.ErrNotExist
+		}
+		return testEuid, nil
+	}
+	start, _ := engine.NewStarter(holdOff{}, d, "/x/engine.json", r.socket(), &r.cfg, testEuid, r.exe, slog.New(slog.DiscardHandler))
+	require.NotNil(t, start)
+	gone = true
+	require.ErrorIs(t, start(context.Background()), os.ErrNotExist)
+	require.Zero(t, r.launches.Load())
+	_, err := os.Lstat(r.cfg.StateDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "no state folder is made again")
+	_, err = os.Lstat(r.cfg.SocketDir)
+	require.ErrorIs(t, err, os.ErrNotExist, "no socket folder is made again")
+}
+
+// A starter without the machine's files is refused when it is built.
+func TestEngineStarterRefusesNoOS(t *testing.T) {
+	t.Parallel()
+	r := newStarterRig(t)
+	d := r.deps(testEuid, nil)
+	d.OS = nil
+	require.Panics(t, func() {
+		engine.NewStarter(holdOff{}, d, "/x/engine.json", r.socket(), &r.cfg, testEuid, r.exe, slog.New(slog.DiscardHandler))
+	})
 }
 
 func TestEngineStarterNilForServiceConfig(t *testing.T) {

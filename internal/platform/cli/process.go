@@ -6,8 +6,6 @@ import (
 	"os/user"
 	"path/filepath"
 	"time"
-
-	"github.com/basaltdbhq/basaltdb/internal/config"
 )
 
 // SleepCtx waits d, or less when ctx ends: false when ctx ended first.
@@ -20,16 +18,6 @@ func SleepCtx(ctx context.Context, d time.Duration) bool {
 	case <-t.C:
 		return true
 	}
-}
-
-// WriteFileAtomic replaces path with data through a temporary file next
-// to it.
-func WriteFileAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, config.FileMode); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 // HeldAtEveryLook is true when held is true at every one of a few looks,

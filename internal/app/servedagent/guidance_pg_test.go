@@ -10,9 +10,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	mcpcontract "github.com/basaltdbhq/basaltdb/api/mcp"
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
@@ -59,9 +59,9 @@ func TestErrorsFromARealGuardCarryTheCatalogsSteps(t *testing.T) {
 	body, isError = h.call(t, "write", map[string]any{"sql": "DROP TABLE leads", "intent": "Tidy up", "runId": runID})
 	requireCatalogSteps(t, body, isError, "write", "STATEMENT_REFUSED", "DDL_NOT_ALLOWED")
 
-	// SQL_ERROR and PERMISSION_DENIED.
+	// STORE_ERROR and PERMISSION_DENIED.
 	body, isError = h.call(t, "query", map[string]any{"sql": "SELECT nope FROM leads", "runId": runID})
-	requireCatalogSteps(t, body, isError, "query", "SQL_ERROR", "")
+	requireCatalogSteps(t, body, isError, "query", "STORE_ERROR", "")
 	body, isError = h.call(t, "query", map[string]any{"sql": "SELECT amount FROM payroll", "runId": runID})
 	steps = requireCatalogSteps(t, body, isError, "query", "PERMISSION_DENIED", "")
 	require.Equal(t, "basalt init --agent bot", str(t, steps[4]["command"]), "the setup page grants the table")
@@ -152,7 +152,7 @@ func TestRedoARevertedRun(t *testing.T) {
 	env := agentHarness(t)
 	ctx := context.Background()
 	runID, _ := winLeads(t, env.h, "91, 92")
-	prep, err := guard.PrepareRevert(ctx, env.a.Conn, action.Scope{Kind: revert.ScopeRun, ID: uuid.MustParse(runID)}, "Undo")
+	prep, err := guard.PrepareRevert(ctx, env.a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: uuid.MustParse(runID)}, "Undo")
 	require.NoError(t, err)
 	applied, err := guard.ApplyRevert(ctx, env.a.Conn, prep.RevertID, signBinding(t, env.person, prep.BindingText))
 	require.NoError(t, err)
@@ -183,7 +183,7 @@ func TestRedoARevertedRun(t *testing.T) {
 	in := guard.Intent{RunID: uuid.Must(uuid.NewV7()), Text: "Other's work"}
 	require.NoError(t, guard.StartRun(ctx, other.Conn, in))
 	require.NoError(t, guardtest.Guarded(ctx, other.Conn, in, `UPDATE public.leads SET status = 'won' WHERE id = 93`))
-	otherPrep, err := guard.PrepareRevert(ctx, other.Conn, action.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo")
+	otherPrep, err := guard.PrepareRevert(ctx, other.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo")
 	require.NoError(t, err)
 	_, err = guard.ApplyRevert(ctx, other.Conn, otherPrep.RevertID, signBinding(t, env.person, otherPrep.BindingText))
 	require.NoError(t, err)

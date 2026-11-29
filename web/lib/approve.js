@@ -2,21 +2,25 @@
 // or from the engine for a short link /approvals/<id>), check the rows against
 // the binding, show them, and sign the binding with the person's passkey.
 // From a short link it posts the signature to the engine that served it
-// (its own pages, or through Basalt Vault), which relays it to Postgres. A
+// (its own pages, or through BasaltVault), which relays it to Postgres. A
 // long link has no engine to send a signature to: the page only shows it.
 import { changeGroups, countText } from "./changes.js";
 import {
   KIND_APPROVE,
   approvalResponseJSON,
   checkApprovalRequest,
+  REQUEST_SQL,
   paramsText,
   parseApprovalRequest,
   relyingParty,
+  signingRefusal,
+  storeName,
+  storeText,
   visibleText,
 } from "./codec.js";
 import { pageTransport } from "./transport.js";
 import { fetchRequest, isLongLink, linkSecret, pageId, postResponse, relayPaths } from "./local.js";
-import { $, APPROVE_REOPEN, NO_CARRIER, el, fail, linkFailure, endSession, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showReceipt, showRelayFailed, webauthnError, whenText } from "./page.js";
+import { $, APPROVE_REOPEN, busy, NO_CARRIER, el, fail, linkFailure, endSession, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showReceipt, showRelayFailed, showWithdrawn, webauthnError, whenText, withdrawnText } from "./page.js";
 import { applyReveal, canReveal, hiddenLines, reveal, revealFailure, revealPath, SHOWN_TO_YOU } from "./reveal.js";
 import { agentName } from "./scope.js";
 import { canStartPasskey, cascadeConfirmation, headline, summarize } from "./summary.js";
@@ -49,7 +53,13 @@ function hex(bytes) {
 // signedText is the footer: the hash the passkey signs, shortened.
 export function signedText(challenge, rows) {
   const h = hex(challenge);
-  return `You sign sha256:${h.slice(0, 4)}\u2026${h.slice(-4)} over the statement, its parameters and these ${rows === 1 ? "1 row" : `${rows} rows`}.`;
+  return `You sign sha256:${h.slice(0, 4)}\u2026${h.slice(-4)} over the request and these ${rows === 1 ? "1 row" : `${rows} rows`}.`;
+}
+
+// linesNote is the note above the rows: what is highlighted, and that the
+// store (named from store.kind) checks the rows again.
+export function linesNote(storeKind) {
+  return `Highlighted values are what the request sets. ${storeName(storeKind)} checks these exact rows again before the change commits.`;
 }
 
 // ID_SHOWN is how much of the approval id the top bar shows; all of it on hover.
@@ -65,15 +75,20 @@ function renderSummary(req, summary) {
   $("item-id").title = req.approvalId;
   $("headline").textContent = visibleText(headline(summary));
   $("headline").classList.toggle("cascades", summary.cascadedRows > 0);
-  // The agent by its name, derived from the signed role (basalt_agent_bot
-  // is bot), with the whole role on hover.
+  // The agent by its name (agent:bot is bot), with the signed text on hover.
   $("agent").textContent = visibleText(agentName(b.agent));
   $("agent").title = visibleText(b.agent);
-  $("database").textContent = visibleText(b.database);
+  $("store").textContent = visibleText(storeText(b.store));
   $("intent").textContent = visibleText(b.intent);
-  $("statement").textContent = visibleText(b.statement, { lines: true });
-  // The signed text, not JSON.parse's rounding of it (paramsText).
-  $("params").textContent = visibleText(paramsText(req.bindingText));
+  $("lines-note").textContent = linesNote(b.store.kind);
+  // One request view per family: SQL only. Another family is not drawn,
+  // and signingRefusal says why.
+  $("request-sql").hidden = b.request.kind !== REQUEST_SQL;
+  if (b.request.kind === REQUEST_SQL) {
+    $("statement").textContent = visibleText(b.request.statement, { lines: true });
+    // The signed text, not JSON.parse's rounding of it (paramsText).
+    $("params").textContent = visibleText(paramsText(req.bindingText));
+  }
   $("rows").textContent = String(b.rows);
   $("expires").textContent = b.expiresAt.toLocaleString();
   const now = new Date();
@@ -92,13 +107,13 @@ const INSERT_NOTE = "New row. Columns not listed are filled in by the database."
 // them only, and as not checked when Postgres left out secret columns;
 // until then its values show as dots, and on a long link it says where to
 // see them.
-export function lineGroups(lines, shown = new Map(), longLink = false, columns = new Map()) {
+export function lineGroups(lines, shown = new Map(), longLink = false, fields = new Map()) {
   return changeGroups(
     lines.map((line, index) => ({ line, index })),
     {
       mid: "old",
       shown,
-      columns,
+      fields,
       longLink,
       who: null,
       skipped: () => false,
@@ -152,6 +167,17 @@ async function loadRequest(hash) {
   return { req, relay: { path: paths.relay, secret, session } };
 }
 
+// withdrawnNow shows the held write withdrawn when err is the engine's
+// refusal of a request the agent withdrew (a page opened before it did),
+// and ends the session: nothing is left to sign or reveal.
+function withdrawnNow(relay, err) {
+  const text = withdrawnText(err);
+  if (text === null) return false;
+  if (relay) endSession(relay.session, ENGINE_BUTTONS);
+  showWithdrawn("state", text);
+  return true;
+}
+
 // finish relays the signed response to the engine that served the short
 // link. Nothing is ever shown to paste: when the relay fails, the person
 // opens the link again or asks the agent for a new one.
@@ -164,14 +190,16 @@ async function finish(response, relay, binding) {
     endSession(relay.session, ENGINE_BUTTONS);
     setPill("state", "Approved", "ok");
   } catch (err) {
+    if (withdrawnNow(relay, err)) return;
     showRelayFailed(relayFailure(err, "approval"));
     setPill("state", "Not approved", "bad");
   }
 }
 
-async function approve(rp, req, summary, relay) {
+export async function approve(rp, req, summary, relay) {
   if (!gate(req, summary)) return;
-  $("approve").disabled = true;
+  const done = busy($("approve"), "Waiting for your passkey…");
+  if (!done) return;
   try {
     const cred = await navigator.credentials.get({
       publicKey: {
@@ -183,6 +211,7 @@ async function approve(rp, req, summary, relay) {
       },
     });
     const r = cred.response;
+    done.label("Sending…");
     await finish(
       {
         approvalId: req.approvalId,
@@ -194,7 +223,11 @@ async function approve(rp, req, summary, relay) {
       relay,
       req.binding,
     );
+    // Signed, and the page says how it went: the button stays off.
+    done();
+    $("approve").disabled = true;
   } catch (err) {
+    done();
     gate(req, summary);
     $("status").textContent = webauthnError(err, req.credentialIds.length);
   }
@@ -206,9 +239,14 @@ const describe = (err) => linkFailure(err, "approval", APPROVE_REOPEN);
 const ENGINE_BUTTONS = ["reveal"];
 
 function renderLines(state) {
+  // Lines in a shape the page cannot draw are not drawn as records.
+  if (signingRefusal(state.req) !== null) {
+    $("lines").replaceChildren();
+    return;
+  }
   const longLink = state.relay === null;
   const shown = state.valuesHidden ? new Map() : state.shown;
-  $("lines").replaceChildren(...lineGroups(state.req.lines, shown, longLink, state.req.columns));
+  $("lines").replaceChildren(...lineGroups(state.req.lines, shown, longLink, state.req.fields));
 }
 
 // wireReveal offers Show values on a page the engine served with hidden
@@ -217,10 +255,11 @@ function renderLines(state) {
 function wireReveal(rp, state) {
   const { req, relay } = state;
   if (!canReveal(req, relay)) return;
-  $("reveal-text").textContent = `${hiddenLines(req)} of these rows are in tables the agent cannot read. You can see their values with your passkey; the agent still cannot.`;
+  $("reveal-text").textContent = `${hiddenLines(req)} of these rows are in resources the agent cannot read. You can see their values with your passkey; the agent still cannot.`;
   $("reveal-box").hidden = false;
   $("reveal").addEventListener("click", async () => {
-    $("reveal").disabled = true;
+    const done = busy($("reveal"), "Waiting for your passkey…");
+    if (!done) return;
     $("reveal-status").textContent = "";
     try {
       const shown = await reveal({
@@ -233,12 +272,15 @@ function wireReveal(rp, state) {
         session: relay.session,
         getAssertion: (options) => navigator.credentials.get(options),
       });
+      done();
       applyReveal(state, req, shown);
       renderLines(state);
       $("reveal").hidden = true;
       $("reveal-text").textContent = SHOWN_TO_YOU;
       $("hide-values").hidden = false;
     } catch (err) {
+      done();
+      if (withdrawnNow(relay, err)) return;
       const failure = revealFailure(err, KIND_APPROVE);
       $("reveal-status").textContent = failure?.text ?? (err?.name === "NotAllowedError" ? webauthnError(err, req.credentialIds.length) : personText(err) || err.message);
       $("reveal").disabled = failure?.final === true;
@@ -262,6 +304,7 @@ async function main() {
     rp = relyingParty(window.location);
     ({ req, relay } = await loadOrPaste(loadRequest, describe));
   } catch (err) {
+    if (withdrawnNow(null, err)) return;
     fail(describe(err));
     return;
   }
@@ -272,6 +315,12 @@ async function main() {
   renderLines(state);
   wireReveal(rp, state);
   $("main").hidden = false;
+  const refusal = signingRefusal(req);
+  if (refusal !== null) {
+    $("approve").disabled = true;
+    $("status").textContent = refusal;
+    return;
+  }
   if (req.binding.expiresAt.getTime() <= Date.now()) {
     $("approve").disabled = true;
     $("status").textContent = "This approval expired. The write stays blocked; the agent has to ask again.";

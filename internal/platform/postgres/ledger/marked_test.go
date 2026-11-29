@@ -14,9 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/approvalstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/largevalue"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
@@ -49,44 +50,29 @@ func largeLedger(t *testing.T) (*guardtest.Agent, uuid.UUID, string) {
 	return a, in.RunID, big
 }
 
-// TestMarkedReadsLeaveOutLargeValuesThePersonsReadsDoNot: the agent's
-// reads name the value over 1 MiB and leave the image past
-// 8 MiB out whole (absent in the record, never null); basalt log's reads
-// of the same changes return every value in full.
-func TestMarkedReadsLeaveOutLargeValuesThePersonsReadsDoNot(t *testing.T) {
+// TestMarkedReadsLeaveOutLargeValues: the agent's reads name the value over
+// 1 MiB and leave the image past 8 MiB out whole (absent in the record,
+// never null).
+func TestMarkedReadsLeaveOutLargeValues(t *testing.T) {
 	t.Parallel()
 	a, run, big := largeLedger(t)
 	ctx := context.Background()
 	p := action.ChangeListParams{Params: pagination.Params{Limit: 10, Sort: "id"}, RunID: run}
 
-	full, err := ledger.ListChanges(ctx, a.Conn, p)
-	require.NoError(t, err)
-	require.Len(t, full.Items, 2)
-	fullRows, err := ledger.RowChanges(ctx, a.Conn, []uuid.UUID{full.Items[0].ID, full.Items[1].ID})
-	require.NoError(t, err)
-	require.Equal(t, big, fullRows[full.Items[0].ID][0].After["body"])
-	require.Len(t, fullRows[full.Items[1].ID][0].After, 6)
-	require.Nil(t, fullRows[full.Items[0].ID][0].LargeValues)
-	// The person's read carries a summary of each value over 1 MiB for the
-	// CLI to print, matching the marker the agent sees.
-	require.Equal(t, "(1.0 MiB, sha256 "+hexSHA(big)+")", fullRows[full.Items[0].ID][0].Marks.After["body"])
-	require.Empty(t, fullRows[full.Items[0].ID][0].Marks.Before)
-	require.Empty(t, fullRows[full.Items[0].ID][0].Marks.Key)
-
 	marked, err := ledger.ListChangesMarked(ctx, a.Conn, p)
 	require.NoError(t, err)
 	require.Len(t, marked.Items, 2)
 	first, second := marked.Items[0], marked.Items[1]
-	require.Equal(t, full.Items[0].Statement, first.Statement)
+	require.NotEmpty(t, first.Statement)
 	require.Nil(t, first.LargeValues, "the statement is small")
-	require.Equal(t, full.Items[1].Statement, second.Statement)
+	require.NotEmpty(t, second.Statement)
 
 	rows, err := ledger.RowChangesMarked(ctx, a.Conn, []uuid.UUID{first.ID, second.ID})
 	require.NoError(t, err)
 	r := rows[first.ID][0]
 	require.Equal(t, map[string]any{"id": float64(1)}, r.After, "body is absent")
 	require.Equal(t, map[string]any{"id": float64(1), "body": "small"}, r.Before)
-	require.Equal(t, []largevalue.Entry{{In: "AFTER", Column: "body", Bytes: int64(len(big)), SHA256: hexSHA(big)}}, r.LargeValues)
+	require.Equal(t, []largevalue.Entry{{In: "AFTER", Field: "body", Bytes: int64(len(big)), SHA256: hexSHA(big)}}, r.LargeValues)
 
 	w := rows[second.ID][0]
 	require.Len(t, w.Before, 6, "the first 5 MB image fits")
@@ -94,7 +80,7 @@ func TestMarkedReadsLeaveOutLargeValuesThePersonsReadsDoNot(t *testing.T) {
 	require.Nil(t, w.After)
 	require.Len(t, w.LargeValues, 1)
 	require.Equal(t, "AFTER", w.LargeValues[0].In)
-	require.Empty(t, w.LargeValues[0].Column)
+	require.Empty(t, w.LargeValues[0].Field)
 
 	raw, err := json.Marshal(ledger.RecordFromDomain(second, rows[second.ID]))
 	require.NoError(t, err)
@@ -105,15 +91,11 @@ func TestMarkedReadsLeaveOutLargeValuesThePersonsReadsDoNot(t *testing.T) {
 	require.NotContains(t, row, "after", "an image left out whole is absent, never null")
 	require.Contains(t, row, "before")
 	require.Contains(t, row, "largeValues")
-
-	raw, err = json.Marshal(ledger.RecordFromDomain(full.Items[1], fullRows[full.Items[1].ID]))
-	require.NoError(t, err)
-	require.NotContains(t, string(raw), "largeValues", "basalt log --json is unchanged")
 }
 
 // TestMarkedRevertLinesCutChangeIDs: a plan line of a row touched by more
 // than 100 changes carries the first 100 on the agent's read, with the
-// rest counted; the person's read has them all.
+// rest counted.
 func TestMarkedRevertLinesCutChangeIDs(t *testing.T) {
 	t.Parallel()
 	d := guardtest.New(t)
@@ -134,35 +116,29 @@ func TestMarkedRevertLinesCutChangeIDs(t *testing.T) {
 	prep, err := guardPrepare(t, a, in.RunID)
 	require.NoError(t, err)
 
-	p := action.RevertLineParams{Params: pagination.Params{Limit: pagination.MaxLimit}, RevertID: prep}
+	p := revertstore.RevertLineParams{Params: pagination.Params{Limit: pagination.MaxLimit}, RevertID: prep}
 	cut := 0
 	for {
-		full, err := ledger.ListRevertLines(ctx, a.Conn, p)
-		require.NoError(t, err)
 		marked, err := ledger.ListRevertLinesMarked(ctx, a.Conn, p)
 		require.NoError(t, err)
-		require.Len(t, marked.Items, len(full.Items))
-		require.Equal(t, full.NextCursor, marked.NextCursor)
-		for i, l := range marked.Items {
-			var line, whole struct {
+		for _, l := range marked.Items {
+			var line struct {
 				ChangeIDs []string `json:"changeIds"`
 				More      int      `json:"moreChangeIds"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(l.Text), &line))
-			require.NoError(t, json.Unmarshal([]byte(full.Items[i].Text), &whole))
-			if len(whole.ChangeIDs) <= largevalue.MaxChangeIDs {
-				require.Equal(t, whole.ChangeIDs, line.ChangeIDs)
-				require.Zero(t, line.More)
+			if line.More == 0 {
+				require.LessOrEqual(t, len(line.ChangeIDs), largevalue.MaxChangeIDs)
 				continue
 			}
 			cut++
-			require.Equal(t, whole.ChangeIDs[:largevalue.MaxChangeIDs], line.ChangeIDs)
-			require.Equal(t, len(whole.ChangeIDs)-largevalue.MaxChangeIDs, line.More)
+			require.Len(t, line.ChangeIDs, largevalue.MaxChangeIDs)
+			require.Positive(t, line.More)
 		}
-		if full.NextCursor == "" {
+		if marked.NextCursor == "" {
 			break
 		}
-		p.Cursor = full.NextCursor
+		p.Cursor = marked.NextCursor
 	}
 	require.Equal(t, 1, cut, "row 1's line, touched by 121 changes")
 }
@@ -173,7 +149,7 @@ func itoa(i int) string { return strconv.Itoa(i) }
 // does on the agent's credential.
 func guardPrepare(t *testing.T, a *guardtest.Agent, run uuid.UUID) (uuid.UUID, error) {
 	t.Helper()
-	prep, err := guard.PrepareRevert(context.Background(), a.Conn, action.Scope{Kind: revert.ScopeRun, ID: run}, "Undo the counts")
+	prep, err := guard.PrepareRevert(context.Background(), a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: run}, "Undo the counts")
 	if err != nil {
 		return uuid.Nil, err
 	}
@@ -192,15 +168,42 @@ func TestListOpenApprovalsReadsAHeldWrite(t *testing.T) {
 	in := newRun(t, a, "remove a lead")
 	ctx := context.Background()
 	sql := "DELETE FROM public.leads WHERE id = $1"
-	store := postgres.NewStore(a.Conn, sqlguard.DefaultLimits(), time.Now)
-	lines, err := store.Preview(ctx, action.Intent(in), sql, []any{1}, nil)
+	store := postgres.NewStore(a.Conn, action.DefaultLimits(), time.Now)
+	req := action.Request{Text: sql, Params: []any{1}}
+	p, err := store.Preview(ctx, action.Intent(in), req)
 	require.NoError(t, err)
-	_, err = store.Hold(ctx, action.Intent(in), action.HoldRequest{Statement: sql, Params: []any{1}, Lines: lines})
+	_, err = store.Hold(ctx, action.Intent(in), approvalstore.HoldRequest{Op: action.OpDelete, Request: req, Assigned: p.Assigned, Lines: p.Lines})
 	require.NoError(t, err)
-	page, err := ledger.ListOpenApprovals(ctx, a.Conn, action.ApprovalListParams{Params: pagination.Params{Limit: 1}})
+	page, err := ledger.ListOpenApprovals(ctx, a.Conn, approvalstore.ApprovalListParams{Params: pagination.Params{Limit: 1}})
 	require.NoError(t, err)
 	require.Len(t, page.Items, 1)
-	require.Equal(t, sql, page.Items[0].Statement)
-	require.JSONEq(t, `[1]`, string(page.Items[0].Params))
+	got := page.Items[0].Request
+	require.Equal(t, "SQL", got.Kind)
+	require.Equal(t, sql, got.Text)
+	require.JSONEq(t, `[1]`, string(got.Params))
 	require.Nil(t, page.Items[0].LargeValues)
+}
+
+// TestFindApprovalReadsTheHeldRequest: the read of one held write returns
+// its request with the family the binding names (request.kind), its text
+// and its params.
+func TestFindApprovalReadsTheHeldRequest(t *testing.T) {
+	t.Parallel()
+	d := guardtest.New(t).WithDemo(t)
+	a := d.NewAgent(t, "bot", leads, leads)
+	in := newRun(t, a, "remove a lead")
+	ctx := context.Background()
+	sql := "DELETE FROM public.leads WHERE id = $1"
+	store := postgres.NewStore(a.Conn, action.DefaultLimits(), time.Now)
+	req := action.Request{Text: sql, Params: []any{1}}
+	p, err := store.Preview(ctx, action.Intent(in), req)
+	require.NoError(t, err)
+	held, err := store.Hold(ctx, action.Intent(in), approvalstore.HoldRequest{Op: action.OpDelete, Request: req, Assigned: p.Assigned, Lines: p.Lines})
+	require.NoError(t, err)
+	found, err := ledger.FindApproval(ctx, a.Conn, held.ApprovalID)
+	require.NoError(t, err)
+	require.Equal(t, held.ApprovalID, found.ID)
+	require.Equal(t, "SQL", found.Request.Kind)
+	require.Equal(t, sql, found.Request.Text)
+	require.JSONEq(t, `[1]`, string(found.Request.Params))
 }

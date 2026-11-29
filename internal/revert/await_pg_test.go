@@ -11,12 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	corerevert "github.com/basaltdbhq/basaltdb/internal/core/revert"
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	linksvc "github.com/basaltdbhq/basaltdb/internal/links"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
-	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/ledger"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
 	postgres "github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
 	"github.com/basaltdbhq/basaltdb/internal/revert"
@@ -42,17 +42,17 @@ func TestRequestRevertWaitCancelled(t *testing.T) {
 	in := guard.Intent{RunID: uuid.Must(uuid.NewV7()), Text: "Mark leads won"}
 	require.NoError(t, guard.StartRun(ctx, a.Conn, in))
 	require.NoError(t, guardtest.Guarded(ctx, a.Conn, in, `UPDATE public.leads SET status = 'won' WHERE id = 86`))
-	prep, err := guard.PrepareRevert(ctx, a.Conn, action.Scope{Kind: corerevert.ScopeRun, ID: in.RunID}, "Undo")
+	prep, err := guard.PrepareRevert(ctx, a.Conn, revertstore.Scope{Kind: corerevert.ScopeRun, ID: in.RunID}, "Undo")
 	require.NoError(t, err)
 
 	// The revert use case as the engine runs its wait: the agent's store,
 	// and the delivery's poll loop.
-	pool, err := postgres.NewPool(ctx, a.URL, 2)
+	pool, _, err := postgres.NewSwitchablePool(ctx, a.URL, 2)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	finds := &countedFinds{Store: postgres.NewStore(resultsize.Pool(pool), sqlguard.DefaultLimits(), time.Now)}
+	finds := &countedFinds{Store: postgres.NewStore(resultsize.Pool(pool), action.DefaultLimits(), time.Now)}
 	delivery := linksvc.New(linksvc.Core{Name: "bot", Log: slog.New(slog.DiscardHandler), Now: time.Now}, &linksvc.Deps{Poll: 10 * time.Millisecond}, nil, nil)
-	rc := revert.New(revert.Core{Name: "bot", Log: slog.New(slog.DiscardHandler), Now: time.Now}, &revert.Deps{Store: finds, ErrNotFound: ledger.ErrRevertNotFound}, nil, delivery, nil, nil)
+	rc := revert.New(revert.Core{Name: "bot", Log: slog.New(slog.DiscardHandler), Now: time.Now}, revert.StoreSet{Limits: revert.Limits{Prepare: guardmodel.MCPPrepareTimeout}, Records: finds, Undo: finds, Proofs: finds}, &revert.Deps{}, nil, delivery, nil, nil)
 
 	waitCtx, cancel := context.WithCancel(ctx)
 	go func() {

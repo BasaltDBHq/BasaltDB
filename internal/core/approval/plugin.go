@@ -4,7 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
+	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,13 +14,15 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/linkcodec"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
+	"github.com/basaltdbhq/basaltdb/internal/core/textrule"
+	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
 // Plugin approvals (CONTRACT.md, Plugins, What a plugin approval binds and
-// The plugin approval page): the binding text Postgres builds for a plugin
+// The plugin approval page): the binding text the guard builds for a plugin
 // install or change, the settings text that travels beside it, the request
 // a plugin approval link carries, and the code the page outputs. As for
-// held writes, nothing here decides whether an approval counts: Postgres
+// held writes, nothing here decides whether an approval counts: the guard
 // does, in basalt_meta.submit_plugin_approval.
 
 const (
@@ -34,7 +37,7 @@ const (
 type PluginBinding struct {
 	Kind           string          `json:"kind"`
 	ApprovalID     uuid.UUID       `json:"approvalId"`
-	Database       string          `json:"database"`
+	Store          BindingStore    `json:"store"`
 	ExpiresAt      time.Time       `json:"expiresAt"`
 	RequestedBy    string          `json:"requestedBy"`
 	Agents         []string        `json:"agents"`
@@ -53,17 +56,18 @@ type PluginBinding struct {
 	Change         json.RawMessage `json:"change,omitempty"`
 }
 
-// ParsePluginBinding parses a plugin approval's binding text: kind PLUGIN,
-// no unknown key, an approval id, and both hashes lowercase sha256 hex.
+// ParsePluginBinding parses a plugin approval's binding text: the text
+// rules, kind PLUGIN, no unknown key, an approval id, the store, every
+// agent agent:<name>, and both hashes lowercase sha256 hex.
 func ParsePluginBinding(text string) (PluginBinding, error) {
-	var b PluginBinding
-	dec := json.NewDecoder(strings.NewReader(text))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&b); err != nil {
+	if err := textrule.Check(text); err != nil {
 		return PluginBinding{}, Invalid("plugin binding: %v", err)
 	}
-	if dec.More() {
+	var b PluginBinding
+	if err := strictjson.Decode([]byte(text), &b); errors.Is(err, strictjson.ErrTrailingData) {
 		return PluginBinding{}, Invalid("plugin binding has data after its end")
+	} else if err != nil {
+		return PluginBinding{}, Invalid("plugin binding: %v", err)
 	}
 	if b.Kind != KindPlugin {
 		return PluginBinding{}, Invalid("binding kind %q is not a plugin approval", b.Kind)
@@ -73,6 +77,15 @@ func ParsePluginBinding(text string) (PluginBinding, error) {
 	}
 	if !isSHA256Hex(b.ManifestSHA256) || !isSHA256Hex(b.SettingsSHA256) {
 		return PluginBinding{}, Invalid("plugin binding manifestSha256 and settingsSha256 must be lowercase sha256 hex")
+	}
+	if err := CheckStore(b.Store); err != nil {
+		return PluginBinding{}, err
+	}
+	if err := CheckBasaltFields(text); err != nil {
+		return PluginBinding{}, err
+	}
+	if !IsAgentName(b.RequestedBy) || len(b.Agents) == 0 || slices.ContainsFunc(b.Agents, func(a string) bool { return !IsAgentName(a) }) {
+		return PluginBinding{}, Invalid("plugin binding names an agent that is not agent:<name>")
 	}
 	return b, nil
 }
@@ -117,13 +130,21 @@ func (r PluginRequest) Check() (PluginBinding, error) {
 	if SettingsHash(r.Settings) != b.SettingsSHA256 {
 		return PluginBinding{}, Invalid("the settings text does not match the binding's settingsSha256")
 	}
+	if err := textrule.Check(r.Settings); err != nil {
+		return PluginBinding{}, Invalid("plugin settings: %v", err)
+	}
 	return b, nil
 }
 
 // Fragment returns the link fragment (without '#') in format 2: exactly two
 // texts, the binding and then the settings, and the database's credential
 // ids (CONTRACT.md, Format 2).
+// The engine relays only texts that follow the text rules (CONTRACT.md,
+// Stores, Text rules): it refuses any other.
 func (r PluginRequest) Fragment() (string, error) {
+	if err := CheckTexts(r.Binding, []string{r.Settings}...); err != nil {
+		return "", err
+	}
 	return linkcodec.EncodeRequest(r.Binding, []string{r.Settings}, r.CredentialIDs)
 }
 
@@ -139,64 +160,17 @@ func (r PluginRequest) URL(base string) (string, error) {
 	return links.PluginApproval(base, r.ApprovalID) + "#" + frag, nil
 }
 
-// pluginTexts is how many texts a plugin approval link carries: the
-// binding, then the settings.
-const pluginTexts = 2
-
-// ParsePluginRequest decodes a plugin approval link fragment, with or
-// without '#', and checks it (Check). Only format 2 is read: a plugin
-// approval link was never written in format 1.
-func ParsePluginRequest(fragment string) (PluginRequest, PluginBinding, error) {
-	if strings.HasPrefix(strings.TrimPrefix(fragment, "#"), linkcodec.Format1) {
-		return PluginRequest{}, PluginBinding{}, Invalid("a plugin approval link is format %q only", linkcodec.Format2)
-	}
-	r, err := linkcodec.DecodeRequest(fragment, pluginTexts-1, func(binding string, lines []string, ids []passkey.Bytes) PluginRequest {
-		out := PluginRequest{Binding: binding, Settings: lines[0], CredentialIDs: ids}
-		if b, err := ParsePluginBinding(binding); err == nil {
-			out.ApprovalID = b.ApprovalID
-		}
-		return out
-	})
-	if err != nil {
-		return PluginRequest{}, PluginBinding{}, Invalid("plugin approval request %v", err)
-	}
-	b, err := r.Check()
-	if err != nil {
-		return PluginRequest{}, PluginBinding{}, err
-	}
-	return r, b, nil
-}
-
 // PluginApprovalResponse is what the plugin approval page outputs after the person
 // signs (api/plugin/approval/response.schema.json), and the body of POST
 // /api/v1/plugins/{approvalId}/approve.
 type PluginApprovalResponse struct {
-	ApprovalID        uuid.UUID     `json:"approvalId"`
-	CredentialID      passkey.Bytes `json:"credentialId"`
-	AuthenticatorData passkey.Bytes `json:"authenticatorData"`
-	ClientDataJSON    passkey.Bytes `json:"clientDataJson"`
-	Signature         passkey.Bytes `json:"signature"`
+	ApprovalID uuid.UUID `json:"approvalId"`
+	passkey.SignedAssertion
 }
 
-// NewPluginApprovalResponse wraps an assertion for approvalID.
-func NewPluginApprovalResponse(approvalID uuid.UUID, a passkey.Assertion) PluginApprovalResponse {
-	return PluginApprovalResponse{
-		ApprovalID:        approvalID,
-		CredentialID:      a.CredentialID,
-		AuthenticatorData: a.AuthenticatorData,
-		ClientDataJSON:    a.ClientDataJSON,
-		Signature:         a.Signature,
-	}
-}
-
-// Assertion returns the WebAuthn assertion the response carries.
-func (r PluginApprovalResponse) Assertion() passkey.Assertion {
-	return passkey.Assertion{
-		CredentialID:      r.CredentialID,
-		AuthenticatorData: r.AuthenticatorData,
-		ClientDataJSON:    r.ClientDataJSON,
-		Signature:         r.Signature,
-	}
+// Signed returns the approval id and the assertion.
+func (r PluginApprovalResponse) Signed() (uuid.UUID, passkey.SignedAssertion) {
+	return r.ApprovalID, r.SignedAssertion
 }
 
 // DecodePluginResponse decodes the signed response the plugin approval
@@ -204,30 +178,8 @@ func (r PluginApprovalResponse) Assertion() passkey.Assertion {
 // refused.
 func DecodePluginResponse(raw []byte) (PluginApprovalResponse, error) {
 	var r PluginApprovalResponse
-	if err := passkey.DecodeStrict(raw, &r); err != nil {
-		return PluginApprovalResponse{}, Invalid("%v", err)
-	}
-	if r.ApprovalID == uuid.Nil || len(r.CredentialID) == 0 || len(r.AuthenticatorData) == 0 || len(r.ClientDataJSON) == 0 || len(r.Signature) == 0 {
-		return PluginApprovalResponse{}, Invalid("plugin approval response is missing a field")
+	if err := DecodeSigned(raw, &r, "plugin approval response is missing a field"); err != nil {
+		return PluginApprovalResponse{}, err
 	}
 	return r, nil
-}
-
-// VerifyPlugin checks a response against the binding text it should sign
-// and the stored passkey, the way submit_plugin_approval does (without the
-// approval's state and expiry, which only Postgres knows). It returns the
-// new signature counter.
-func VerifyPlugin(bindingText string, cred passkey.Credential, r PluginApprovalResponse) (uint32, error) {
-	b, err := ParsePluginBinding(bindingText)
-	if err != nil {
-		return 0, err
-	}
-	if b.ApprovalID != r.ApprovalID {
-		return 0, Invalid("response is for plugin approval %s, binding for %s", r.ApprovalID, b.ApprovalID)
-	}
-	count, err := passkey.VerifyAssertion(cred, Challenge(bindingText), r.Assertion())
-	if err != nil {
-		return 0, fmt.Errorf("plugin approval %s: %w", r.ApprovalID, err)
-	}
-	return count, nil
 }

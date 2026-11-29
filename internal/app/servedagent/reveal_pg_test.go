@@ -22,7 +22,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval/approvaltest"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
+	"github.com/basaltdbhq/basaltdb/internal/core/approvalstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/links/linkstest"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
@@ -287,7 +287,7 @@ func TestAgentCannotRevealHiddenRows(t *testing.T) {
 			"a forged Origin":         {"http://localhost:9999", valid, http.StatusForbidden},
 			"no Origin":               {"", valid, http.StatusForbidden},
 			"a proof the agent made":  {pageOrigin, revealBody(t, agentMade, it.kind, it.id, nonce, hash), http.StatusConflict},
-			"the item's signature":    {pageOrigin, revealBody(t, signed(approval.Challenge(it.binding)), it.kind, it.id, nonce, hash), http.StatusConflict},
+			"the item's signature":    {pageOrigin, revealBody(t, signed(passkeytest.Challenge(it.binding)), it.kind, it.id, nonce, hash), http.StatusConflict},
 			"a widen proof":           {pageOrigin, revealBody(t, signed(reverttest.RescopeChallenge(it.id, nonce, widenKey, `{}`)), it.kind, it.id, nonce, hash), http.StatusConflict},
 			"a proof of another kind": {pageOrigin, revealBody(t, s.personSigns(t), otherKind, it.id, nonce, hash), http.StatusConflict},
 		} {
@@ -296,7 +296,7 @@ func TestAgentCannotRevealHiddenRows(t *testing.T) {
 			require.Equal(t, c.status, status, "%s %s: %v", it.kind, name, out)
 			require.NotContains(t, out, "rows", name)
 			if c.status == http.StatusConflict {
-				require.Equal(t, guardmodel.RevealRefused, out["reason"], "%s %s", it.kind, name)
+				require.Equal(t, guard.RevealRefused, out["reason"], "%s %s", it.kind, name)
 			}
 			again, _ := it.state(t)
 			require.Equal(t, nonce, again, "%s %s: the nonce is unchanged", it.kind, name)
@@ -309,7 +309,7 @@ func TestAgentCannotRevealHiddenRows(t *testing.T) {
 		require.NotEqual(t, nonce, used, "%s: a valid use replaces the nonce", it.kind)
 		var replay map[string]any
 		require.Equal(t, http.StatusConflict, s.pages.post(it.path, pageOrigin, it.secret, valid, &replay))
-		require.Equal(t, guardmodel.RevealRefused, replay["reason"])
+		require.Equal(t, guard.RevealRefused, replay["reason"])
 		after, _ := it.state(t)
 		require.Equal(t, used, after, "%s: a replay changes nothing", it.kind)
 		for _, r := range answer.Rows {
@@ -420,44 +420,54 @@ func TestAgentRoleCannotRevealDirectly(t *testing.T) {
 	made := passkey.Assertion{CredentialID: []byte("x"), AuthenticatorData: make([]byte, 37), ClientDataJSON: []byte("{}"), Signature: []byte{0x30, 0}}
 
 	_, err = guard.RevealRevertRows(ctx, conn, uuid.MustParse(s.revertID), made, key)
-	requireRevealRefused(t, err, guardmodel.CodeRevertInvalid)
+	requireRevealRefused(t, err, guard.CodeRevertInvalid)
 	_, err = guard.OpenReveal(ctx, conn, uuid.MustParse(s.approval), made, key)
-	requireRevealRefused(t, err, guardmodel.CodeApprovalInvalid)
+	requireRevealRefused(t, err, guard.CodeApprovalInvalid)
 
-	// A preview of the held write with a ticket the agent guessed.
+	// The engine's one-call reveal of the held write with a proof the agent
+	// made: the reveal's ticket never leaves the store, so a guessed ticket
+	// is the guard's own test (TestRevealApprovalRowsRefused).
 	store := agenttest.PgService(t, s.env.a.URL, agenttest.WithConns(1)).Store
 	in := guard.Intent{RunID: uuid.MustParse(s.heldRun), Text: "Lead 20 left"}
-	_, err = store.RevealPreview(ctx, action.Intent(in), action.OpDelete, dropLead, []any{json.Number("20")}, uuid.MustParse(s.approval), make([]byte, 16))
-	requireRevealRefused(t, err, guardmodel.CodeApprovalInvalid)
+	_, err = store.RevealHeld(ctx, uuid.MustParse(s.approval), approvalstore.HeldRun{Intent: action.Intent(in), Request: heldDropLead("20")}, made, key)
+	requireRevealRefused(t, err, guard.CodeApprovalInvalid)
+}
+
+// heldDropLead is the held request of dropLead with param as its value.
+func heldDropLead(param string) approval.HeldRequest {
+	return approval.HeldRequest{Kind: approval.RequestSQL, Statement: dropLead, Params: []json.RawMessage{json.RawMessage(param)}}
 }
 
 // An approval reveal answers ROWS_CHANGED when a hidden row changed since
 // the hold; a re-run of other parameters or another statement, even with
-// the person's ticket, is REVEAL_REFUSED.
+// the person's proof, is REVEAL_REFUSED.
 func TestApprovalRevealRowsChangedAndMismatch(t *testing.T) {
 	t.Parallel()
 	s := newRevealSetup(t)
-	ctx := context.Background()
-	req, b := s.approvalRequest(t)
 	id := uuid.MustParse(s.approval)
 
-	// The person's ticket, opened as the engine does.
+	// The person's proof, made fresh for each reveal as the page does; the
+	// store opens the reveal and re-runs the request it is given.
 	store := agenttest.PgService(t, s.env.a.URL, agenttest.WithConns(1)).Store
-	raw := make([]byte, links.SecretBytes)
-	_, err := rand.Read(raw)
-	require.NoError(t, err)
-	key, err := approval.RevealKey(raw)
-	require.NoError(t, err)
-	ch, err := approvaltest.RevealChallenge(approval.KindApprove, id, req.RevealNonce, key, b.RowsHash)
-	require.NoError(t, err)
-	ticket, err := store.OpenReveal(ctx, id, s.personSigns(t)(ch), key)
-	require.NoError(t, err)
 	in := guard.Intent{RunID: uuid.MustParse(s.heldRun), Text: "Lead 20 left"}
-	_, err = store.RevealPreview(ctx, action.Intent(in), action.OpDelete, dropLead, []any{json.Number("21")}, id, ticket)
-	requireRevealRefused(t, err, guardmodel.CodeApprovalInvalid)
-	_, err = store.RevealPreview(ctx, action.Intent(in), action.OpDelete, dropLead+" AND status IS NOT NULL", []any{json.Number("20")}, id, ticket)
-	requireRevealRefused(t, err, guardmodel.CodeApprovalInvalid)
-	rows, err := store.RevealPreview(ctx, action.Intent(in), action.OpDelete, dropLead, []any{json.Number("20")}, id, ticket)
+	reveal := func(held approval.HeldRequest) ([]approval.RevealedRow, error) {
+		fresh, fb := s.approvalRequest(t)
+		raw := make([]byte, links.SecretBytes)
+		_, err := rand.Read(raw)
+		require.NoError(t, err)
+		key, err := approval.RevealKey(raw)
+		require.NoError(t, err)
+		ch, err := approvaltest.RevealChallenge(approval.KindApprove, id, fresh.RevealNonce, key, fb.RowsHash)
+		require.NoError(t, err)
+		return store.RevealHeld(context.Background(), id, approvalstore.HeldRun{Intent: action.Intent(in), Request: held}, s.personSigns(t)(ch), key)
+	}
+	_, err := reveal(heldDropLead("21"))
+	requireRevealRefused(t, err, guard.CodeApprovalInvalid)
+	other := heldDropLead("20")
+	other.Statement += " AND status IS NOT NULL"
+	_, err = reveal(other)
+	requireRevealRefused(t, err, guard.CodeApprovalInvalid)
+	rows, err := reveal(heldDropLead("20"))
 	require.NoError(t, err, "the held statement with its parameters")
 	require.Len(t, rows, 2)
 
@@ -474,12 +484,12 @@ func TestApprovalRevealRowsChangedAndMismatch(t *testing.T) {
 }
 
 // requireRevealRefused checks err is code with detail REVEAL_REFUSED.
-func requireRevealRefused(t *testing.T, err error, code guardmodel.Code) {
+func requireRevealRefused(t *testing.T, err error, code guard.Code) {
 	t.Helper()
 	got, ok := guard.CodeOf(err)
 	require.True(t, ok, "%v", err)
 	require.Equal(t, code, got)
 	var pe *pgconn.PgError
 	require.ErrorAs(t, err, &pe)
-	require.Equal(t, guardmodel.RevealRefused, pe.Detail)
+	require.Equal(t, guard.RevealRefused, pe.Detail)
 }

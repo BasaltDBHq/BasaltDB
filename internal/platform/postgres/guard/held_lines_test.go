@@ -35,10 +35,10 @@ func docsAgent(t *testing.T, size int) (*guardtest.DB, *guardtest.Agent) {
 // preview lines are over guard.MaxHeldLinesBytes.
 func requireHoldTooLarge(t *testing.T, err error) {
 	t.Helper()
-	requireCode(t, err, guardmodel.CodeNotAllowed)
+	requireCode(t, err, guard.CodeNotAllowed)
 	var pg *pgconn.PgError
 	require.True(t, errors.As(err, &pg))
-	require.Equal(t, guardmodel.DetailHoldTooLarge, pg.Detail)
+	require.Equal(t, guard.DetailHoldTooLarge, pg.Detail)
 	require.Contains(t, pg.Hint, fmt.Sprint(guardmodel.MaxHeldLinesBytes))
 }
 
@@ -83,7 +83,7 @@ func TestHoldRefusesLinesOverTheCap(t *testing.T) {
 	require.NoError(t, tx.Rollback(ctx))
 
 	line := `{"op": "DELETE", "key": {"id": 1}, "old": {"id": 1, "body": "` + strings.Repeat("x", guardmodel.MaxHeldLinesBytes) +
-		`"}, "set": null, "table": "public.docs", "cascaded": false}`
+		`"}, "set": null, "resource": "public.docs", "cascaded": false}`
 	_, err = guard.Hold(ctx, a.Conn, in, bigRowTimeout, guard.HoldRequest{
 		Statement: `DELETE FROM public.docs WHERE id = $1`, Params: []any{1}, Assigned: []string{}, Lines: []string{line},
 	})

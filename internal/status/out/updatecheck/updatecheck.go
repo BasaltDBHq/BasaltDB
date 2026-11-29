@@ -19,6 +19,12 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"golang.org/x/mod/semver"
+
+	"github.com/basaltdbhq/basaltdb/internal/lib/atomicfile"
+	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
+	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 )
 
 // Tunables, named so the rule stays readable.
@@ -129,33 +135,26 @@ func releaseCandidate(tag string) bool { return releaseCandidateRE.MatchString(t
 // pre-releases (a tag suffix or GitHub's flag) only when current is one, and
 // release candidates never.
 func notice(current string, releases []Release) *Notice {
-	cur, ok := parseVersion(current)
+	cur, ok := buildinfo.ParseVersion(current)
 	if !ok || current == DevVersion {
 		return nil
 	}
-	// A candidate build is older than the release it leads up to, but
-	// semantic version order puts v0.1.0-alpha-rc.1 above v0.1.0-alpha: judge
-	// it by its base, and count the release itself as newer.
-	floor, floorEq := cur, false
-	if releaseCandidate(current) {
-		if base, ok := parseVersion(releaseCandidateRE.ReplaceAllString(current, "")); ok {
-			floor, floorEq = base, true
-		}
-	}
 	var best *Release
-	var bestV version
+	var bestV string
 	security := false
 	for i := range releases {
 		r := &releases[i]
 		if releaseCandidate(r.Tag) {
 			continue
 		}
-		v, ok := parseVersion(r.Tag)
-		if !ok || ((v.prerelease() || r.Prerelease) && !cur.prerelease()) || older(v.compare(floor), floorEq) {
+		v, ok := buildinfo.ParseVersion(r.Tag)
+		// A release candidate sorts below its release, so the release is
+		// newer than a candidate build.
+		if !ok || ((semver.Prerelease(v) != "" || r.Prerelease) && semver.Prerelease(cur) == "") || buildinfo.CompareVersions(v, cur) <= 0 {
 			continue
 		}
 		security = security || r.Security
-		if best == nil || v.compare(bestV) > 0 {
+		if best == nil || buildinfo.CompareVersions(v, bestV) > 0 {
 			best, bestV = r, v
 		}
 	}
@@ -169,10 +168,6 @@ func notice(current string, releases []Release) *Notice {
 		URL:      releasePageBase + best.Tag,
 	}
 }
-
-// older reports whether a comparison against the floor rules a release out:
-// below it, or equal to it when the floor is a build's own number.
-func older(c int, floorEq bool) bool { return c < 0 || (c == 0 && !floorEq) }
 
 // Run refreshes the cache now and then whenever it falls due, until ctx is
 // done: for a long-running process (the engine). Errors go to onErr.
@@ -285,23 +280,7 @@ func (c *Checker) save(k cache) error {
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(c.Dir, cacheFile+".*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(cacheFilePerm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(raw); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), c.path())
+	return atomicfile.Write(c.path(), raw, atomicfile.Options{Mode: cacheFilePerm})
 }
 
 // ErrNoDir is returned by CacheDir when no cache directory can be found.
@@ -337,22 +316,40 @@ func (n Notice) AgentMessage(exePath string) string {
 		"Do not upgrade it yourself unless the person says yes.", prefix, n.Current, n.Latest, n.upgradeSentence(exePath))
 }
 
+// upgradeSentence ends at basalt init, the agent's step: an engine service
+// runs its own copy of basalt, which only init's administrator dialog
+// replaces (one password), so the agent never hands the person a root
+// command.
+//
+// An engine service runs from its own copy (osservice.ServiceBinary), which
+// does not say how basalt was installed, so its sentence names both ways.
 func (n Notice) upgradeSentence(exePath string) string {
-	if homebrew(exePath) {
-		return "They upgrade with: brew upgrade basaltdbhq/tap/basaltdb, then restart the engine so it runs the new binary"
+	const then = ", then you run basalt init so the engine runs the new binary (with the engine service, it asks for their password once)"
+	switch {
+	case homebrew(exePath):
+		return "They upgrade with: brew upgrade basaltdbhq/tap/basaltdb" + then
+	case serviceCopy(exePath):
+		return "They upgrade the way they installed it: brew upgrade basaltdbhq/tap/basaltdb if it came from Homebrew, otherwise the new release at " + n.URL + then
 	}
-	return "They get the new release at " + n.URL + " and then restart the engine so it runs the new binary"
+	return "They get the new release at " + n.URL + then
+}
+
+// serviceCopy reports whether exePath is the engine service's own copy of
+// basalt on macOS or Linux.
+func serviceCopy(exePath string) bool {
+	return exePath == osservice.ServiceBinary("darwin") || exePath == osservice.ServiceBinary("linux")
 }
 
 // homebrew reports whether the binary at exePath, symlinks resolved, sits in
-// a Homebrew prefix: a Cellar, or the Apple-silicon or Linux prefix.
+// a Homebrew prefix: a Cellar (formula), a Caskroom (the cask the release
+// publishes), or the Apple-silicon or Linux prefix.
 func homebrew(exePath string) bool {
 	paths := []string{exePath}
 	if resolved, err := filepath.EvalSymlinks(exePath); err == nil {
 		paths = append(paths, resolved)
 	}
 	for _, p := range paths {
-		if strings.Contains(p, "/Cellar/") || strings.Contains(p, "/opt/homebrew/") || strings.Contains(p, "/home/linuxbrew/.linuxbrew/") {
+		if strings.Contains(p, "/Cellar/") || strings.Contains(p, "/Caskroom/") || strings.Contains(p, "/opt/homebrew/") || strings.Contains(p, "/home/linuxbrew/.linuxbrew/") {
 			return true
 		}
 	}

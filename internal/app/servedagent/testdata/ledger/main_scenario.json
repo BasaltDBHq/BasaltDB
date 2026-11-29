@@ -10,7 +10,7 @@
       "has_delete": false,
       "intent": "Tidy the lead list",
       "mode": "APPLY",
-      "op": "SELECT",
+      "op": "READ",
       "params": [],
       "reason": null,
       "revert_id": null,
@@ -19,7 +19,7 @@
       "run_id": "<id-2>",
       "statement": "SELECT id, status FROM leads WHERE id <= 3 ORDER BY id",
       "status": "APPLIED",
-      "table_name": "leads",
+      "table_name": "public.leads",
       "task_id": "<id-3>"
     },
     {
@@ -54,7 +54,7 @@
       "has_delete": false,
       "intent": "Tidy the lead list",
       "mode": "APPLY",
-      "op": "SELECT",
+      "op": "READ",
       "params": [],
       "reason": "the query returned more rows than the read row limit; add a LIMIT or a narrower WHERE",
       "revert_id": null,
@@ -72,11 +72,11 @@
       "approval_id": null,
       "cascaded_rows": 0,
       "change_id": "<id-6>",
-      "code": "SQL_ERROR",
+      "code": "STORE_ERROR",
       "has_delete": false,
       "intent": "Tidy the lead list",
       "mode": "APPLY",
-      "op": "SELECT",
+      "op": "READ",
       "params": [],
       "reason": "column \"nope\" does not exist",
       "revert_id": null,
@@ -85,7 +85,7 @@
       "run_id": "<id-2>",
       "statement": "SELECT nope FROM leads",
       "status": "REFUSED",
-      "table_name": null,
+      "table_name": "public.leads",
       "task_id": "<id-3>"
     },
     {
@@ -98,7 +98,7 @@
       "has_delete": false,
       "intent": "Tidy the lead list",
       "mode": "APPLY",
-      "op": "SELECT",
+      "op": "READ",
       "params": [],
       "reason": "permission denied for table payroll",
       "revert_id": null,
@@ -107,7 +107,7 @@
       "run_id": "<id-2>",
       "statement": "SELECT amount FROM payroll",
       "status": "REFUSED",
-      "table_name": null,
+      "table_name": "public.payroll",
       "task_id": "<id-3>"
     },
     {
@@ -154,7 +154,7 @@
       "run_id": "<id-2>",
       "statement": "UPDATE leads SET score = 1 WHERE id <= 60",
       "status": "REFUSED",
-      "table_name": null,
+      "table_name": "public.leads",
       "task_id": "<id-3>"
     },
     {
@@ -198,7 +198,7 @@
       "run_id": "<id-2>",
       "statement": "UPDATE payroll SET amount = 0",
       "status": "REFUSED",
-      "table_name": null,
+      "table_name": "public.payroll",
       "task_id": "<id-3>"
     },
     {
@@ -207,7 +207,7 @@
       "approval_id": null,
       "cascaded_rows": 0,
       "change_id": "<id-12>",
-      "code": "SQL_ERROR",
+      "code": "STORE_ERROR",
       "has_delete": false,
       "intent": "Set a column that is not there",
       "mode": "APPLY",
@@ -220,7 +220,7 @@
       "run_id": "<id-2>",
       "statement": "UPDATE leads SET nope = 1 WHERE id = 5",
       "status": "REFUSED",
-      "table_name": null,
+      "table_name": "public.leads",
       "task_id": "<id-3>"
     },
     {
@@ -233,7 +233,7 @@
       "has_delete": false,
       "intent": "Tidy the lead list",
       "mode": "APPLY",
-      "op": "SELECT",
+      "op": "READ",
       "params": [
         42
       ],
@@ -244,7 +244,7 @@
       "run_id": "<id-2>",
       "statement": "SELECT id, status FROM leads WHERE id = $1",
       "status": "APPLIED",
-      "table_name": "leads",
+      "table_name": "public.leads",
       "task_id": "<id-3>"
     },
     {
@@ -269,7 +269,7 @@
       "run_id": "<id-2>",
       "statement": "UPDATE leads SET status = $1 WHERE id = $2",
       "status": "REFUSED",
-      "table_name": null,
+      "table_name": "public.leads",
       "task_id": "<id-3>"
     },
     {
@@ -295,7 +295,7 @@
       "run_id": "<id-2>",
       "statement": "UPDATE leads SET status = $1 WHERE id BETWEEN $2 AND $3",
       "status": "REFUSED",
-      "table_name": null,
+      "table_name": "public.leads",
       "task_id": "<id-3>"
     },
     {
@@ -356,7 +356,7 @@
       "has_delete": false,
       "intent": "Only look",
       "mode": "APPLY",
-      "op": "SELECT",
+      "op": "READ",
       "params": [],
       "reason": null,
       "revert_id": null,
@@ -365,7 +365,7 @@
       "run_id": "<id-22>",
       "statement": "SELECT id FROM leads WHERE id = 1",
       "status": "APPLIED",
-      "table_name": "leads",
+      "table_name": "public.leads",
       "task_id": "<id-23>"
     }
   ],
@@ -386,7 +386,8 @@
       "row_key": null,
       "seq": 1,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": null
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -394,33 +395,33 @@
       "depth": null,
       "detail": {
         "durationMs": "<durationMs>",
+        "resources": [
+          "public.leads"
+        ],
         "rows": 3,
         "runId": "<id-2>",
         "statement": "SELECT id, status FROM leads WHERE id <= 3 ORDER BY id",
-        "tables": [
-          "leads"
-        ],
         "taskId": "<id-3>",
         "versions": [
           {
             "key": {
               "id": 1
             },
-            "table": "public.leads",
+            "resource": "public.leads",
             "version": "xmin:<n>"
           },
           {
             "key": {
               "id": 2
             },
-            "table": "public.leads",
+            "resource": "public.leads",
             "version": "xmin:<n>"
           },
           {
             "key": {
               "id": 3
             },
-            "table": "public.leads",
+            "resource": "public.leads",
             "version": "xmin:<n>"
           }
         ]
@@ -428,11 +429,12 @@
       "kind": "READ",
       "new_row": null,
       "old_row": null,
-      "op": "SELECT",
+      "op": "READ",
       "row_key": null,
       "seq": 2,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "SELECT"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -442,6 +444,7 @@
         "code": "STATEMENT_REFUSED",
         "intent": "Tidy the lead list",
         "reason": "DDL_NOT_ALLOWED: DropStmt",
+        "resources": [],
         "runId": "<id-2>",
         "statement": "DROP TABLE leads",
         "taskId": "<id-3>"
@@ -453,7 +456,8 @@
       "row_key": null,
       "seq": 3,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": null
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -463,6 +467,7 @@
         "code": "QUERY_TIMEOUT",
         "intent": "Tidy the lead list",
         "reason": "the query returned more rows than the read row limit; add a LIMIT or a narrower WHERE",
+        "resources": [],
         "runId": "<id-2>",
         "statement": "SELECT g FROM generate_series(1, 1001) g",
         "taskId": "<id-3>"
@@ -470,20 +475,24 @@
       "kind": "REFUSED",
       "new_row": null,
       "old_row": null,
-      "op": "SELECT",
+      "op": "READ",
       "row_key": null,
       "seq": 4,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "SELECT"
     },
     {
       "agent": "<prefix>_agent_bot",
       "change_id": "<id-6>",
       "depth": null,
       "detail": {
-        "code": "SQL_ERROR",
+        "code": "STORE_ERROR",
         "intent": "Tidy the lead list",
         "reason": "column \"nope\" does not exist",
+        "resources": [
+          "public.leads"
+        ],
         "runId": "<id-2>",
         "statement": "SELECT nope FROM leads",
         "taskId": "<id-3>"
@@ -491,11 +500,12 @@
       "kind": "REFUSED",
       "new_row": null,
       "old_row": null,
-      "op": "SELECT",
+      "op": "READ",
       "row_key": null,
       "seq": 5,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "SELECT"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -505,6 +515,9 @@
         "code": "PERMISSION_DENIED",
         "intent": "Tidy the lead list",
         "reason": "permission denied for table payroll",
+        "resources": [
+          "public.payroll"
+        ],
         "runId": "<id-2>",
         "statement": "SELECT amount FROM payroll",
         "taskId": "<id-3>"
@@ -512,11 +525,12 @@
       "kind": "REFUSED",
       "new_row": null,
       "old_row": null,
-      "op": "SELECT",
+      "op": "READ",
       "row_key": null,
       "seq": 6,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "SELECT"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -547,7 +561,8 @@
       },
       "seq": 7,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -557,11 +572,11 @@
         "cascadedRows": 0,
         "durationMs": "<durationMs>",
         "intent": "Lead 4 duplicates lead 3",
+        "resource": "public.leads",
         "rows": 1,
         "runId": "<id-2>",
         "statement": "UPDATE leads SET status = $1 WHERE id = $2",
         "status": "APPLIED",
-        "table": "public.leads",
         "taskId": "<id-3>"
       },
       "kind": "CHANGE",
@@ -571,7 +586,8 @@
       "row_key": null,
       "seq": 8,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -594,7 +610,8 @@
       "row_key": null,
       "seq": 9,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -604,6 +621,9 @@
         "code": "ROW_LIMIT_EXCEEDED",
         "intent": "Reset every score",
         "reason": "ROW_LIMIT_EXCEEDED: more than 50 rows in one action (cascades included)",
+        "resources": [
+          "public.leads"
+        ],
         "runId": "<id-2>",
         "statement": "UPDATE leads SET score = 1 WHERE id <= 60",
         "taskId": "<id-3>"
@@ -615,7 +635,8 @@
       "row_key": null,
       "seq": 10,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -625,6 +646,7 @@
         "code": "STATEMENT_REFUSED",
         "intent": "Tidy up",
         "reason": "DDL_NOT_ALLOWED: DropStmt",
+        "resources": [],
         "runId": "<id-2>",
         "statement": "DROP TABLE leads",
         "taskId": "<id-3>"
@@ -636,7 +658,8 @@
       "row_key": null,
       "seq": 11,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": null
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -646,6 +669,9 @@
         "code": "PERMISSION_DENIED",
         "intent": "Pay nobody",
         "reason": "permission denied for table payroll",
+        "resources": [
+          "public.payroll"
+        ],
         "runId": "<id-2>",
         "statement": "UPDATE payroll SET amount = 0",
         "taskId": "<id-3>"
@@ -657,16 +683,20 @@
       "row_key": null,
       "seq": 12,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
       "change_id": "<id-12>",
       "depth": null,
       "detail": {
-        "code": "SQL_ERROR",
+        "code": "STORE_ERROR",
         "intent": "Set a column that is not there",
         "reason": "column \"nope\" of relation \"leads\" does not exist",
+        "resources": [
+          "public.leads"
+        ],
         "runId": "<id-2>",
         "statement": "UPDATE leads SET nope = 1 WHERE id = 5",
         "taskId": "<id-3>"
@@ -678,7 +708,8 @@
       "row_key": null,
       "seq": 13,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -686,19 +717,19 @@
       "depth": null,
       "detail": {
         "durationMs": "<durationMs>",
+        "resources": [
+          "public.leads"
+        ],
         "rows": 1,
         "runId": "<id-2>",
         "statement": "SELECT id, status FROM leads WHERE id = $1",
-        "tables": [
-          "leads"
-        ],
         "taskId": "<id-3>",
         "versions": [
           {
             "key": {
               "id": 42
             },
-            "table": "public.leads",
+            "resource": "public.leads",
             "version": "xmin:<n>"
           }
         ]
@@ -706,11 +737,12 @@
       "kind": "READ",
       "new_row": null,
       "old_row": null,
-      "op": "SELECT",
+      "op": "READ",
       "row_key": null,
       "seq": 14,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "SELECT"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -720,6 +752,9 @@
         "code": "STALE_READ",
         "intent": "No answer",
         "reason": "STALE_READ: public.leads {\"id\": 42} read at xmin <n>, now <n> (hint: read the row again in this run, then decide)",
+        "resources": [
+          "public.leads"
+        ],
         "runId": "<id-2>",
         "statement": "UPDATE leads SET status = $1 WHERE id = $2",
         "taskId": "<id-3>"
@@ -731,7 +766,8 @@
       "row_key": null,
       "seq": 15,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -741,6 +777,9 @@
         "code": "APPROVAL_INVALID",
         "intent": "Leads 21 to 31 went cold",
         "reason": "APPROVAL_INVALID: not approved yet: the person has not signed it with their passkey",
+        "resources": [
+          "public.leads"
+        ],
         "runId": "<id-2>",
         "statement": "UPDATE leads SET status = $1 WHERE id BETWEEN $2 AND $3",
         "taskId": "<id-3>"
@@ -752,7 +791,8 @@
       "row_key": null,
       "seq": 16,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -770,7 +810,8 @@
       "row_key": null,
       "seq": 17,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": null
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -801,7 +842,8 @@
       },
       "seq": 18,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -832,7 +874,8 @@
       },
       "seq": 19,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -863,7 +906,8 @@
       },
       "seq": 20,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -894,7 +938,8 @@
       },
       "seq": 21,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -925,7 +970,8 @@
       },
       "seq": 22,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -956,7 +1002,8 @@
       },
       "seq": 23,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -987,7 +1034,8 @@
       },
       "seq": 24,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -1018,7 +1066,8 @@
       },
       "seq": 25,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -1049,7 +1098,8 @@
       },
       "seq": 26,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -1080,7 +1130,8 @@
       },
       "seq": 27,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -1111,7 +1162,8 @@
       },
       "seq": 28,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -1121,11 +1173,11 @@
         "cascadedRows": 0,
         "durationMs": "<durationMs>",
         "intent": "Leads 21 to 31 went cold",
+        "resource": "public.leads",
         "rows": 11,
         "runId": "<id-2>",
         "statement": "UPDATE leads SET status = $1 WHERE id BETWEEN $2 AND $3",
         "status": "APPLIED",
-        "table": "public.leads",
         "taskId": "<id-3>"
       },
       "kind": "CHANGE",
@@ -1135,7 +1187,8 @@
       "row_key": null,
       "seq": 29,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_other",
@@ -1153,7 +1206,8 @@
       "row_key": null,
       "seq": 30,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": null
     },
     {
       "agent": "<prefix>_agent_other",
@@ -1184,7 +1238,8 @@
       },
       "seq": 31,
       "table_name": "public.leads",
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_other",
@@ -1194,11 +1249,11 @@
         "cascadedRows": 0,
         "durationMs": "<durationMs>",
         "intent": "Other's work",
+        "resource": "public.leads",
         "rows": 1,
         "runId": "<id-19>",
         "statement": "UPDATE public.leads SET status = 'won' WHERE id = 76",
         "status": "APPLIED",
-        "table": "public.leads",
         "taskId": "<id-20>"
       },
       "kind": "CHANGE",
@@ -1208,7 +1263,8 @@
       "row_key": null,
       "seq": 32,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "UPDATE"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -1226,7 +1282,8 @@
       "row_key": null,
       "seq": 33,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": null
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -1234,19 +1291,19 @@
       "depth": null,
       "detail": {
         "durationMs": "<durationMs>",
+        "resources": [
+          "public.leads"
+        ],
         "rows": 1,
         "runId": "<id-22>",
         "statement": "SELECT id FROM leads WHERE id = 1",
-        "tables": [
-          "leads"
-        ],
         "taskId": "<id-23>",
         "versions": [
           {
             "key": {
               "id": 1
             },
-            "table": "public.leads",
+            "resource": "public.leads",
             "version": "xmin:<n>"
           }
         ]
@@ -1254,11 +1311,12 @@
       "kind": "READ",
       "new_row": null,
       "old_row": null,
-      "op": "SELECT",
+      "op": "READ",
       "row_key": null,
       "seq": 34,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": "SELECT"
     },
     {
       "agent": "<prefix>_agent_bot",
@@ -1290,7 +1348,26 @@
       "row_key": null,
       "seq": 35,
       "table_name": null,
-      "values_pruned": false
+      "values_pruned": false,
+      "verb": null
+    },
+    {
+      "agent": "<prefix>_agent_bot",
+      "change_id": null,
+      "depth": null,
+      "detail": {
+        "reason": "the person changed their mind",
+        "revertId": "<id-25>"
+      },
+      "kind": "REVERT_WITHDRAWN",
+      "new_row": null,
+      "old_row": null,
+      "op": null,
+      "row_key": null,
+      "seq": 36,
+      "table_name": null,
+      "values_pruned": false,
+      "verb": null
     }
   ]
 }

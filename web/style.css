@@ -1,4 +1,4 @@
-/* The pages in Basalt's Product UI layer: Geist for the interface, Geist
+/* The pages in BasaltDB's Product UI layer: Geist for the interface, Geist
    Mono for everything the database returns or the agent sends, neutral
    panels with one 1px border, diffs in red, green and amber. Dark mode is
    the same layout with the tokens switched. The fonts are served with the
@@ -130,7 +130,6 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 .error h1 { color: var(--diff-del-fg); }
 /* The engine's message for the person keeps its line breaks: one line per step. */
 #error-text, #done-text { white-space: pre-line; overflow-wrap: anywhere; }
-.pairing-code { display: block; font-family: var(--font-mono); font-size: 28px; font-weight: 500; letter-spacing: 0.12em; user-select: all; }
 
 /* The summary: op badge and headline, the facts, the exact SQL. The most
    dangerous thing on the page is the loudest: the DELETE, not the title. */
@@ -188,7 +187,7 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 /* A wide table scrolls in its box, never the page. */
 .scroll { overflow-x: auto; }
 
-.values { border-collapse: collapse; width: 100%; border: 1px solid var(--ui-border); font-family: var(--font-mono); font-size: 13px; }
+.values { border-collapse: collapse; width: 100%; min-width: max-content; border: 1px solid var(--ui-border); font-family: var(--font-mono); font-size: 13px; }
 .values th { text-align: left; background: var(--ui-subtle); color: var(--ui-text-2); font-weight: 500; height: 32px; border-bottom: 1px solid var(--ui-border); padding: 0 12px; white-space: nowrap; }
 .values td { height: var(--row-height); padding: 6px 12px; vertical-align: middle; min-width: 6ch; max-width: 32ch; }
 .values tr + tr td { border-top: 1px solid var(--ui-border); }
@@ -223,7 +222,12 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
    a long run of combining marks too; overflow: hidden clips what is left so
    nothing paints over a neighboring cell. */
 .values td, .summary dd, .table-name, .headline, #cascade-text { unicode-bidi: isolate; }
-.values td { white-space: pre-wrap; }
+.values td { white-space: pre; }
+/* A short value never clips: the cell grows to its text and the table scrolls
+   in .scroll. Only a long value (over 32 code points) is capped and wraps, so
+   no approval value is ever clipped or hidden. */
+.values td:not(.long) { max-width: none; }
+.values td.long { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 32ch; }
 .values td, .summary dd { overflow: hidden; }
 /* Values, params, the statement and the intent show in the order they are
    stored, left to right, even with right-to-left letters in them:
@@ -260,6 +264,10 @@ button {
   cursor: pointer;
 }
 button:disabled { opacity: 0.5; cursor: default; }
+/* A pressed button says it is working: a spinner in the text colour (so it shows on primary, secondary, danger and reject buttons, light and dark) and the working label, set by busy() in lib/page.js. */
+button[aria-busy="true"] { display: inline-flex; align-items: center; justify-content: center; gap: 10px; opacity: 0.85; cursor: progress; }
+button[aria-busy="true"]::before { content: ""; flex: none; width: 16px; height: 16px; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; }
+@media (prefers-reduced-motion: reduce) { button[aria-busy="true"]::before { animation-duration: 2.5s; } }
 button.danger { background: var(--diff-del-fg); color: var(--on-danger); }
 button.secondary { background: var(--ui-panel); color: var(--ui-text); border: 1px solid var(--ui-border-strong); font-weight: 500; }
 button.reject { color: var(--diff-del-fg); }
@@ -301,6 +309,9 @@ textarea, input.text {
 .strip.warn { background: var(--diff-hold-bg); color: var(--diff-hold-fg); border-color: var(--diff-hold-fg); }
 .strip.bad { background: var(--diff-del-bg); color: var(--diff-del-fg); border-color: var(--diff-del-fg); }
 .strip.ok { background: var(--diff-add-bg); color: var(--diff-add-fg); border-color: var(--diff-add-fg); }
+.strip.box-action { white-space: normal; display: grid; gap: 8px; }
+.strip.box-action > p { margin: 0; }
+.strip.box-action > button { justify-self: start; min-height: 36px; }
 .connect-page .done-title { font-size: 15px; font-weight: 600; }
 .nav-row { display: flex; align-items: center; gap: 10px; min-height: 32px; }
 .nav-row:not(:has(> :not([hidden]))) { display: none; }
@@ -462,7 +473,12 @@ pre.sql { white-space: pre-wrap; word-break: break-word; font-size: 0.85em; }
    per finding, a mark, its words and its action; and the passkey list. */
 .check-row { display: flex; align-items: flex-start; gap: 10px; background: var(--ui-panel); border: 1px solid var(--ui-border); border-radius: var(--radius-ui); padding: 10px 12px; }
 .check-row .mark { width: 16px; flex: none; font-weight: 700; text-align: center; }
-.check-row.need .mark { color: var(--diff-hold-fg); }
+.check-row.critical { border-color: var(--diff-del-fg); }
+.check-row.critical .mark { color: var(--diff-del-fg); }
+.check-row.warning .mark { color: var(--diff-hold-fg); }
+.check-row button.fix { padding: 6px 12px; background: var(--ui-primary); color: var(--ui-on-primary, #fff); border-radius: var(--radius-ui-sm); }
+#u-end[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; }
+.allset-mark { font-size: 32px; color: var(--diff-add-fg); margin: 0; }
 .check-row.good .mark { color: var(--diff-add-fg); }
 .check-row.later .mark { color: var(--ui-text-2); }
 .check-row .words { display: flex; flex-direction: column; min-width: 0; flex: 1; }
@@ -498,3 +514,18 @@ pre.sql { white-space: pre-wrap; word-break: break-word; font-size: 0.85em; }
 .id-facts strong.diff { color: var(--diff-del-fg); }
 .ok-line { font-size: 14px; font-weight: 600; }
 #s-confirm button.link { display: block; margin: 12px auto 0; }
+
+/* The home page at the root of the local pages. */
+.home-title { display: flex; align-items: center; gap: 10px; font-size: 26px; }
+.home-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; background: var(--diff-add-fg); box-shadow: 0 0 0 4px var(--diff-add-bg); }
+.home-sub { font-size: 15px; }
+.home-sub strong { color: var(--ui-text); font-weight: 600; }
+.home-rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.home-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 10px; background: var(--ui-panel); border: 1px solid var(--ui-border); border-radius: var(--radius-ui); padding: 10px 14px; }
+.home-row b { display: block; font-weight: 600; }
+.home-mark { font-weight: 700; }
+.home-row.ok .home-mark { color: var(--diff-add-fg); }
+.home-row.need .home-mark { color: var(--diff-hold-fg); }
+.home-row.unknown .home-mark { color: var(--ui-text-2); }
+.home-links { display: flex; flex-wrap: wrap; gap: 16px; font-size: 14px; font-weight: 600; }
+a.button { display: inline-flex; align-items: center; min-height: 44px; padding: 0 18px; font-weight: 600; text-decoration: none; background: var(--ui-primary); color: var(--ui-on-primary); border-radius: var(--radius-ui-sm); }

@@ -18,35 +18,25 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/pluginmodel"
+	"github.com/basaltdbhq/basaltdb/internal/testkit/pluginsign"
 )
 
-// TestKeysRoundTrip: a generated key's files parse back to the same key, and
-// its id is computed from the key.
+// TestKeysRoundTrip: a public key file parses back to the same key, and its
+// id is computed from the key.
 func TestKeysRoundTrip(t *testing.T) {
 	t.Parallel()
-	priv, err := GenerateKey()
+	priv, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	pubPEM, err := MarshalPublicKey(&priv.PublicKey)
-	require.NoError(t, err)
-	privPEM, err := MarshalPrivateKey(priv)
 	require.NoError(t, err)
 
 	pub, id, err := ParsePublicKey(pubPEM)
 	require.NoError(t, err)
 	require.True(t, pub.Equal(&priv.PublicKey))
-	want, err := KeyID(&priv.PublicKey)
+	want, err := pluginsign.KeyID(&priv.PublicKey)
 	require.NoError(t, err)
 	require.Equal(t, want, id)
 	require.Len(t, id, 22)
-
-	back, err := ParsePrivateKey(privPEM)
-	require.NoError(t, err)
-	require.True(t, back.Equal(priv))
-
-	_, _, err = ParsePublicKey(privPEM)
-	require.Error(t, err, "a private key is not a public key file")
-	_, err = ParsePrivateKey(pubPEM)
-	require.Error(t, err)
 }
 
 // TestSignatureVectorKeyID: the contract vector's key id is the one computed
@@ -64,7 +54,7 @@ func TestSignatureVectorKeyID(t *testing.T) {
 // P-256 key in canonical DER is refused, and the error quotes nothing.
 func TestParsePublicKeyStrict(t *testing.T) {
 	t.Parallel()
-	priv, err := GenerateKey()
+	priv, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	good, err := MarshalPublicKey(&priv.PublicKey)
 	require.NoError(t, err)
@@ -99,7 +89,7 @@ func TestParsePublicKeyStrict(t *testing.T) {
 func TestTrustAdd(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	priv, err := GenerateKey()
+	priv, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	pemBytes, err := MarshalPublicKey(&priv.PublicKey)
 	require.NoError(t, err)
@@ -133,15 +123,15 @@ func TestTrustStoreKeyFiles(t *testing.T) {
 	// The signer's key stored under another key's id: the signature names
 	// that id, the file holds a key with a different one.
 	f := newFixture(t)
-	signerID, err := KeyID(&f.signer.PublicKey)
+	signerID, err := pluginsign.KeyID(&f.signer.PublicKey)
 	require.NoError(t, err)
-	impostor, err := GenerateKey()
+	impostor, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	impostorPEM, err := MarshalPublicKey(&impostor.PublicKey)
 	require.NoError(t, err)
 	keyFile := filepath.Join(f.trust.Dir(), signerID+trustFileExt)
 	require.NoError(t, os.WriteFile(keyFile, impostorPEM, 0o644))
-	_, err = Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser)
+	_, err = installCopy(f.src, f.root, "", f.trust)
 	ve := requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 	require.Equal(t, keyFile, ve.File)
 	require.Contains(t, ve.Why, "name is not the id")
@@ -150,7 +140,7 @@ func TestTrustStoreKeyFiles(t *testing.T) {
 	signerPEM, err := MarshalPublicKey(&f.signer.PublicKey)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(keyFile, append(append([]byte{}, signerPEM...), impostorPEM...), 0o644))
-	_, err = Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser)
+	_, err = installCopy(f.src, f.root, "", f.trust)
 	ve = requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 	require.Equal(t, keyFile, ve.File)
 	requireNoSecrets(t, err)
@@ -160,7 +150,7 @@ func TestTrustStoreKeyFiles(t *testing.T) {
 	require.NoError(t, os.WriteFile(elsewhere, signerPEM, 0o644))
 	require.NoError(t, os.Remove(keyFile))
 	require.NoError(t, os.Symlink(elsewhere, keyFile))
-	_, err = Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser)
+	_, err = installCopy(f.src, f.root, "", f.trust)
 	ve = requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 	require.Equal(t, keyFile, ve.File)
 	require.Contains(t, ve.Why, "symlink")
@@ -168,7 +158,7 @@ func TestTrustStoreKeyFiles(t *testing.T) {
 	// Back to the real key: it verifies again.
 	require.NoError(t, os.Remove(keyFile))
 	require.NoError(t, os.WriteFile(keyFile, signerPEM, 0o644))
-	_, err = Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser)
+	_, err = installCopy(f.src, f.root, "", f.trust)
 	require.NoError(t, err)
 }
 
@@ -181,14 +171,14 @@ func TestEmbeddedKeys(t *testing.T) {
 	require.Empty(t, keys, "the publisher key is added when it is generated")
 
 	f := newFixture(t)
-	publisher, err := GenerateKey()
+	publisher, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
-	id, err := KeyID(&publisher.PublicKey)
+	id, err := pluginsign.KeyID(&publisher.PublicKey)
 	require.NoError(t, err)
 	trust := f.trust
 	trust.embedded = map[string]*ecdsa.PublicKey{id: &publisher.PublicKey}
 	f.writeSigned(f.src, localManifest(), publisher)
-	v, err := Install(f.src, f.root, "", trust, pluginmodel.ModeSameUser)
+	v, err := installCopy(f.src, f.root, "", trust)
 	require.NoError(t, err)
 	require.Equal(t, id, v.SignerKeyID)
 	_, err = Verify(f.root, pluginmodel.EntryKey{Name: "acme-ner", Instance: pluginmodel.DefaultInstance}, v.ManifestSHA256, f.trust, pluginmodel.ModeSameUser)
@@ -244,12 +234,12 @@ func TestSignatureFileStrict(t *testing.T) {
 			t.Fatalf("%s: the case did not change the signature", name)
 		}
 		require.NoError(t, os.WriteFile(filepath.Join(f.src, SignatureFile), b, 0o644))
-		_, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser)
+		_, err := installCopy(f.src, f.root, "", f.trust)
 		require.Error(t, err, name)
 		requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(f.src, SignatureFile), raw, 0o644))
-	_, err = Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser)
+	_, err = installCopy(f.src, f.root, "", f.trust)
 	require.NoError(t, err)
 }
 
@@ -273,10 +263,10 @@ func swapCase(s string) string {
 // the exact bytes; a signature of the bare manifest does not verify.
 func TestSignVerifiesContextLine(t *testing.T) {
 	t.Parallel()
-	priv, err := GenerateKey()
+	priv, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	m := localManifest()
-	raw, err := SignManifest(m, priv)
+	raw, err := pluginsign.SignManifest(m, priv)
 	require.NoError(t, err)
 	_, sig, err := parseSignatureFile(raw)
 	require.NoError(t, err)
@@ -284,7 +274,7 @@ func TestSignVerifiesContextLine(t *testing.T) {
 	require.False(t, verifyManifestSig(&priv.PublicKey, append(append([]byte{}, m...), ' '), sig))
 	require.False(t, verifyManifestSig(&priv.PublicKey, append([]byte(ManifestSigContext), m...), sig))
 
-	other, err := GenerateKey()
+	other, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	require.False(t, verifyManifestSig(&other.PublicKey, m, sig))
 

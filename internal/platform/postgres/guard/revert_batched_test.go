@@ -10,12 +10,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert/reverttest"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
@@ -49,13 +49,13 @@ func newBulkEnv(t *testing.T) bulkEnv {
 	return e
 }
 
-func (e bulkEnv) scope() action.Scope {
-	return action.Scope{Kind: revert.ScopeRun, ID: e.in.RunID}
+func (e bulkEnv) scope() revertstore.Scope {
+	return revertstore.Scope{Kind: revert.ScopeRun, ID: e.in.RunID}
 }
 
 // prepareAndSign prepares the run's revert and signs it with the person's
 // passkey through apply_revert.
-func (e bulkEnv) prepareAndSign(t *testing.T) (action.PreparedRevert, action.AppliedRevert) {
+func (e bulkEnv) prepareAndSign(t *testing.T) (revertstore.PreparedRevert, revertstore.AppliedRevert) {
 	t.Helper()
 	prep, as := prepareSigned(t, e.a, e.p, revert.ScopeRun, e.in.RunID)
 	signed, err := guard.ApplyRevert(context.Background(), e.a.Conn, prep.RevertID, as)
@@ -76,9 +76,9 @@ func pendingLines(t *testing.T, c *pgx.Conn, revertID uuid.UUID, limit int) []in
 }
 
 // applyAll runs the agent's loop until no line is pending.
-func (e bulkEnv) applyAll(t *testing.T, revertID uuid.UUID) []action.BatchResult {
+func (e bulkEnv) applyAll(t *testing.T, revertID uuid.UUID) []revertstore.BatchResult {
 	t.Helper()
-	var out []action.BatchResult
+	var out []revertstore.BatchResult
 	for {
 		lines := pendingLines(t, e.a.Conn, revertID, revert.MaxBatch)
 		if len(lines) == 0 {
@@ -248,7 +248,7 @@ func TestBatchChecks(t *testing.T) {
 	_, err = guard.ApplyRevert(ctx, e.a.Conn, prep.RevertID, as)
 	require.NoError(t, err)
 	_, err = guard.ApplyRevert(ctx, e.a.Conn, prep.RevertID, as)
-	requireRevertInvalid(t, err, "already signed")
+	requireRevertRefused(t, err, guard.RevertAlreadySigned, "already signed")
 
 	other := e.d.NewAgent(t, "other", []string{"public.items"}, []string{"public.items"})
 	tooMany := make([]int, revert.MaxBatch+1)
@@ -262,8 +262,8 @@ func TestBatchChecks(t *testing.T) {
 		lines  []int
 		detail string
 	}{
-		{"another agent", other.Conn, prep.RevertID, []int{1}, "no such revert"},
-		{"an unknown revert", e.a.Conn, uuid.Must(uuid.NewV7()), []int{1}, "no such revert"},
+		{"another agent", other.Conn, prep.RevertID, []int{1}, guard.RevertNotFound},
+		{"an unknown revert", e.a.Conn, uuid.Must(uuid.NewV7()), []int{1}, guard.RevertNotFound},
 		{"no lines", e.a.Conn, prep.RevertID, []int{}, "1 to 200 lines"},
 		{"over the batch size", e.a.Conn, prep.RevertID, tooMany, "1 to 200 lines"},
 		{"a line twice", e.a.Conn, prep.RevertID, []int{1, 2, 1}, "line 1 twice"},
@@ -283,7 +283,7 @@ func TestBatchChecks(t *testing.T) {
 
 	e.d.Exec(t, `UPDATE basalt_meta.reverts SET apply_by = now() - interval '1 second' WHERE revert_id = $1`, prep.RevertID)
 	_, err = guard.ApplyRevertBatch(ctx, e.a.Conn, prep.RevertID, []int{3})
-	requireCode(t, err, guardmodel.CodeRevertExpired)
+	requireCode(t, err, guard.CodeRevertExpired)
 	require.Equal(t, "EXPIRED", scalarOf[string](t, e.a.Conn, `SELECT status FROM basalt_meta.agent_reverts WHERE revert_id = $1`, prep.RevertID))
 
 	// A one-call revert has no batches.
@@ -311,7 +311,7 @@ func TestBatchPeopleWinPerLine(t *testing.T) {
 	e.d.Exec(t, `UPDATE public.items SET v = 'person' WHERE id = 7`)
 	res, err := guard.ApplyRevertBatch(ctx, e.a.Conn, prep.RevertID, []int{lineOf(7), lineOf(8)})
 	require.NoError(t, err)
-	require.Equal(t, []action.BatchItem{
+	require.Equal(t, []revertstore.BatchItem{
 		{Line: lineOf(7), Outcome: guardmodel.OutcomeSkipped, Conflict: revert.ConflictChangedAfter},
 		{Line: lineOf(8), Outcome: guardmodel.OutcomeRestored},
 	}, res.Items)
@@ -381,7 +381,7 @@ func TestBatchedParentsBeforeChildren(t *testing.T) {
 	require.Equal(t, parents*(children+1), signed.Pending)
 	for _, res := range e.applyAll(t, prep.RevertID) {
 		for _, it := range res.Items {
-			require.Equal(t, guardmodel.OutcomeRestored, it.Outcome, "line %d: %s %s", it.Line, it.Conflict, it.SQLState)
+			require.Equal(t, guardmodel.OutcomeRestored, it.Outcome, "line %d: %s %s", it.Line, it.Conflict, it.StoreCode)
 		}
 	}
 	require.Equal(t, parents, count(t, d.Admin, `SELECT count(id)::int FROM public.folders`))
@@ -390,7 +390,7 @@ func TestBatchedParentsBeforeChildren(t *testing.T) {
 	// Every file's line comes after its folder's line.
 	require.Equal(t, parents*children, count(t, a.Conn, `SELECT count(f.line_no)::int
 		FROM basalt_meta.agent_revert_lines f JOIN basalt_meta.agent_revert_lines p
-		  ON p.revert_id = f.revert_id AND p.line::jsonb ->> 'table' = 'public.folders'
+		  ON p.revert_id = f.revert_id AND p.line::jsonb ->> 'resource' = 'public.folders'
 		 AND p.line::jsonb -> 'key' ->> 'id' = f.line::jsonb -> 'set' ->> 'folder_id'
-		WHERE f.revert_id = $1 AND f.line::jsonb ->> 'table' = 'public.files' AND p.line_no < f.line_no`, prep.RevertID))
+		WHERE f.revert_id = $1 AND f.line::jsonb ->> 'resource' = 'public.files' AND p.line_no < f.line_no`, prep.RevertID))
 }

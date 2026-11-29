@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/pii"
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
 )
 
@@ -40,7 +41,7 @@ const (
 )
 
 // pluginHostOf is what s's plugin units hide and who reaches their
-// sockets. It is plugin.HostFor's, from the fields withPluginUnits copied out
+// sockets. It is plugin.HostFor's, from the fields plugin.ServiceUnits copied out
 // of it.
 func pluginHostOf(s servicespec.Spec) servicespec.PluginHost {
 	h := servicespec.PluginHost{
@@ -67,8 +68,11 @@ func pluginHostOf(s servicespec.Spec) servicespec.PluginHost {
 const (
 	memoryHighFactor = 3
 	memoryMaxFactor  = 4
-	bytesPerMB       = 1 << 20
 )
+
+// bytesPerMB converts the units' MiB limits, which pii.maxMemoryMB sets
+// for the engine, as pii converts its budget.
+const bytesPerMB = pii.BytesPerMB
 
 // memoryLimitsMB are the soft and hard limits for s, in MiB.
 func memoryLimitsMB(s servicespec.Spec) (high, hard int) {
@@ -108,18 +112,62 @@ func RestartArgs(goos string) []string {
 }
 
 // RestartScript is the fixed script that restarts the installed engine
-// service on goos onto the binary now at its path: one command, built from
-// constants only.
-func RestartScript(goos string) (string, error) {
+// service on goos onto src, the basalt that runs it: built from constants
+// and src only. When src is the service's own copy it is one command;
+// otherwise it first copies src over that copy, root's, as the install does
+// (InstallScript), so an upgraded basalt (brew upgrade) reaches the service
+// in the same administrator dialog.
+//
+// A config at the system path from before the last breaking release
+// (breakingReset) is not restarted onto: the script stops and removes the
+// service, moves the config folder aside and installs the service again,
+// as a first install does, in the same administrator dialog.
+func RestartScript(goos string, src Source) (string, error) {
 	if goos != goosDarwin && goos != goosLinux {
 		return "", fmt.Errorf("no engine service to restart on %s", goos)
 	}
-	return strings.Join(RestartArgs(goos), " ") + "\n", nil
+	restart := strings.Join(RestartArgs(goos), " ") + "\n"
+	spec := SystemSpec(goos, ServiceBinary(goos))
+	if err := validateSpec(spec); err != nil {
+		return "", err
+	}
+	steps, err := installSteps(goos, spec)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	b.WriteString(scriptHelpers(goos) + breakingHelpers + ScriptHelpersEnd)
+	// First, before any check reads an account or a folder: a removal job
+	// still at work may be deleting them.
+	b.WriteString(RemovalJobWait(goos))
+	if src.copies(goos) {
+		if err := src.validate(); err != nil {
+			return "", err
+		}
+		b.WriteString(sourceCheck(goos, src))
+	}
+	// The verdict and, after a reset, the install's own checks run before
+	// anything changes: a check that fails leaves the service as it was.
+	b.WriteString(breakingVerdict(goos))
+	fmt.Fprintf(&b, "if [ -n \"$breaking_reset\" ]; then\n%sfi\n", installPreflight(goos, spec))
+	b.WriteString(ScriptPreflightEnd)
+	if src.copies(goos) {
+		b.WriteString(copyBinary(goos, src))
+	}
+	b.WriteString(breakingReset(goos))
+	job, err := removalJobSteps(goos)
+	if err != nil {
+		return "", err
+	}
+	// installSteps writes the removal job too; a plain restart writes it
+	// again, so an engine installed before the job has it from now on.
+	fmt.Fprintf(&b, "if [ -n \"$breaking_reset\" ]; then\n%selse\n%s%sfi\n", steps, restart, job)
+	return b.String(), nil
 }
 
 // specArgs is the command line s's unit runs.
 func specArgs(s servicespec.Spec) []string {
-	return []string{s.Binary, "engine", "--config", s.ConfigPath, "--supervise"}
+	return []string{s.Binary, "engine", "--config", s.ConfigPath, "--supervise", "--started-by", startedByService}
 }
 
 // SystemdUnit renders the Linux unit. The engine gets /run/basalt for its
@@ -228,3 +276,27 @@ func xmlEscape(s string) string {
 	_ = xml.EscapeText(&b, []byte(s))
 	return b.String()
 }
+
+// InstallScriptFor is InstallScript for the binary at path, read with
+// ReadSource.
+func InstallScriptFor(goos, path string) (string, error) {
+	src, err := ReadSource(path)
+	if err != nil {
+		return "", err
+	}
+	return InstallScript(goos, src)
+}
+
+// RestartScriptFor is RestartScript for the binary at path, read with
+// ReadSource.
+func RestartScriptFor(goos, path string) (string, error) {
+	src, err := ReadSource(path)
+	if err != nil {
+		return "", err
+	}
+	return RestartScript(goos, src)
+}
+
+// startedByService is the --started-by the unit passes, so status reports
+// an engine the service manager started as SERVICE (engine.StartedByService).
+const startedByService = "service"

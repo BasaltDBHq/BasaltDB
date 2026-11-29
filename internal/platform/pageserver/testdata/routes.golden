@@ -104,28 +104,30 @@ POST /api/v1/setup/not-mine origin="http://localhost:8787" type="application/jso
 POST /api/v1/setup/not-mine origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
 POST /api/v1/setup/not-mine origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 400 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"This route never takes the admin connection string."}
 GET /healthz origin="" type="" body="" -> 200 type="text/plain; charset=utf-8" cache="" allow="" ok
-GET /setup/ origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 14835 bytes sha256:70ea98134d6f9f215fc54a1398de4b04b42981aa8bf8f838a9200143828d0b1e
+GET /setup/ origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 17740 bytes sha256:5c73b0e6c4c99212ecb4ffcb7aee2faf3950d24b57654ec09c721ae01821cf7f
 GET /setup/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /style.css origin="" type="" body="" -> 200 type="text/css; charset=utf-8" cache="" allow="" 33226 bytes sha256:0a49e43b4dcd9c96b9c2555f156e8281f45eb1cdaf7584d795ba3fe577b7259d
-GET /lib/codec.js origin="" type="" body="" -> 200 type="text/javascript; charset=utf-8" cache="" allow="" 54117 bytes sha256:65586ea2ec5c0f0c68857964471742952c0794baa4639520f1fe869c576f880f
+GET /style.css origin="" type="" body="" -> 200 type="text/css; charset=utf-8" cache="" allow="" 35966 bytes sha256:98ad51a036f9991083ac9441bd8576352855e35823326c116ffd9340f52830c0
+GET /lib/codec.js origin="" type="" body="" -> 200 type="text/javascript; charset=utf-8" cache="" allow="" 58213 bytes sha256:9c69892c02ef8d7722be457513eae3f1a5e46d94084ec38af7f3a41c6c62feaa
 GET /lib/x.css origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /fonts/OFL.txt origin="" type="" body="" -> 200 type="text/plain; charset=utf-8" cache="" allow="" 4384 bytes sha256:021caa749f89fecd7c2e40a50499de29e84d2bc19251659b47d499c2fbfffc17
 GET /fonts/x.ttf origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET / origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
+GET / origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 3842 bytes sha256:1994c7caba99f15a02b5e40f410fec179ab1d85615d1770e20a4e674e1e4d403
 GET /index.html origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
+GET /home/index.html origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /approve/index.html origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /api/v1/ origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
+GET /api/v1/home origin="" type="" body="" -> 200 type="application/json" cache="no-store" allow="" {"state":"STARTING","version":"0.0.0-dev","agents":0,"databases":0,"providers":[],"guard":"UNKNOWN","passkeys":null,"checks":[]}
 GET /approvals/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /approvals/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /approvals/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 7875 bytes sha256:1679053bd93533228729d480ec05564def46b0daa4a9087586c92e149f8851f2
+GET /approvals/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 7860 bytes sha256:057dad90ba36a79c5c8e2629d7de6e3a0b381aeb5374bf3421a6d2cdd4f5971b
 POST /approvals/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 GET /reverts/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /reverts/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 10903 bytes sha256:64403ae501a90142beb345bba12c913c6ae190c697b7364a6129c763a20568ef
+GET /reverts/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 10822 bytes sha256:95761029f838caf0bf6addc9a16d2eb3a3e60ea7abce5c9e05768bde6b508c99
 POST /reverts/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 GET /plugins/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /plugins/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 6490 bytes sha256:09a468121c753f377c9b18f1069018a2458721442ec284a93af86e82f8a1769d
+GET /plugins/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 6508 bytes sha256:531787caba41765b8f90ea6ee16368aae96d8ee4d977e71e292683ac0eaece74
 POST /plugins/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
-GET /passkeys/register origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 4873 bytes sha256:ef9ead2546fb5d2288d4809cd206ed90c9e98d29721ea242cfc2cbf735ff4f09
+GET /passkeys/register origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 4092 bytes sha256:abb61c72b5ebe9a3e2ee6148b89eed97cf1b3685167060bed63d7641e5f38159
 POST /passkeys/register origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 == with setup jobs
 GET /api/v1/approvals/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 500 type="application/json" cache="no-store" allow="" {"code":"PROBE","message":"ApprovalRequest"}
@@ -217,9 +219,9 @@ POST /api/v1/setup/check origin="http://localhost:8787" type="application/json" 
 POST /api/v1/setup/check origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
 POST /api/v1/setup/check origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 200 type="application/json" cache="no-store" allow="" {"database":"app","lines":null,"sql":"","questions":null,"notes":null,"passkeyNeeded":false}
 GET /api/v1/setup/run origin="http://localhost:8787" type="" body="" -> 405 type="text/plain; charset=utf-8" cache="" allow="POST" Method Not Allowed
-POST /api/v1/setup/run origin="http://localhost:8787" type="application/json" body="{}" -> 200 type="application/json" cache="no-store" allow="" {"agent":"","lines":null,"warnings":null,"passkeys":null,"mcpCommand":"","engineRemoved":false}
+POST /api/v1/setup/run origin="http://localhost:8787" type="application/json" body="{}" -> 200 type="application/json" cache="no-store" allow="" {"agent":"","lines":null,"warnings":null,"passkeys":null,"mcpCommand":"","engineRemoved":false,"engineRemoving":false}
 POST /api/v1/setup/run origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
-POST /api/v1/setup/run origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 200 type="application/json" cache="no-store" allow="" {"agent":"","lines":null,"warnings":null,"passkeys":null,"mcpCommand":"","engineRemoved":false}
+POST /api/v1/setup/run origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 200 type="application/json" cache="no-store" allow="" {"agent":"","lines":null,"warnings":null,"passkeys":null,"mcpCommand":"","engineRemoved":false,"engineRemoving":false}
 GET /api/v1/setup/doctor origin="http://localhost:8787" type="" body="" -> 405 type="text/plain; charset=utf-8" cache="" allow="POST" Method Not Allowed
 POST /api/v1/setup/doctor origin="http://localhost:8787" type="application/json" body="{}" -> 200 type="application/json" cache="no-store" allow="" {"database":"app","guard":{"state":""},"certificate":{"state":"","sameIssuer":false},"labels":{"state":"","count":0,"columns":null},"passkeys":{"state":"","items":null}}
 POST /api/v1/setup/doctor origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
@@ -233,28 +235,30 @@ POST /api/v1/setup/not-mine origin="http://localhost:8787" type="application/jso
 POST /api/v1/setup/not-mine origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
 POST /api/v1/setup/not-mine origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 400 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"This route never takes the admin connection string."}
 GET /healthz origin="" type="" body="" -> 200 type="text/plain; charset=utf-8" cache="" allow="" ok
-GET /setup/ origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 14835 bytes sha256:70ea98134d6f9f215fc54a1398de4b04b42981aa8bf8f838a9200143828d0b1e
+GET /setup/ origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 17740 bytes sha256:5c73b0e6c4c99212ecb4ffcb7aee2faf3950d24b57654ec09c721ae01821cf7f
 GET /setup/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /style.css origin="" type="" body="" -> 200 type="text/css; charset=utf-8" cache="" allow="" 33226 bytes sha256:0a49e43b4dcd9c96b9c2555f156e8281f45eb1cdaf7584d795ba3fe577b7259d
-GET /lib/codec.js origin="" type="" body="" -> 200 type="text/javascript; charset=utf-8" cache="" allow="" 54117 bytes sha256:65586ea2ec5c0f0c68857964471742952c0794baa4639520f1fe869c576f880f
+GET /style.css origin="" type="" body="" -> 200 type="text/css; charset=utf-8" cache="" allow="" 35966 bytes sha256:98ad51a036f9991083ac9441bd8576352855e35823326c116ffd9340f52830c0
+GET /lib/codec.js origin="" type="" body="" -> 200 type="text/javascript; charset=utf-8" cache="" allow="" 58213 bytes sha256:9c69892c02ef8d7722be457513eae3f1a5e46d94084ec38af7f3a41c6c62feaa
 GET /lib/x.css origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /fonts/OFL.txt origin="" type="" body="" -> 200 type="text/plain; charset=utf-8" cache="" allow="" 4384 bytes sha256:021caa749f89fecd7c2e40a50499de29e84d2bc19251659b47d499c2fbfffc17
 GET /fonts/x.ttf origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET / origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
+GET / origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 3842 bytes sha256:1994c7caba99f15a02b5e40f410fec179ab1d85615d1770e20a4e674e1e4d403
 GET /index.html origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
+GET /home/index.html origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /approve/index.html origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /api/v1/ origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
+GET /api/v1/home origin="" type="" body="" -> 200 type="application/json" cache="no-store" allow="" {"state":"STARTING","version":"0.0.0-dev","agents":0,"databases":0,"providers":[],"guard":"UNKNOWN","passkeys":null,"checks":[]}
 GET /approvals/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /approvals/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /approvals/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 7875 bytes sha256:1679053bd93533228729d480ec05564def46b0daa4a9087586c92e149f8851f2
+GET /approvals/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 7860 bytes sha256:057dad90ba36a79c5c8e2629d7de6e3a0b381aeb5374bf3421a6d2cdd4f5971b
 POST /approvals/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 GET /reverts/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /reverts/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 10903 bytes sha256:64403ae501a90142beb345bba12c913c6ae190c697b7364a6129c763a20568ef
+GET /reverts/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 10822 bytes sha256:95761029f838caf0bf6addc9a16d2eb3a3e60ea7abce5c9e05768bde6b508c99
 POST /reverts/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 GET /plugins/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /plugins/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 6490 bytes sha256:09a468121c753f377c9b18f1069018a2458721442ec284a93af86e82f8a1769d
+GET /plugins/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 6508 bytes sha256:531787caba41765b8f90ea6ee16368aae96d8ee4d977e71e292683ac0eaece74
 POST /plugins/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
-GET /passkeys/register origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 4873 bytes sha256:ef9ead2546fb5d2288d4809cd206ed90c9e98d29721ea242cfc2cbf735ff4f09
+GET /passkeys/register origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 4092 bytes sha256:abb61c72b5ebe9a3e2ee6148b89eed97cf1b3685167060bed63d7641e5f38159
 POST /passkeys/register origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 == setup only
 GET /api/v1/approvals/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
@@ -346,9 +350,9 @@ POST /api/v1/setup/check origin="http://localhost:8787" type="application/json" 
 POST /api/v1/setup/check origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
 POST /api/v1/setup/check origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 200 type="application/json" cache="no-store" allow="" {"database":"app","lines":null,"sql":"","questions":null,"notes":null,"passkeyNeeded":false}
 GET /api/v1/setup/run origin="http://localhost:8787" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
-POST /api/v1/setup/run origin="http://localhost:8787" type="application/json" body="{}" -> 200 type="application/json" cache="no-store" allow="" {"agent":"","lines":null,"warnings":null,"passkeys":null,"mcpCommand":"","engineRemoved":false}
+POST /api/v1/setup/run origin="http://localhost:8787" type="application/json" body="{}" -> 200 type="application/json" cache="no-store" allow="" {"agent":"","lines":null,"warnings":null,"passkeys":null,"mcpCommand":"","engineRemoved":false,"engineRemoving":false}
 POST /api/v1/setup/run origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
-POST /api/v1/setup/run origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 200 type="application/json" cache="no-store" allow="" {"agent":"","lines":null,"warnings":null,"passkeys":null,"mcpCommand":"","engineRemoved":false}
+POST /api/v1/setup/run origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 200 type="application/json" cache="no-store" allow="" {"agent":"","lines":null,"warnings":null,"passkeys":null,"mcpCommand":"","engineRemoved":false,"engineRemoving":false}
 GET /api/v1/setup/doctor origin="http://localhost:8787" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
 POST /api/v1/setup/doctor origin="http://localhost:8787" type="application/json" body="{}" -> 200 type="application/json" cache="no-store" allow="" {"database":"app","guard":{"state":""},"certificate":{"state":"","sameIssuer":false},"labels":{"state":"","count":0,"columns":null},"passkeys":{"state":"","items":null}}
 POST /api/v1/setup/doctor origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
@@ -362,17 +366,19 @@ POST /api/v1/setup/not-mine origin="http://localhost:8787" type="application/jso
 POST /api/v1/setup/not-mine origin="https://other.example" type="application/json" body="{}" -> 403 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"The request does not come from the setup page."}
 POST /api/v1/setup/not-mine origin="http://localhost:8787" type="application/json" body="{\"databaseUrl\":\"x\"}" -> 400 type="application/json" cache="no-store" allow="" {"code":"INVALID_ARGUMENT","message":"This route never takes the admin connection string."}
 GET /healthz origin="" type="" body="" -> 200 type="text/plain; charset=utf-8" cache="" allow="" ok
-GET /setup/ origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 14835 bytes sha256:70ea98134d6f9f215fc54a1398de4b04b42981aa8bf8f838a9200143828d0b1e
+GET /setup/ origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 17740 bytes sha256:5c73b0e6c4c99212ecb4ffcb7aee2faf3950d24b57654ec09c721ae01821cf7f
 GET /setup/x origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
-GET /style.css origin="" type="" body="" -> 200 type="text/css; charset=utf-8" cache="" allow="" 33226 bytes sha256:0a49e43b4dcd9c96b9c2555f156e8281f45eb1cdaf7584d795ba3fe577b7259d
-GET /lib/codec.js origin="" type="" body="" -> 200 type="text/javascript; charset=utf-8" cache="" allow="" 54117 bytes sha256:65586ea2ec5c0f0c68857964471742952c0794baa4639520f1fe869c576f880f
+GET /style.css origin="" type="" body="" -> 200 type="text/css; charset=utf-8" cache="" allow="" 35966 bytes sha256:98ad51a036f9991083ac9441bd8576352855e35823326c116ffd9340f52830c0
+GET /lib/codec.js origin="" type="" body="" -> 200 type="text/javascript; charset=utf-8" cache="" allow="" 58213 bytes sha256:9c69892c02ef8d7722be457513eae3f1a5e46d94084ec38af7f3a41c6c62feaa
 GET /lib/x.css origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
 GET /fonts/OFL.txt origin="" type="" body="" -> 200 type="text/plain; charset=utf-8" cache="" allow="" 4384 bytes sha256:021caa749f89fecd7c2e40a50499de29e84d2bc19251659b47d499c2fbfffc17
 GET /fonts/x.ttf origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET / origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
+GET / origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 3842 bytes sha256:1994c7caba99f15a02b5e40f410fec179ab1d85615d1770e20a4e674e1e4d403
 GET /index.html origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
+GET /home/index.html origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
 GET /approve/index.html origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
 GET /api/v1/ origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
+GET /api/v1/home origin="" type="" body="" -> 200 type="application/json" cache="no-store" allow="" {"state":"NOT_SET_UP","version":"0.0.0-dev","agents":0,"databases":0,"providers":[],"guard":"UNKNOWN","passkeys":null,"checks":[]}
 GET /approvals/x origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
 GET /approvals/x origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
 GET /approvals/{id} origin="" type="" body="" -> 404 type="application/json" cache="no-store" allow="" {"code":"NOT_FOUND","message":"This engine has no config yet: it serves only its setup page."}
@@ -422,5 +428,9 @@ SESSION GET /api/v1/setup/not-mine -> 404 type="application/json" cache="" allow
 SESSION POST /api/v1/setup/not-mine -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7
 SESSION GET /healthz -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7
 SESSION POST /healthz -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7
+SESSION GET / -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7
+SESSION POST / -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7
+SESSION GET /api/v1/home -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7
+SESSION POST /api/v1/home -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7
 SESSION GET /approvals/{id} -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7
 SESSION POST /approvals/{id} -> 404 type="application/json" cache="" allow="" 393 bytes sha256:f81e938fb30b8c8a6ae72f79101c56688654f978f66beaccc14a58d5ae79e9f7

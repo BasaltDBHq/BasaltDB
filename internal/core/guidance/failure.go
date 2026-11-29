@@ -17,7 +17,7 @@ const (
 		"and ask them to change that database password now. Do not repeat or use the string."
 	adminCredentialRevise = "Then call again without the connection string. To set up, run basalt init (basalt init --remote where the person cannot reach this computer) and show the person the link it prints."
 	// AdminCredentialPerson is the person's message of an admin-credential refusal.
-	AdminCredentialPerson = "A database connection string with a password was sent through your agent. Basalt refused the call and kept no copy. Change that database password now."
+	AdminCredentialPerson = "A database connection string with a password was sent through your agent. BasaltDB refused the call and kept no copy. Change that database password now."
 )
 
 // Failure is the call an error answers: the tool and its arguments.
@@ -41,9 +41,9 @@ func DescribeTimeoutText(f Failure) string {
 	case f.Arg(ArgQuery) != "":
 		return "Search with a longer, more specific query so the catalog answers in time, then call describe again."
 	case f.Arg(ArgResource) != "":
-		return "The catalog was slow: call describe for this table once more, or search with a query for the columns you need."
+		return "The catalog was slow: call describe for this resource once more, or search with a query for the fields you need."
 	}
-	return "The catalog was slow: call describe once more, or search with a query for the tables you need."
+	return "The catalog was slow: call describe once more, or search with a query for the resources you need."
 }
 
 // rowTooLargeTools are the tools whose own statement's rows the agent
@@ -65,13 +65,13 @@ func InvalidArgumentSteps(b *Steps, te *toolresult.ToolError, f Failure) string 
 	case ReasonScopeFilter:
 		b.ReviseCall(f.Tool, nil, "Call again without the refused entries the message names, or without that filter.")
 		if id := f.Arg(ArgRunID); id != "" {
-			b.CallTool(ToolRunHistory, map[string]any{ArgRunID: id}, "Read the run's history to see the tables you wrote in it.")
+			b.CallTool(ToolRunHistory, map[string]any{ArgRunID: id}, "Read the run's history to see the resources you wrote in it.")
 			return ""
 		}
-		b.CallTool(ToolListRuns, map[string]any{}, "List your runs to see your own runs in the task; run_history shows the tables each one wrote.")
+		b.CallTool(ToolListRuns, map[string]any{}, "List your runs to see your own runs in the task; run_history shows the resources each one wrote.")
 		return ""
 	case ReasonScopeFilterCap:
-		b.ReviseCall(f.Tool, nil, fmt.Sprintf("Call again with at most %d runs and %d tables, or without the filter: the person "+
+		b.ReviseCall(f.Tool, nil, fmt.Sprintf("Call again with at most %d runs and %d resources, or without the filter: the person "+
 			"can narrow it on the signing page.", revert.MaxFilter, revert.MaxFilter))
 		return ""
 	case ReasonAdminCredential:

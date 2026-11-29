@@ -10,8 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
+	"github.com/basaltdbhq/basaltdb/internal/core/approval/approvaltest"
 	"github.com/basaltdbhq/basaltdb/internal/core/linkcodec"
-	"github.com/basaltdbhq/basaltdb/internal/core/linkcodec/linkcodectest"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/links/linkstest"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
@@ -66,8 +66,7 @@ func TestPluginLinkRoundTrip(t *testing.T) {
 			t.Parallel()
 			id := pluginID(t, v.Binding)
 			req := approval.PluginRequest{ApprovalID: id, Binding: v.Binding, Settings: v.Settings, CredentialIDs: ids}
-			url, err := req.URL(links.DefaultLocal + "/")
-			require.NoError(t, err)
+			url := pluginURL(t, req, links.DefaultLocal+"/")
 			page, frag, ok := strings.Cut(url, "#")
 			require.True(t, ok)
 			require.Equal(t, "http://localhost:8787/plugins/"+id.String(), page)
@@ -80,7 +79,7 @@ func TestPluginLinkRoundTrip(t *testing.T) {
 			require.Equal(t, "basalt-plugin-"+id.String()+".txt", file.FileName)
 			require.Equal(t, frag, file.Text)
 
-			got, b, err := approval.ParsePluginRequest("#" + frag)
+			got, b, err := approvaltest.ParsePluginRequest("#" + frag)
 			if v.Expect.Error != "" || (v.Expect.SettingsMatch != nil && !*v.Expect.SettingsMatch) {
 				require.ErrorIs(t, err, approval.ErrInvalid)
 				return
@@ -94,6 +93,21 @@ func TestPluginLinkRoundTrip(t *testing.T) {
 			require.Equal(t, approval.KindPlugin, b.Kind)
 		})
 	}
+}
+
+// pluginURL is req's long link as PluginRequest.URL writes it, but also for
+// a vector the engine would refuse to relay, so the page can be tested on
+// refusing it.
+func pluginURL(t *testing.T, req approval.PluginRequest, base string) string {
+	t.Helper()
+	if _, err := req.Check(); err == nil {
+		url, err := req.URL(base)
+		require.NoError(t, err)
+		return url
+	}
+	frag, err := linkcodec.EncodeRequest(req.Binding, []string{req.Settings}, req.CredentialIDs)
+	require.NoError(t, err)
+	return links.PluginApproval(base, req.ApprovalID) + "#" + frag
 }
 
 const pluginLinksFile = "testdata/plugin-links.json"
@@ -119,8 +133,7 @@ func TestPluginLinkFixtures(t *testing.T) {
 	out := make([]pluginLink, 0, len(vs))
 	for _, v := range vs {
 		req := approval.PluginRequest{ApprovalID: pluginID(t, v.Binding), Binding: v.Binding, Settings: v.Settings, CredentialIDs: ids}
-		url, err := req.URL(links.DefaultLocal)
-		require.NoError(t, err)
+		url := pluginURL(t, req, links.DefaultLocal)
 		hashLink, file, err := links.HashLink(url, linkstest.PluginFile(req.ApprovalID))
 		require.NoError(t, err)
 		out = append(out, pluginLink{Name: v.Name, URL: url, HashLink: hashLink, RequestText: file.Text, CredentialIDs: []string{ids[0].String()}})
@@ -155,17 +168,17 @@ func TestPluginRequestRefuses(t *testing.T) {
 		require.ErrorIs(t, err, approval.ErrInvalid, name)
 	}
 
-	// Only format 2: a plugin approval link was never written in format 1.
-	f1, err := linkcodectest.Encode(linkcodec.Format1, map[string]any{"approvalId": id, "binding": v.Binding, "settings": v.Settings})
+	// Only format 2.
+	f2, err := good.Fragment()
 	require.NoError(t, err)
-	_, _, err = approval.ParsePluginRequest(f1)
+	_, _, err = approvaltest.ParsePluginRequest("1." + strings.TrimPrefix(f2, linkcodec.Format2))
 	require.ErrorIs(t, err, approval.ErrInvalid)
 
 	// Exactly two texts: a held write's link with lines is not a plugin
 	// approval's.
 	three, err := linkcodec.EncodeRequest(v.Binding, []string{v.Settings, "{}"}, nil)
 	require.NoError(t, err)
-	_, _, err = approval.ParsePluginRequest(three)
+	_, _, err = approvaltest.ParsePluginRequest(three)
 	require.ErrorIs(t, err, approval.ErrInvalid)
 }
 
@@ -203,23 +216,50 @@ func TestVerifyPlugin(t *testing.T) {
 	id := pluginID(t, v.Binding)
 	person, err := passkeytest.New(passkey.Production)
 	require.NoError(t, err)
-	as, err := person.Sign(approval.Challenge(v.Binding), passkeytest.FlagsUPUV, nil)
+	as, err := person.Sign(passkeytest.Challenge(v.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
-	body, err := json.Marshal(approval.NewPluginApprovalResponse(id, as))
+	body, err := json.Marshal(approvaltest.NewPluginResponse(id, as))
 	require.NoError(t, err)
 	resp, err := approval.DecodePluginResponse(body)
 	require.NoError(t, err)
 
-	count, err := approval.VerifyPlugin(v.Binding, person.Credential(), resp)
+	count, err := approvaltest.VerifyPlugin(v.Binding, person.Credential(), resp)
 	require.NoError(t, err)
 	require.Equal(t, uint32(1), count)
 
 	other := strings.Replace(v.Binding, `"0.3.1"`, `"0.3.2"`, 1)
-	_, err = approval.VerifyPlugin(other, person.Credential(), resp)
+	_, err = approvaltest.VerifyPlugin(other, person.Credential(), resp)
 	require.ErrorIs(t, err, passkey.ErrRejected)
 
 	moved := resp
 	moved.ApprovalID = uuid.Must(uuid.NewV7())
-	_, err = approval.VerifyPlugin(v.Binding, person.Credential(), moved)
+	_, err = approvaltest.VerifyPlugin(v.Binding, person.Credential(), moved)
 	require.ErrorContains(t, err, "binding for")
+}
+
+// The engine relays only texts that follow the text rules: a plugin
+// request's binding or settings that break them is refused before encoding.
+func TestPluginFragmentRefusesTextsOutOfTheRules(t *testing.T) {
+	t.Parallel()
+	var v pluginVector
+	for _, x := range readPluginVectors(t).Vectors {
+		if x.Expect.Error == "" && (x.Expect.SettingsMatch == nil || *x.Expect.SettingsMatch) {
+			v = x
+			break
+		}
+	}
+	require.NotEmpty(t, v.Binding)
+	id := pluginID(t, v.Binding)
+	_, err := approval.PluginRequest{ApprovalID: id, Binding: v.Binding, Settings: v.Settings}.Fragment()
+	require.NoError(t, err)
+	for name, req := range map[string]approval.PluginRequest{
+		"binding": {ApprovalID: id, Binding: strings.Replace(v.Binding, `{"kind": `, `{"kind":`, 1), Settings: v.Settings},
+		"line":    {ApprovalID: id, Binding: v.Binding, Settings: `{"a":1}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := req.Fragment()
+			require.ErrorIs(t, err, approval.ErrInvalid)
+			require.ErrorContains(t, err, name)
+		})
+	}
 }

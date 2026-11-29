@@ -26,19 +26,21 @@ type reader interface {
 type runStore interface {
 	FindRun(ctx context.Context, id uuid.UUID) (action.Run, error)
 	StartRun(ctx context.Context, in action.Intent) error
-	Write(ctx context.Context, in action.Intent, op action.Op, sql string, params []any) (action.WriteResult, error)
+	Write(ctx context.Context, in action.Intent, op action.Op, sql string, params []any, returned store.Returned) (action.WriteResult, error)
 	RecordRefusal(ctx context.Context, r action.Refusal) error
 	History(ctx context.Context, p action.ChangeListParams) (changeHistory, error)
-	ListRuns(ctx context.Context, p action.RunListParams) (pagination.Page[action.RunSummary], error)
+	ListRuns(ctx context.Context, p action.RunListParams) (pagination.Page[action.RunListItem], error)
 }
 
 type readRecorder interface {
 	RecordRead(ctx context.Context, r action.Read) (uuid.UUID, error)
 }
 
+// approvalStore is the approvals part, with the Postgres store's apply of
+// an approved write.
 type approvalStore interface {
 	approvalsvc.Store
-	WriteApproved(ctx context.Context, in action.Intent, approvalID uuid.UUID, op action.Op, sql string, params []any) (action.WriteResult, error)
+	WriteApproved(ctx context.Context, in action.Intent, approvalID uuid.UUID, op action.Op, sql string, params []any, returned store.Returned) (action.WriteResult, error)
 }
 
 type parts struct {
@@ -51,7 +53,9 @@ type parts struct {
 
 func (parts) Kind() action.StoreKind { return action.StorePostgres }
 
-func (parts) Capabilities() action.Capabilities { return action.Capabilities{} }
+func (parts) Capabilities() action.Capabilities {
+	return action.Capabilities{InStoreSignatureCheck: true}
+}
 
 // RevealNonce asks the approvals part for an approval's nonce and the
 // reverts part for a revert's.
@@ -64,13 +68,12 @@ func (p parts) RevealNonce(ctx context.Context, kind string, id uuid.UUID) ([]by
 
 // Check is the Postgres store's policy check, which needs no connection.
 func (parts) Check(sql string, tool action.Tool) (action.Statement, error) {
-	return store.Check(sql, tool)
+	return (*store.Store)(nil).Check(sql, tool)
 }
 
-// HoldColumns is the Postgres store's, reading a table's columns from the
-// approvals part.
-func (p parts) HoldColumns(ctx context.Context, sql string, params []any) ([]string, error) {
-	return store.HoldColumns(ctx, sql, params, p.TableColumns)
+// HeldFrom is the exact compare: these tests hold no write with fixed times.
+func (parts) HeldFrom(_ context.Context, held, sent string) (bool, error) {
+	return held == sent, nil
 }
 
 // setApprovals and setReverts replace one part of d's store.

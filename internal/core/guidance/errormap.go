@@ -3,11 +3,12 @@ package guidance
 import (
 	"context"
 	"errors"
-	"strings"
+	"fmt"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/budget"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
+	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 )
@@ -49,10 +50,12 @@ func (m ErrorMap) ToolError(err error) *toolresult.ToolError {
 		return &toolresult.ToolError{Code: CodeUnavailable, Reason: ReasonDatabaseNotConfirmed, Message: dn.Error()}
 	case errors.As(err, &ae):
 		return &toolresult.ToolError{Code: CodeInvalidArgument, Reason: ae.Reason, Message: ae.Message}
-	case Sentinel(err, m.InvalidParams), Sentinel(err, m.InvalidIntent):
-		return &toolresult.ToolError{Code: CodeInvalidArgument, Reason: argumentReason(err), Message: err.Error()}
+	case errors.Is(err, pagination.ErrStaleCursor):
+		return &toolresult.ToolError{Code: CodeInvalidArgument, Reason: ReasonStaleCursor, Message: err.Error()}
+	case sentinel(err, m.InvalidParams), sentinel(err, m.InvalidIntent):
+		return &toolresult.ToolError{Code: CodeInvalidArgument, Message: err.Error()}
 	case errors.As(err, &pe):
-		return &toolresult.ToolError{Code: pe.Code, Reason: pe.Reason, Message: pe.Message, SQLState: pe.SQLState}
+		return &toolresult.ToolError{Code: pe.Code, Reason: pe.Reason, Message: pe.Message, StoreCode: pe.StoreCode}
 	case errors.Is(err, action.ErrUnavailable), errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return &toolresult.ToolError{Code: CodeUnavailable, Reason: ReasonDatabaseUnreachable, Message: "the database cannot be reached"}
 	}
@@ -77,15 +80,6 @@ func (m ErrorMap) rowTooLargeMessage(err error) string {
 	return msg
 }
 
-// argumentReason is STALE_CURSOR for a list cursor the engine cannot read
-// (kept from an earlier page or another list), else no reason.
-func argumentReason(err error) string {
-	if strings.Contains(err.Error(), "invalid cursor") {
-		return ReasonStaleCursor
-	}
-	return ""
-}
-
 // ErrorMap holds the error values of the adapters the agent tells apart to
 // map a failure to the contract's tool error. A nil value matches nothing.
 type ErrorMap struct {
@@ -108,3 +102,26 @@ type DatabaseNotConfirmedError struct {
 func (e *DatabaseNotConfirmedError) Error() string {
 	return "the agent's database waits for the person's confirmation; no tool but status and confirm_database works until then"
 }
+
+// GuardBelowFloorError refuses a tool while the guard is below the build's
+// update floor: an install from 0.0.1, which is removed and set up again,
+// never updated. It unwraps to its UNAVAILABLE GUARD_OUTDATED tool error,
+// so every caller that matches a *toolresult.ToolError (the pages, the
+// plugin admission) answers it as any outdated guard; the fix steps tell
+// it apart (GuardBelowFloorSteps).
+type GuardBelowFloorError struct {
+	Installed int
+}
+
+func (e *GuardBelowFloorError) Error() string {
+	return fmt.Sprintf("the guard in this database is version %d, from an older release this engine cannot update; only status works until the person removes it and sets up again", e.Installed)
+}
+
+func (e *GuardBelowFloorError) Unwrap() error {
+	return &toolresult.ToolError{Code: CodeUnavailable, Reason: ReasonGuardOutdated, Message: e.Error()}
+}
+
+// sentinel reports whether err is target, false for a nil target. NewService
+// refuses a Deps whose error values are nil, so the agent's own targets are
+// set; the zero ErrorMap that classifies machine errors names none.
+func sentinel(err, target error) bool { return target != nil && errors.Is(err, target) }

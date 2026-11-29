@@ -7,10 +7,10 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"fmt"
-	"io"
-	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
 // Code prefixes (CONTRACT.md, Approvals, Codes).
@@ -23,15 +23,14 @@ const (
 	RegistrationResponsePrefix = "basalt-passkey.1."
 )
 
-// Sizes of the registration request's random fields.
+// Sizes of the registration request's random fields, and the longest
+// label (user name, display name, a passkey's label) in bytes. A service
+// that draws a request itself uses these.
 const (
-	challengeLen = 32
-	userIDLen    = 16
-	maxLabelLen  = 64
+	ChallengeLen = 32
+	UserIDLen    = 16
+	MaxLabelLen  = 64
 )
-
-// handBackSecret is a hand-back secret: 16 bytes, base64url.
-var handBackSecret = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
 
 // AlgES256 is the COSE algorithm id of ES256, the only one accepted.
 const AlgES256 = -7
@@ -42,29 +41,6 @@ type RegistrationRequest struct {
 	UserID      Bytes  `json:"userId"`
 	UserName    string `json:"userName"`
 	DisplayName string `json:"displayName"`
-	// HandBack, when set, is the secret of the hand-back route of the
-	// pages basalt init serves itself: the page posts the passkey back to
-	// init with it instead of showing a code to paste (CONTRACT.md, CLI).
-	// 16 random bytes, base64url without padding.
-	HandBack string `json:"handBack,omitempty"`
-}
-
-// NewRegistrationRequest draws a fresh challenge and user id from rnd
-// (crypto/rand.Reader outside tests).
-func NewRegistrationRequest(rnd io.Reader, userName, displayName string) (RegistrationRequest, error) {
-	req := RegistrationRequest{
-		Challenge:   make([]byte, challengeLen),
-		UserID:      make([]byte, userIDLen),
-		UserName:    userName,
-		DisplayName: displayName,
-	}
-	if _, err := io.ReadFull(rnd, req.Challenge); err != nil {
-		return RegistrationRequest{}, fmt.Errorf("registration challenge: %w", err)
-	}
-	if _, err := io.ReadFull(rnd, req.UserID); err != nil {
-		return RegistrationRequest{}, fmt.Errorf("registration user id: %w", err)
-	}
-	return req, req.Validate()
 }
 
 // RegistrationRequestFor is the request of a challenge and user id drawn
@@ -79,23 +55,15 @@ func RegistrationRequestFor(challenge, userID []byte, userName, displayName stri
 }
 
 func (r RegistrationRequest) Validate() error {
-	if len(r.Challenge) != challengeLen || len(r.UserID) != userIDLen {
-		return rejected("registration request needs a %d-byte challenge and a %d-byte user id", challengeLen, userIDLen)
-	}
-	if r.HandBack != "" && !handBackSecret.MatchString(r.HandBack) {
-		return rejected("registration handBack must be 16 bytes, base64url")
+	if len(r.Challenge) != ChallengeLen || len(r.UserID) != UserIDLen {
+		return rejected("registration request needs a %d-byte challenge and a %d-byte user id", ChallengeLen, UserIDLen)
 	}
 	for _, label := range []string{r.UserName, r.DisplayName} {
-		if label == "" || len(label) > maxLabelLen || !utf8.ValidString(label) {
-			return rejected("registration labels must be 1 to %d bytes of UTF-8", maxLabelLen)
+		if label == "" || len(label) > MaxLabelLen || !utf8.ValidString(label) {
+			return rejected("registration labels must be 1 to %d bytes of UTF-8", MaxLabelLen)
 		}
 	}
 	return nil
-}
-
-// Fragment returns the URL fragment (without '#') for the registration page.
-func (r RegistrationRequest) Fragment() (string, error) {
-	return EncodeCode(RegistrationRequestPrefix, r)
 }
 
 // RegistrationResponse is what the registration page outputs.
@@ -190,15 +158,14 @@ func DecodeCode(prefix, code string, v any) error {
 }
 
 // DecodeStrict decodes one JSON value into v as a code's payload is
-// decoded: at most maxCodeLen bytes, no unknown field, base64url bytes.
+// decoded: at most maxCodeLen bytes, then strictjson.Decode (no unknown
+// field, no data after the value; whitespace is fine), bytes as base64url.
 // The pages post signed responses as such JSON.
 func DecodeStrict(raw []byte, v any) error {
 	if len(raw) > maxCodeLen {
 		return rejected("payload longer than %d bytes", maxCodeLen)
 	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
+	if err := strictjson.Decode(raw, v); err != nil {
 		return rejected("code payload: %v", err)
 	}
 	return nil

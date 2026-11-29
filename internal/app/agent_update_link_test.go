@@ -8,6 +8,7 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
+	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 )
 
 const testUpdateLink = "http://localhost:8787/setup/#1.eyJqb2IiOiJVUERBVEUifQ"
@@ -41,7 +42,7 @@ func hasStep(steps []toolresult.NextStep, actor, action, value string) bool {
 
 func TestGuardStepsHandThePersonTheUpdateLink(t *testing.T) {
 	t.Parallel()
-	cmds, err := newCommands("bot", "", "darwin", testManager())
+	cmds, err := newCommands("bot", "", "darwin", osservice.Manager())
 	require.NoError(t, err)
 	with := cmds.UpdateLink(testUpdateLink)
 
@@ -69,27 +70,28 @@ func TestGuardStepsHandThePersonTheUpdateLink(t *testing.T) {
 	require.True(t, hasStep(upgradeWarningSteps(t, cmds), toolresult.ActorAgent, toolresult.ActionRunCommand, "basalt init --agent bot"))
 }
 
-// On an engine the setup page removed, every fix finishes the removal: the
-// agent runs basalt init once, which removes the engine service.
-func TestRemovedEngineStepsFinishTheRemoval(t *testing.T) {
+// On an engine the setup page removed, every fix is the same: the agent
+// runs basalt init once, whose page asks the person to set BasaltDB up
+// again or finish the removal.
+func TestRemovedEngineStepsDropTheConnection(t *testing.T) {
 	t.Parallel()
-	cmds, err := newCommands("bot", "", "darwin", testManager())
+	cmds, err := newCommands("bot", "", "darwin", osservice.Manager())
 	require.NoError(t, err)
 	gone := false
 	removed := cmds.UpdateLink(testUpdateLink).Removed(func() bool { return gone })
 	for _, reason := range []string{guidance.ReasonCredentialRejected, guidance.ReasonGuardMissing, guidance.ReasonGuardOutdated} {
 		b := guidance.NewSteps()
 		person := guidance.FixSteps(b, removed, reason)
-		require.NotContains(t, person, "Last step", "not removed yet: the usual fix")
+		require.NotContains(t, person, "set BasaltDB up again", "not removed yet: the usual fix")
 
 		gone = true
 		b = guidance.NewSteps()
 		person = guidance.FixSteps(b, removed, reason)
 		steps := actions(t, b)
-		require.True(t, hasStep(steps, toolresult.ActorAgent, toolresult.ActionRunCommand, "basalt init --agent bot"), "%s: %+v", reason, steps)
+		require.Len(t, steps, 1, "%s: %+v", reason, steps)
 		require.True(t, hasStep(steps, toolresult.ActorAgent, toolresult.ActionStop, ""), reason)
 		require.False(t, hasStep(steps, toolresult.ActorPerson, toolresult.ActionOpenLink, ""), "no update link on a removed engine")
-		require.Contains(t, person, "Last step: the agent runs basalt init once")
+		require.Contains(t, person, "Your agent drops its connection to it now")
 		gone = false
 	}
 }

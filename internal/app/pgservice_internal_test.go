@@ -5,9 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/action"
+
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
 	postgres "github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
 )
 
@@ -24,10 +25,10 @@ type pgAgent struct {
 // wiring is made in one place.
 func newPGAgent(t *testing.T, url string, conns int32) pgAgent {
 	t.Helper()
-	pool, err := postgres.NewPool(context.Background(), url, conns)
+	pool, _, err := postgres.NewSwitchablePool(context.Background(), url, conns)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	limits := sqlguard.DefaultLimits()
+	limits := action.DefaultLimits()
 	return pgAgent{
 		store:  postgres.NewStore(pool, limits, time.Now),
 		reader: postgres.NewReader(pool, limits, time.Now),
@@ -39,7 +40,7 @@ func newPGAgent(t *testing.T, url string, conns int32) pgAgent {
 func testAgentDeps(name string, store SQLStore) Deps {
 	d := AgentHostDeps()
 	d.Core.Name, d.Core.Log, d.Core.Now = name, quietLog(), time.Now
-	d.Core.Store, d.Write.Store, d.Approval.Store, d.Revert.Store, d.Status.Passkeys = store, store, store, store, store
+	d.Core.Store, d.Agent.Data, d.Approval.Store, d.Revert.Store, d.Status.Passkeys = store, store, store, store, store
 	return d
 }
 

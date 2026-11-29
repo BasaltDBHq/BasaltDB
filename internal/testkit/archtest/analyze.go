@@ -2,6 +2,7 @@ package archtest
 
 import (
 	"bufio"
+	_ "embed"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -11,7 +12,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -39,13 +40,12 @@ const (
 	lApi      = "api"
 	lWeb      = "web"
 	lScripts  = "scripts"
+	lE2E      = "e2e"
 )
 
-// layerOrder lists the path prefixes of the layers; the first match wins.
+// layerOrder lists the path prefixes of the layers outside the domain tree
+// (newTree); the first match wins.
 var layerOrder = []struct{ prefix, name string }{
-	{"internal/adapter/inbound", lInbound},
-	{"internal/adapter/outbound", lOutbound},
-	{"internal/service", lService},
 	{"internal/core", lCore},
 	{"internal/lib", lLib},
 	{"internal/config", lConfig},
@@ -56,10 +56,11 @@ var layerOrder = []struct{ prefix, name string }{
 	{lApi, lApi},
 	{lWeb, lWeb},
 	{lScripts, lScripts},
+	{lE2E, lE2E},
 }
 
 // allowed lists, per importing layer, the layers it may import. A layer that
-// is not listed (app, testkit, scripts) may import anything.
+// is not listed (app, testkit, scripts, e2e) may import anything.
 var allowed = map[string][]string{
 	lLib:      {lLib},
 	lCore:     {lCore, lLib, lApi},
@@ -73,33 +74,77 @@ var allowed = map[string][]string{
 	lWeb:      {lCore, lLib},
 }
 
-// pkgExtra lists layers that one package may import on top of its layer's list.
-// pkg/setup is the second composition root: it builds the adapters for a
-// program that calls it directly.
-var pkgExtra = map[string][]string{
-	"pkg/setup": {lService, lCore, lOutbound},
+// pkgForwards are the core packages a package under pkg/ imports on top of
+// its layer's list, each edge by name: another program needs the engine's
+// own trust code, so pkg/trustprofile and pkg/trustpin are aliases and
+// forwards to it. A new edge fails, and so does a listed one the package
+// no longer imports (TestPkgForwardsAreListed).
+var pkgForwards = map[string][]string{
+	"pkg/trustprofile": {"internal/core/trustprofile"},
+	"pkg/trustpin":     {"internal/core/trustpin"},
 }
 
-// storeSQLGuard is the one named exception to "only services call decisions":
-// the Postgres store runs the SQL policy right before it runs SQL.
-const (
-	sqlguardPkg    = "sqlguard"
-	storeCallsOnly = "Check CheckRepeatable WithRowVersions"
-)
+// pkgDecisionForwards are the decision functions a package under pkg/ may
+// call, as package -> decision package -> functions: pkg/trustpin forwards
+// Check and Approved because another program's service runs the same pin
+// check as the engine's. Any other call from pkg/ to a decision fails, and
+// so does a listed one the package no longer makes
+// (TestPkgDecisionForwardsAreListed). The forwards, of the same names, are
+// for other modules: no package of this one but pkg/ and the dead code
+// root calls them (TestDecisionForwardsOnlyForOtherModules).
+var pkgDecisionForwards = map[string]map[string][]string{
+	"pkg/trustpin": {"trustpin": {"Check", "Approved"}},
+}
 
-// storePkgs is the Postgres store.
-var storePkgs = []string{"internal/platform/postgres/store"}
+// pkgImportsAllowlist lists, as "<package>: <import>", the packages one
+// package under pkg/ imports on top of its layer's list. pkg/setup is the
+// second composition root: it forwards to the setup service and builds the
+// setup adapter for a program that calls it directly. The list only
+// shrinks.
+//
+//go:embed pkg_imports_allowlist.txt
+var pkgImportsAllowlist string
 
-// domains are the domain folders of the new tree (DESIGN-RESULTS, option B).
+// pkgExtra is pkgImportsAllowlist as a map from package to the imports it
+// may make on top of its layer's list. pkgExtraProblems are the lines it
+// could not take; TestPkgImportsAllowlistOnlyShrinks fails on each.
+var pkgExtra, pkgExtraProblems = parsePkgImports(pkgImportsAllowlist)
+
+// parsePkgImports reads the allowlist's "<package>: <import>" lines. A blank
+// line is skipped. A line of another form, a package outside pkg/ or an
+// empty import is a problem, never skipped: the allowlist widens only what
+// a package under pkg/ may import.
+func parsePkgImports(text string) (allow map[string][]string, problems []string) {
+	allow = map[string][]string{}
+	for i, l := range strings.Split(text, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		pkg, target, ok := strings.Cut(l, ": ")
+		pkg, target = strings.TrimSpace(pkg), strings.TrimSpace(target)
+		switch {
+		case !ok || pkg == "" || target == "":
+			problems = append(problems, fmt.Sprintf("line %d: %q is not \"<package>: <import>\"", i+1, l))
+		case !strings.HasPrefix(pkg, "pkg/"):
+			problems = append(problems, fmt.Sprintf("line %d: %q names %s, which is not under pkg/", i+1, l, pkg))
+		default:
+			allow[pkg] = append(allow[pkg], target)
+		}
+	}
+	return allow, problems
+}
+
+// domains are the domain folders under internal/.
 var domains = []string{"agent", "approval", "engine", "handoff", "ledger", "links", "pii", "plugin", "revert", "setup", "status"}
 
 // platformInbound are the platform packages that serve a transport; the rest
 // of internal/platform are shared outbound adapters.
 var platformInbound = []string{"httpserver", "mcpserver", "pageserver", "shim", "cli"}
 
-// newTree lists the layer prefixes of the new tree. They are tried before
+// newTree lists the layer prefixes of the domain tree. They are tried before
 // layerOrder, and in/ and out/ come before the domain root: the first match
-// wins. The old prefixes stay in layerOrder while packages move.
+// wins.
 var newTree = func() []struct{ prefix, name string } {
 	type pl = struct{ prefix, name string }
 	l := make([]pl, 0, len(platformInbound)+1+3*len(domains))
@@ -130,36 +175,121 @@ func layerOf(rel string) string {
 	return "other"
 }
 
-// testHelpers lists the packages that only tests import: fakes and fixtures.
-// They are exempt from the layer rules, core purity and the decision rule.
-var testHelpers = []string{
-	"internal/testkit/archtest",
-	"internal/testkit/connecttest",
-	"internal/testkit/stepcatalogtest",
-	"internal/core/passkey/passkeytest",
-	"pkg/trustprofile/trustprofiletest",
-	// the core test oracles (D-CORE-DEAD): signing and parsing clients
-	// other packages' tests use
-	"internal/core/approval/approvaltest",
-	"internal/core/channel/channeltest",
-	"internal/core/linkcodec/linkcodectest",
-	"internal/core/links/linkstest",
-	"internal/core/revert/reverttest",
-	// the same helpers in the new tree
-	"internal/platform/mcpserver/mcptest",
-	"internal/plugin/out/plugintransport/adaptertest",
-	"internal/platform/vault/vaulttest",
-	"internal/platform/vault/pagetest",
-	"internal/platform/postgres/guard/guardtest",
+// testHelperRoots are the test helper trees that are not named for the
+// package they fake: the shared test kit, and the notifier plugin the plugin
+// transport's tests run.
+var testHelperRoots = []string{
+	"internal/testkit",
+	"internal/plugin/out/plugintransport/testnotifier",
 }
 
-func isTestHelper(rel string) bool {
-	for _, h := range testHelpers {
+// testHelperBesides are the <x>test helpers that sit in a package other than
+// <x>: the MCP server's test client, the Vault's page fake and the plugin
+// adapters' test kit.
+var testHelperBesides = []string{
+	"internal/platform/mcpserver/mcptest",
+	"internal/platform/vault/pagetest",
+	"internal/plugin/out/plugintransport/adaptertest",
+}
+
+// isTestHelper reports whether the package at rel, among pkgs, is a test
+// helper: a package only tests import (fakes, fixtures, the core test
+// oracles). A helper sits under a testHelperRoots entry, or is named <x>test
+// and sits in package <x> (x/xtest), or is a testHelperBesides entry; a
+// package below a helper is one too. A program (package main, or anything
+// under cmd/) is never a helper by its name. Helpers are exempt from the
+// layer rules, core purity and the decision rule, and no other non-test file
+// may import one.
+func isTestHelper(pkgs map[string]*goPkg, rel string) bool {
+	return testHelper(rel, func(p string) (bool, bool) {
+		pk := pkgs[p]
+		return pk != nil, pk != nil && isMain(pk)
+	})
+}
+
+// isTestHelperFS is isTestHelper for the module tree in fsys, for checks
+// that read a package graph rather than load the tree.
+func isTestHelperFS(fsys fs.FS, rel string) bool {
+	return testHelper(rel, func(p string) (bool, bool) {
+		entries, err := fs.ReadDir(fsys, p)
+		if err != nil {
+			return false, false
+		}
+		for _, e := range entries {
+			n := e.Name()
+			if e.IsDir() || !strings.HasSuffix(n, ".go") || strings.HasSuffix(n, "_test.go") {
+				continue
+			}
+			src, err := fs.ReadFile(fsys, path.Join(p, n))
+			if err != nil {
+				return false, false
+			}
+			f, err := parser.ParseFile(token.NewFileSet(), n, src, parser.PackageClauseOnly)
+			if err != nil {
+				return false, false
+			}
+			return true, f.Name.Name == "main"
+		}
+		return false, false
+	})
+}
+
+// testHelper is isTestHelper over pkg, which reports whether a path is a
+// package of the tree and whether it is a program.
+func testHelper(rel string, pkg func(string) (exists, main bool)) bool {
+	for _, h := range testHelperRoots {
 		if rel == h || strings.HasPrefix(rel, h+"/") {
 			return true
 		}
 	}
+	if rel == lCmd || strings.HasPrefix(rel, lCmd+"/") {
+		return false
+	}
+	for p := rel; p != "." && p != "/" && p != ""; p = path.Dir(p) {
+		if namedHelper(p, pkg) {
+			return true
+		}
+	}
 	return false
+}
+
+// namedHelper reports whether the package at p is a helper by its name.
+func namedHelper(p string, pkg func(string) (exists, main bool)) bool {
+	exists, isProgram := pkg(p)
+	if !exists || isProgram {
+		return false
+	}
+	if in(testHelperBesides, p) {
+		return true
+	}
+	base, parent := path.Base(p), path.Dir(p)
+	x, ok := strings.CutSuffix(base, "test")
+	parentExists, _ := pkg(parent)
+	return ok && x != "" && path.Base(parent) == x && parentExists
+}
+
+// isMain reports whether pk is a program.
+func isMain(pk *goPkg) bool {
+	return len(pk.files) > 0 && pk.files[0].ast.Name.Name == "main"
+}
+
+// checkTestHelpers fails a testHelperRoots or testHelperBesides entry that
+// is no package of the tree.
+func checkTestHelpers(pkgs map[string]*goPkg) []string {
+	var problems []string
+	for _, h := range slices.Concat(testHelperRoots, testHelperBesides) {
+		found := false
+		for rel := range pkgs {
+			if rel == h || strings.HasPrefix(rel, h+"/") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			problems = append(problems, h+" is listed as a test helper but holds no package; remove it")
+		}
+	}
+	return problems
 }
 
 // register is the parsed core register of ARCHITECTURE.md.
@@ -294,7 +424,7 @@ func (v violations) add(pkg, line string) { v[pkg] = append(v[pkg], line) }
 
 func (v violations) normalize() {
 	for k, lines := range v {
-		sort.Strings(lines)
+		slices.Sort(lines)
 		out := lines[:0]
 		for i, l := range lines {
 			if i == 0 || l != lines[i-1] {
@@ -339,7 +469,7 @@ func analyze(root string, reg *register) (violations, error) {
 	for rel, pk := range pkgs {
 		layer := layerOf(rel)
 		for _, f := range pk.files {
-			if isTestHelper(rel) || strings.Contains(rel, "/testdata") {
+			if isTestHelper(pkgs, rel) || strings.Contains(rel, "/testdata") {
 				continue
 			}
 			if layer == lCore {
@@ -351,6 +481,12 @@ func analyze(root string, reg *register) (violations, error) {
 					continue
 				}
 				target := strings.TrimPrefix(ip, modulePath+"/")
+				if isTestHelper(pkgs, target) {
+					if layer != lScripts {
+						v.add(rel, "imports "+target+" (a test helper: only test files import it)")
+					}
+					continue
+				}
 				checkLayer(v, rel, layer, target)
 			}
 			if layer == lService {
@@ -376,13 +512,12 @@ func checkLayer(v violations, rel, layer, target string) {
 	if !listed {
 		return // app, testkit, scripts, other: no rule
 	}
-	extra := pkgExtra[rel]
 	tl := layerOf(target)
 	if layer == lInbound && tl == lService && strings.HasPrefix(rel, "internal/platform/") {
 		v.add(rel, "imports "+target+" (an internal/platform package imports no domain service)")
 		return
 	}
-	if in(ok, tl) || in(extra, tl) {
+	if in(ok, tl) || in(pkgExtra[rel], target) || in(pkgForwards[rel], target) {
 		return
 	}
 	v.add(rel, "imports "+target)
@@ -417,13 +552,13 @@ func localNames(f *ast.File) map[string]string {
 	return m
 }
 
-// pluginhostPkgs is the plugin host, whose path rule only the app installs.
-var pluginhostPkgs = []string{modulePath + "/internal/plugin"}
+// pluginPkgs is the plugin domain, whose path rule only the app installs.
+var pluginPkgs = []string{modulePath + "/internal/plugin"}
 
 // appPkg is the package that wires everything.
 const appPkg = "internal/app"
 
-// checkPathRulesInstall flags a call to pluginhost.UsePathRules outside the
+// checkPathRulesInstall flags a call to plugin.UsePathRules outside the
 // app: the path rule is installed once, by the wiring. Test files are not
 // loaded, so they may install it.
 func checkPathRulesInstall(v violations, rel string, f *goFile) {
@@ -433,8 +568,8 @@ func checkPathRulesInstall(v violations, rel string, f *goFile) {
 		if !ok || sel.Sel.Name != "UsePathRules" {
 			return true
 		}
-		if id, ok := sel.X.(*ast.Ident); ok && in(pluginhostPkgs, names[id.Name]) {
-			v.add(rel, fmt.Sprintf("%s calls pluginhost.UsePathRules (only internal/app installs the path rule)", f.name))
+		if id, ok := sel.X.(*ast.Ident); ok && in(pluginPkgs, names[id.Name]) {
+			v.add(rel, fmt.Sprintf("%s calls plugin.UsePathRules (only internal/app installs the path rule)", f.name))
 		}
 		return true
 	})
@@ -460,7 +595,7 @@ func checkDecisionCalls(v violations, rel string, f *goFile, decisions map[strin
 		if !isDecision || !in(funcs, sel.Sel.Name) {
 			return true
 		}
-		if in(storePkgs, rel) && dec == sqlguardPkg && in(strings.Fields(storeCallsOnly), sel.Sel.Name) {
+		if in(pkgDecisionForwards[rel][dec], sel.Sel.Name) {
 			return true
 		}
 		v.add(rel, fmt.Sprintf("%s calls %s.%s", f.name, dec, sel.Sel.Name))
@@ -468,7 +603,7 @@ func checkDecisionCalls(v violations, rel string, f *goFile, decisions map[strin
 	})
 }
 
-var bannedExact = []string{"os", "io/fs", "io/ioutil", "path/filepath", netPkg, "os/exec", "math/rand", "database/sql", "database/sql/driver", "syscall"}
+var bannedExact = []string{"os", ioFSPkg, "io/ioutil", "path/filepath", netPkg, "os/exec", "math/rand", "database/sql", "database/sql/driver", "syscall"}
 
 func bannedImport(p string) bool {
 	switch {
@@ -480,17 +615,47 @@ func bannedImport(p string) bool {
 		return true
 	case strings.HasPrefix(p, "github.com/jackc/"), strings.HasPrefix(p, "github.com/lib/pq"), strings.HasPrefix(p, "math/rand/"):
 		return true
+	case pgParser(p):
+		return true
 	case p == "crypto/rand":
 		return true
 	}
 	return false
 }
 
+// pgParserImports are the Postgres parser's modules (libpg_query and its
+// pure-Go wasm build). Only the Postgres adapter parses Postgres SQL.
+var pgParserImports = []string{"github.com/pganalyze/pg_query_go", "github.com/wasilibs/go-pgquery"}
+
+// pgParser reports whether p is one of pgParserImports or below one.
+func pgParser(p string) bool {
+	return slices.ContainsFunc(pgParserImports, func(b string) bool { return p == b || strings.HasPrefix(p, b+"/") })
+}
+
 // serviceBanned reports whether a service may not import p: a service reaches
-// Postgres and the network through a port, never through the driver itself.
+// Postgres and the network through a port, never through the driver or a
+// protocol client library itself. net/http's sub-packages (httptest,
+// httputil and the rest) count too, and so do ConnectRPC
+// (connectrpc.com/...), gRPC (google.golang.org/grpc/...) and the clients
+// generated from the module's protos (an api/ package named <pkg>connect,
+// such as connectv1connect). The proto messages themselves are not banned.
 func serviceBanned(p string) bool {
 	return p == "github.com/jackc/pgx" || strings.HasPrefix(p, "github.com/jackc/pgx/") ||
-		p == "database/sql" || p == "net/http"
+		p == "database/sql" || p == "net/http" || strings.HasPrefix(p, "net/http/") ||
+		strings.HasPrefix(p, "connectrpc.com/") ||
+		p == "google.golang.org/grpc" || strings.HasPrefix(p, "google.golang.org/grpc/") ||
+		generatedConnectClient(p)
+}
+
+// generatedConnectClient reports whether p is a ConnectRPC client generated
+// from one of the module's protos: a package under api/ whose last element is
+// <pkg>connect (api/connect itself is the contract package, not a client).
+func generatedConnectClient(p string) bool {
+	if !strings.HasPrefix(p, modulePath+"/api/") {
+		return false
+	}
+	last := p[strings.LastIndex(p, "/")+1:]
+	return strings.HasSuffix(last, "connect") && last != "connect"
 }
 
 func checkServiceImports(v violations, rel string, f *goFile) {
@@ -527,29 +692,48 @@ func checkPurity(v violations, reg *register, rel string, f *goFile) {
 		if ip == "time" && in([]string{"Now", "Since", "Until"}, sel.Sel.Name) {
 			v.add(rel, f.name+" calls time."+sel.Sel.Name+" (core must stay pure)")
 		}
-		if only, limited := extraOnly[ip]; limited && in(extras, ip) && !in(only, sel.Sel.Name) {
+		if only, limited := extraOnly[area][ip]; limited && in(extras, ip) && !in(only, sel.Sel.Name) {
 			v.add(rel, fmt.Sprintf("%s uses %s.%s (the register grants %s for %s only)", f.name, ip, sel.Sel.Name, ip, strings.Join(only, ", ")))
 		}
 		return true
 	})
 }
 
-// extraOnly limits an extra import to the names listed: setupcode may
-// import net for net.JoinHostPort and nothing else of it.
-var extraOnly = map[string][]string{netPkg: {"JoinHostPort"}}
+// extraOnly limits an extra import of a core package to the names listed:
+// setupcode may import net for net.JoinHostPort, and trustprofile net for
+// net.ParseIP and io/fs for fs.FS, fs.ReadDir and fs.ReadFile, and nothing
+// else of them.
+var extraOnly = map[string]map[string][]string{
+	coreSetupcode:    {netPkg: {"JoinHostPort"}},
+	coreTrustprofile: {netPkg: {"ParseIP"}, ioFSPkg: {"FS", "ReadDir", "ReadFile"}},
+}
+
+// The core packages granted an extra import.
+const (
+	coreSetupcode    = "setupcode"
+	coreTrustprofile = "trustprofile"
+)
 
 // netPkg is the standard library's net package.
 const netPkg = "net"
 
+// ioFSPkg is the standard library's io/fs package.
+const ioFSPkg = "io/fs"
+
 // extraAllowed reports whether the register may grant core package name the
 // extra import e: crypto/rand for key and salt generation in channel and
-// setupcode, net for setupcode's database address (net.JoinHostPort).
+// setupcode, net for setupcode's database address (net.JoinHostPort) and
+// trustprofile's exact-address match entries (net.ParseIP), and io/fs for
+// trustprofile's LoadFS, which reads the profiles of the fs.FS its caller
+// gives.
 func extraAllowed(name, e string) bool {
 	switch e {
 	case "crypto/rand":
-		return name == "channel" || name == "setupcode"
+		return name == "channel" || name == coreSetupcode
 	case netPkg:
-		return name == "setupcode"
+		return name == coreSetupcode || name == coreTrustprofile
+	case ioFSPkg:
+		return name == coreTrustprofile
 	}
 	return false
 }
@@ -580,7 +764,7 @@ func checkRegister(pkgs map[string]*goPkg, reg *register) []string {
 		}
 		for _, e := range row.extras {
 			if !extraAllowed(name, e) {
-				problems = append(problems, fmt.Sprintf("register row %s: extra import %q is not allowed (only crypto/rand, only for channel and setupcode; net, only for setupcode)", name, e))
+				problems = append(problems, fmt.Sprintf("register row %s: extra import %q is not allowed (only crypto/rand, only for channel and setupcode; net, only for setupcode and trustprofile; io/fs, only for trustprofile)", name, e))
 			}
 		}
 		if len(row.codecs) > 0 && row.kind != kindDecision {
@@ -596,6 +780,6 @@ func checkRegister(pkgs map[string]*goPkg, reg *register) []string {
 			problems = append(problems, fmt.Sprintf("register row %s: area is empty", name))
 		}
 	}
-	sort.Strings(problems)
+	slices.Sort(problems)
 	return problems
 }

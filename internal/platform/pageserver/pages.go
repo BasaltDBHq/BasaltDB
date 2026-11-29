@@ -23,19 +23,19 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
+	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 	revertsvc "github.com/basaltdbhq/basaltdb/internal/revert"
 
 	linksvc "github.com/basaltdbhq/basaltdb/internal/links"
 
 	"github.com/google/uuid"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/web"
 )
@@ -53,7 +53,7 @@ type Agent interface {
 	// RevertRequest is the request for the page holding secret, the
 	// revert's live link secret.
 	RevertRequest(ctx context.Context, id uuid.UUID, secret string) (revert.Request, error)
-	RelayRevert(ctx context.Context, r revert.Response) (action.AppliedRevert, linksvc.Receipt, error)
+	RelayRevert(ctx context.Context, r revert.Response) (revertstore.AppliedRevert, linksvc.Receipt, error)
 	// RescopeRevert changes the revert's scope for the page holding secret
 	// (CONTRACT.md, Rescope, widen and reject).
 	RescopeRevert(ctx context.Context, id uuid.UUID, secret string, in revertsvc.ScopeRequest) (revertsvc.ScopeResponse, error)
@@ -101,6 +101,8 @@ type Server struct {
 	files  fs.FS
 	mu     sync.RWMutex
 	agents []Agent
+	// home is the home page's data (SetHome); nil until the agents serve.
+	home HomeSource
 	// The handlers app mounts on the API routes, one set per page
 	// (MountApprovals, MountReverts, MountPlugins). Handler and Dispatch
 	// need all three.
@@ -227,6 +229,8 @@ func (s *Server) Handler() http.Handler {
 	// The pages at their RESTful paths (links; owner decisions, Decided
 	// Nov 12), and only the files they load: no listings, no tests.
 	files := http.FileServerFS(s.files)
+	mux.HandleFunc("GET "+HomePath, HomePage)
+	mux.HandleFunc("GET "+HomeDataPath, HomeData(s))
 	mux.Handle("GET /lib/{file}", LibFile(files))
 	mux.Handle("GET /style.css", files)
 	mux.Handle("GET /fonts/{file}", FontFile(files))
@@ -237,22 +241,17 @@ func (s *Server) Handler() http.Handler {
 			mux.HandleFunc("GET "+r.Path, s.static(r.File))
 		}
 	}
-	mux.HandleFunc("GET /api/v1/approvals/{approvalId}", s.approvals.Get)
-	mux.HandleFunc("POST /api/v1/approvals/{approvalId}/approve", s.approvals.Approve)
-	mux.HandleFunc("GET /api/v1/reverts/{revertId}", s.reverts.Get)
-	mux.HandleFunc("POST /api/v1/reverts/{revertId}/apply", s.reverts.Apply)
-	mux.HandleFunc("POST /api/v1/reverts/{revertId}/scope", s.reverts.Scope)
-	mux.HandleFunc("POST /api/v1/reverts/{revertId}/reject", s.reverts.Reject)
-	mux.HandleFunc("POST /api/v1/approvals/{approvalId}/reveal", s.approvals.Reveal)
-	mux.HandleFunc("POST /api/v1/reverts/{revertId}/reveal", s.reverts.Reveal)
+	// The approval, revert and plugin approval routes: the same table a
+	// Vault session dispatches from.
+	for _, r := range sessionRoutes {
+		mux.HandleFunc(r.pattern(), r.handler(s))
+	}
 	mux.HandleFunc("GET "+SetupPagePath+"{$}", s.setup.Page)
 	mux.HandleFunc("POST "+SetupCheckPath, s.setup.Check)
 	mux.HandleFunc("POST "+SetupRunPath, s.setup.Run)
 	mux.HandleFunc("POST "+SetupDoctorPath, s.setup.Doctor)
 	mux.HandleFunc("POST "+SetupEnginePath, s.setup.Engine)
 	mux.HandleFunc("POST "+SetupNotMinePath, s.setup.NotMine)
-	mux.HandleFunc("GET /api/v1/plugins/{approvalId}", s.plugins.Get)
-	mux.HandleFunc("POST /api/v1/plugins/{approvalId}/approve", s.plugins.Approve)
 	return refuseDatabaseURL(s.origin, mux)
 }
 
@@ -344,9 +343,7 @@ func (s *Server) Reveal(w http.ResponseWriter, r *http.Request, name string,
 // field and the secret present.
 func revealBody(body []byte) (linksvc.RevealRequest, bool) {
 	var in linksvc.RevealRequest
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&in); err != nil || dec.More() {
+	if err := strictjson.Decode(body, &in); err != nil {
 		return linksvc.RevealRequest{}, false
 	}
 	p := in.Proof
@@ -493,14 +490,14 @@ func (s *Server) Body(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 // statuses maps contract error codes to HTTP statuses (CONTRACT.md, Local
 // pages, Errors).
 var statuses = map[string]int{
-	guidance.CodeNotFound:                http.StatusNotFound,
-	guidance.CodeApprovalExpired:         http.StatusGone,
-	string(guardmodel.CodeRevertExpired): http.StatusGone,
-	guidance.CodeApprovalInvalid:         http.StatusConflict,
-	string(guardmodel.CodeRevertInvalid): http.StatusConflict,
-	guidance.CodeInvalidArgument:         http.StatusBadRequest,
-	guidance.CodeUnavailable:             http.StatusServiceUnavailable,
-	guidance.CodeQueryTimeout:            http.StatusGatewayTimeout,
+	guidance.CodeNotFound:        http.StatusNotFound,
+	guidance.CodeApprovalExpired: http.StatusGone,
+	guidance.CodeRevertExpired:   http.StatusGone,
+	guidance.CodeApprovalInvalid: http.StatusConflict,
+	guidance.CodeRevertInvalid:   http.StatusConflict,
+	guidance.CodeInvalidArgument: http.StatusBadRequest,
+	guidance.CodeUnavailable:     http.StatusServiceUnavailable,
+	guidance.CodeQueryTimeout:    http.StatusGatewayTimeout,
 }
 
 // Fail answers err as the contract's error body. Unexpected errors are

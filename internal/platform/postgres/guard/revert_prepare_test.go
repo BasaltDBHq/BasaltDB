@@ -8,9 +8,8 @@ import (
 
 	"github.com/stretchr/testify/require"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/action"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
@@ -74,7 +73,7 @@ func TestPreviewConstraintConflict(t *testing.T) {
 	lines := previewRevert(t, a.Conn, revert.ScopeRun, in.RunID)
 	require.Len(t, lines, 1)
 	require.Equal(t, revert.ConflictConstraint, conflictOf(lines[0]))
-	require.Equal(t, "23505", *lines[0].SQLState)
+	require.Equal(t, "23505", *lines[0].Store.Code)
 }
 
 // A tree deleted by an FK cascade on itself comes back whole: the retry
@@ -119,10 +118,10 @@ func TestPreviewDependentRowSkipped(t *testing.T) {
 	lines := previewRevert(t, a.Conn, revert.ScopeRun, in.RunID)
 	team := lineFor(t, lines, "public.teams", `{"id":1}`)
 	require.Equal(t, revert.ConflictConstraint, conflictOf(team))
-	require.Equal(t, "23505", *team.SQLState)
+	require.Equal(t, "23505", *team.Store.Code)
 	member := lineFor(t, lines, "public.members", `{"id":10}`)
 	require.Equal(t, revert.ConflictConstraint, conflictOf(member))
-	require.Equal(t, "23503", *member.SQLState)
+	require.Equal(t, "23503", *member.Store.Code)
 }
 
 func TestPrepareRevertStoresBinding(t *testing.T) {
@@ -134,16 +133,16 @@ func TestPrepareRevertStoresBinding(t *testing.T) {
 	require.NoError(t, guardtest.Guarded(ctx, a.Conn, in, `UPDATE public.leads SET status = 'won' WHERE id IN (82, 83)`))
 	d.Exec(t, `UPDATE public.leads SET status = 'person' WHERE id = 83`)
 
-	p, err := guard.PrepareRevert(ctx, a.Conn, action.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo the bulk update")
+	p, err := guard.PrepareRevert(ctx, a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo the bulk update")
 	require.NoError(t, err)
 	req := revert.Request{RevertID: p.RevertID, Binding: p.BindingText, Lines: p.Lines}
 	b, err := req.Check()
 	require.NoError(t, err, "the Go codec accepts what Postgres built")
-	require.Equal(t, revert.Select{Scope: revert.ScopeRun, ScopeID: in.RunID, Agents: []string{a.Role}}, b.Select)
+	require.Equal(t, revert.Select{Scope: revert.ScopeRun, ScopeID: in.RunID, Agents: []string{a.Name}}, b.Select)
 	require.Nil(t, b.Proposed, "proposed is omitted while it equals select")
 	require.False(t, b.Widened)
 	require.Nil(t, b.AgentRows)
-	require.Equal(t, a.Role, b.RequestedBy)
+	require.Equal(t, a.Name, b.RequestedBy)
 	require.Equal(t, "Undo the bulk update", b.Intent)
 	require.Equal(t, 1, b.Rows)
 	require.Equal(t, 1, b.Skipped)
@@ -161,10 +160,10 @@ func TestPrepareNothingToRevert(t *testing.T) {
 	in := newRun(t, a, "One change")
 	require.NoError(t, guardtest.Guarded(ctx, a.Conn, in, `UPDATE public.leads SET status = 'won' WHERE id = 84`))
 	d.Exec(t, `UPDATE public.leads SET status = 'person' WHERE id = 84`)
-	_, err := guard.PrepareRevert(ctx, a.Conn, action.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo")
-	requireCode(t, err, guardmodel.CodeNothingToRevert)
-	_, err = guard.PrepareRevert(ctx, a.Conn, action.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "")
-	requireCode(t, err, guardmodel.CodeLedgerInputInvalid)
+	_, err := guard.PrepareRevert(ctx, a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "Undo")
+	requireCode(t, err, guard.CodeNothingToRevert)
+	_, err = guard.PrepareRevert(ctx, a.Conn, revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}, "")
+	requireCode(t, err, guard.CodeLedgerInputInvalid)
 }
 
 // TestPrepareBatchedAboveOneCall: up to revert.MaxLines lines a revert is
@@ -183,7 +182,7 @@ func TestPrepareBatchedAboveOneCall(t *testing.T) {
 		stmts = append(stmts, fmt.Sprintf(`INSERT INTO public.items SELECT g, 'v' FROM generate_series(%d, %d) g`, i+1, i+10))
 	}
 	require.NoError(t, guardtest.Guarded(ctx, a.Conn, in, stmts...))
-	scope := action.Scope{Kind: revert.ScopeRun, ID: in.RunID}
+	scope := revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}
 	oneCall, err := guard.PrepareRevert(ctx, a.Conn, scope, "Undo")
 	require.NoError(t, err)
 	require.False(t, oneCall.Batched)
@@ -213,7 +212,7 @@ func TestRevertRLSWithoutGuardPolicySkipped(t *testing.T) {
 	require.NoError(t, guardtest.Guarded(context.Background(), a.Conn, in, `UPDATE public.leads SET status = 'won' WHERE id = 85`))
 	lines := previewRevert(t, a.Conn, revert.ScopeRun, in.RunID)
 	require.Len(t, lines, 1)
-	require.Equal(t, revert.ConflictRowGone, conflictOf(lines[0]))
+	require.Equal(t, revert.ConflictTargetGone, conflictOf(lines[0]))
 	uncovered, err := guard.UncoveredTables(context.Background(), a.Conn)
 	require.NoError(t, err)
 	require.Len(t, uncovered, 1)
@@ -238,5 +237,5 @@ func TestAgentCannotUseRevertPath(t *testing.T) {
 	// can set turns its own write into a revert write.
 	in := newRun(t, a, "Try a big write")
 	err := guardtest.Guarded(ctx, a.Conn, in, `UPDATE public.leads SET score = 1 WHERE id BETWEEN 1 AND 12`)
-	requireCode(t, err, guardmodel.CodeApprovalRequired)
+	requireCode(t, err, guard.CodeApprovalRequired)
 }

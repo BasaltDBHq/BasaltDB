@@ -5,13 +5,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
-	"os"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/pluginmodel"
 )
@@ -90,7 +89,7 @@ func verifyCopy(root string, key pluginmodel.EntryKey, dirName, wantSHA string, 
 	if err := checkUnder(owner, root, nameDir, instDir, dir); err != nil {
 		return pluginmodel.Verified{}, err
 	}
-	entries, err := walkCopy(dir, owner)
+	entries, err := walkCopy(trust.files, dir, owner)
 	if err != nil {
 		return pluginmodel.Verified{}, err
 	}
@@ -100,7 +99,7 @@ func verifyCopy(root string, key pluginmodel.EntryKey, dirName, wantSHA string, 
 
 	// 2. The manifest's hash.
 	manifestPath := filepath.Join(dir, ManifestFile)
-	manifest, err := readNoFollow(manifestPath, MaxManifestBytes)
+	manifest, err := readNoFollow(trust.files, manifestPath, MaxManifestBytes)
 	if err != nil {
 		return pluginmodel.Verified{}, err
 	}
@@ -129,8 +128,8 @@ func verifyCopy(root string, key pluginmodel.EntryKey, dirName, wantSHA string, 
 	if err := checkContents(dir, m, entries, o.requireApproval); err != nil {
 		return pluginmodel.Verified{}, err
 	}
-	for _, rel := range sortedKeys(m.Files) {
-		if err := checkFileHash(filepath.Join(dir, filepath.FromSlash(rel)), m.Files[rel]); err != nil {
+	for _, rel := range slices.Sorted(maps.Keys(m.Files)) {
+		if err := checkFileHash(trust.files, filepath.Join(dir, filepath.FromSlash(rel)), m.Files[rel]); err != nil {
 			return pluginmodel.Verified{}, err
 		}
 	}
@@ -145,7 +144,7 @@ func verifySignature(dir string, manifest []byte, entries []copyEntry, trust Tru
 	if o.requireApproval && !hasFile(entries, SignatureFile) {
 		return signerOf(sigPath, manifest, nil, false, trust, o)
 	}
-	raw, err := readNoFollow(sigPath, MaxSignatureFileBytes)
+	raw, err := readNoFollow(trust.files, sigPath, MaxSignatureFileBytes)
 	if err != nil {
 		return "", "", err
 	}
@@ -193,9 +192,9 @@ func inFile(err error, full string) error {
 
 // walkCopy lists every path in the copy, checking the path rule at each:
 // no symlink, owned by owner, writable by no one else.
-func walkCopy(dir string, owner uint32) ([]copyEntry, error) {
+func walkCopy(files Files, dir string, owner uint32) ([]copyEntry, error) {
 	var out []copyEntry
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err := files.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return pluginmodel.PathRefusal(p, "cannot be read")
 		}
@@ -262,31 +261,26 @@ func checkContents(dir string, m pluginmodel.Manifest, entries []copyEntry, sigO
 
 // checkFileHash reads a listed file once, refusing a symlink or anything not
 // regular, and compares its SHA-256 with the manifest's.
-func checkFileHash(p, want string) error {
-	f, err := os.OpenFile(p, noFollowFlags(), 0)
-	if err != nil {
+func checkFileHash(files Files, p, want string) error {
+	sum, err := files.HashOpen(p, noFollowFlags(), func(fi fs.FileInfo) error {
+		if !fi.Mode().IsRegular() {
+			return pluginmodel.PathRefusal(p, "is not a regular file")
+		}
+		return nil
+	})
+	switch failedStep(err) {
+	case opOpen:
 		return pluginmodel.PathRefusal(p, "cannot be opened, or is a symlink")
-	}
-	defer func() { _ = f.Close() }()
-	fi, err := f.Stat()
-	if err != nil || !fi.Mode().IsRegular() {
+	case opStat:
 		return pluginmodel.PathRefusal(p, "is not a regular file")
-	}
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
+	case opRead:
 		return pluginmodel.PathRefusal(p, "cannot be read")
 	}
-	if got := fmt.Sprintf("sha256:%x", h.Sum(nil)); got != want {
+	if err != nil {
+		return err
+	}
+	if got := fmt.Sprintf("sha256:%x", sum); got != want {
 		return &pluginmodel.VerifyError{Reason: pluginmodel.RefusedNotTrusted, File: p, Why: "its SHA-256 is not the one the manifest states"}
 	}
 	return nil
-}
-
-func sortedKeys(m map[string]string) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	sort.Strings(out)
-	return out
 }

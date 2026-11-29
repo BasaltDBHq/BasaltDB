@@ -10,7 +10,6 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
-	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 )
 
@@ -42,9 +41,9 @@ var guardCodes = map[string]string{
 
 // messageCodes are guard codes, told apart by message within one SQLSTATE
 // (BS005, BS009), that are also contract tool codes.
-var messageCodes = []guardmodel.Code{
-	guardmodel.CodeApprovalExpired, guardmodel.CodeRevertInvalid, guardmodel.CodeRevertExpired,
-	guardmodel.CodeNothingToRevert,
+var messageCodes = []guard.Code{
+	guard.CodeApprovalExpired, guard.CodeRevertInvalid, guard.CodeRevertExpired,
+	guard.CodeNothingToRevert,
 }
 
 // unavailableClasses are SQLSTATE classes meaning the database cannot serve
@@ -83,7 +82,7 @@ func MapError(err error) error {
 // storeError is pe, found in err, as the contract's error.
 func storeError(err error, pe *pgconn.PgError) *action.StoreError {
 	se := &action.StoreError{
-		Code: action.CodeSQLError, Message: pe.Message, SQLState: pe.Code, Detail: pe.Detail, Hint: pe.Hint, Err: err,
+		Code: action.CodeStoreError, Message: pe.Message, StoreCode: pe.Code, Detail: pe.Detail, Hint: pe.Hint, Err: err,
 	}
 	gc, isGuard := guard.CodeOf(pe)
 	if isGuard {
@@ -91,13 +90,20 @@ func storeError(err error, pe *pgconn.PgError) *action.StoreError {
 	}
 	if code, ok := guardCodes[pe.Code]; ok {
 		se.Code = code
-		if pe.Detail != "" {
-			// The guard's detail says what to fix (the stale row and its
-			// versions, the missing intent); it names nothing secret.
-			se.Message = pe.Message + ": " + pe.Detail
-		}
-		if pe.Hint != "" {
-			se.Message += " (hint: " + pe.Hint + ")"
+		switch {
+		case typedSentence(gc, pe.Detail):
+			// A typed detail (version 11) is for the engine; the hint is the
+			// sentence, said as the guard said it before.
+			se.Message = pe.Message + ": " + pe.Hint
+		default:
+			if pe.Detail != "" {
+				// The guard's detail says what to fix (the stale row and its
+				// versions, the missing intent); it names nothing secret.
+				se.Message = pe.Message + ": " + pe.Detail
+			}
+			if pe.Hint != "" {
+				se.Message += " (hint: " + pe.Hint + ")"
+			}
 		}
 		if isGuard && slices.Contains(messageCodes, gc) {
 			se.Code = string(gc)
@@ -138,16 +144,53 @@ func guardReason(code, detail string) string {
 		if strings.Contains(detail, "has no primary key") {
 			return action.ReasonNoPrimaryKey
 		}
-		if detail == guardmodel.DetailHoldTooLarge {
+		if detail == guard.DetailHoldTooLarge {
 			return action.ReasonHoldTooLarge
 		}
 		return action.ReasonNotAllowed
 	case action.CodeApprovalInvalid:
+		switch detail {
+		case guard.NoSuchApproval:
+			return action.ReasonNotThisAgent
+		case guard.Withdrawn:
+			return action.ReasonWithdrawn
+		}
 		return detailReason(detail, approvalDetails, action.ReasonBadSignature)
 	case action.CodeRevertInvalid:
+		if reason, ok := revertTypedReasons[detail]; ok {
+			return reason
+		}
 		return detailReason(detail, revertDetails, action.ReasonBadSignature)
 	}
 	return ""
+}
+
+// typedSentence reports whether detail is a typed detail of guard code gc
+// whose hint is the guard's sentence: apply_revert's REVERT_INVALID codes
+// and NOTHING_TO_REVERT READS_ONLY (version 11), and NO_SUCH_REVERT and
+// NO_SUCH_APPROVAL (version 13).
+func typedSentence(gc guard.Code, detail string) bool {
+	if gc == guard.CodeNothingToRevert {
+		return detail == guard.NothingReadsOnly
+	}
+	if gc == guard.CodeApprovalInvalid {
+		return detail == guard.NoSuchApproval || detail == guard.Withdrawn
+	}
+	_, typed := revertTypedReasons[detail]
+	return gc == guard.CodeRevertInvalid && typed
+}
+
+// revertTypedReasons are the catalog reasons of the guard's typed
+// REVERT_INVALID details (versions 11 and 13), the reasons their sentences
+// had: a revoked passkey stays a signature the guard did not accept, and
+// another role's revert, or none, is not this agent's.
+var revertTypedReasons = map[string]string{
+	guard.RevertNotFound:       action.ReasonNotThisAgent,
+	guard.RevertAlreadyApplied: action.ReasonPlanFinished,
+	guard.RevertAlreadySigned:  action.ReasonPlanFinished,
+	guard.RevertRowsChanged:    action.ReasonRowsChanged,
+	guard.RevertPasskeyRevoked: action.ReasonBadSignature,
+	guard.Withdrawn:            action.ReasonWithdrawn,
 }
 
 type detailRule struct{ contains, reason string }
@@ -162,7 +205,6 @@ var approvalDetails = []detailRule{
 	{"already used", action.ReasonAlreadyUsed},
 	{"already signed", action.ReasonAlreadyUsed},
 	{"another agent", action.ReasonNotThisAgent},
-	{"no such approval", action.ReasonNotThisAgent},
 	{"another run", action.ReasonDifferentWrite},
 	{"differ from the approval", action.ReasonDifferentWrite},
 	{"rows changed", action.ReasonRowsChanged},
@@ -174,7 +216,6 @@ var revertDetails = []detailRule{
 	{"line ", action.ReasonLineInvalid},
 	{"a batch has", action.ReasonLineInvalid},
 	{"the batch names", action.ReasonLineInvalid},
-	{"no such revert", action.ReasonNotThisAgent},
 	{"applied in one call", action.ReasonNotThisAgent},
 	{"not signed this revert", action.ReasonPlanNotSigned},
 	{"already applied", action.ReasonPlanFinished},

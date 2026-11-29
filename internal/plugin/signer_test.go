@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/pluginmodel"
+	"github.com/basaltdbhq/basaltdb/internal/testkit/pluginsign"
 )
 
 // pluginhostApproval is the option of an entry that requires approval.
@@ -31,7 +32,7 @@ func (f *fixture) verifyWith(manifestSHA string, trust TrustStore, opts ...Optio
 // key, the seam TestEmbeddedKeys uses: no publisher key is built in yet.
 func (f *fixture) builtIn(publisher *ecdsa.PrivateKey) (TrustStore, string) {
 	f.t.Helper()
-	id, err := KeyID(&publisher.PublicKey)
+	id, err := pluginsign.KeyID(&publisher.PublicKey)
 	require.NoError(f.t, err)
 	trust := f.trust
 	trust.embedded = map[string]*ecdsa.PublicKey{id: &publisher.PublicKey}
@@ -61,7 +62,7 @@ func TestUnsignedStagesWhenApprovalRequired(t *testing.T) {
 	require.Equal(t, dir, v.Dir)
 
 	// Installing it again keeps the copy.
-	again, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	again, err := installCopy(f.src, f.root, "", f.trust, pluginhostApproval)
 	require.NoError(t, err)
 	require.Equal(t, dir, again.Dir)
 
@@ -70,7 +71,7 @@ func TestUnsignedStagesWhenApprovalRequired(t *testing.T) {
 	require.NoError(t, os.RemoveAll(g.src))
 	require.NoError(t, os.MkdirAll(g.src, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(g.src, ManifestFile), []byte(remoteManifest), 0o644))
-	rv, err := Install(g.src, g.root, "", g.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	rv, err := installCopy(g.src, g.root, "", g.trust, pluginhostApproval)
 	require.NoError(t, err)
 	require.Equal(t, pluginmodel.SignerUnknown, rv.Signer)
 	require.Equal(t, []string{ManifestFile}, entries(t, rv.Dir))
@@ -84,7 +85,7 @@ func TestUnsignedStagesWhenApprovalRequired(t *testing.T) {
 // its schema. Without approval the trust store decides as before.
 func TestUnknownKeyIsUnknown(t *testing.T) {
 	t.Parallel()
-	stranger, err := GenerateKey()
+	stranger, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 
 	cases := map[string]func(f *fixture){
@@ -93,7 +94,7 @@ func TestUnknownKeyIsUnknown(t *testing.T) {
 		"key in the trust store, does not verify": func(f *fixture) {
 			other := localManifest()
 			other[len(other)-2] = ' '
-			sig, err := SignManifest(other, f.signer)
+			sig, err := pluginsign.SignManifest(other, f.signer)
 			require.NoError(t, err)
 			require.NoError(t, os.WriteFile(filepath.Join(f.src, SignatureFile), sig, 0o644))
 		},
@@ -106,7 +107,7 @@ func TestUnknownKeyIsUnknown(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			prepare(f)
-			v, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+			v, err := installCopy(f.src, f.root, "", f.trust, pluginhostApproval)
 			require.NoError(t, err)
 			require.Equal(t, pluginmodel.SignerUnknown, v.Signer)
 			require.Empty(t, v.SignerKeyID, "a key id that cannot be checked is not reported")
@@ -123,7 +124,7 @@ func TestUnknownKeyIsUnknown(t *testing.T) {
 	// in, so it is not KNOWN.
 	f := newFixture(t)
 	v := f.install("")
-	id, err := KeyID(&f.signer.PublicKey)
+	id, err := pluginsign.KeyID(&f.signer.PublicKey)
 	require.NoError(t, err)
 	require.Equal(t, id, v.SignerKeyID)
 	require.Equal(t, pluginmodel.SignerUnknown, v.Signer)
@@ -137,11 +138,11 @@ func TestKnownSignerIsKnown(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			publisher, err := GenerateKey()
+			publisher, err := pluginsign.GenerateKey()
 			require.NoError(t, err)
 			trust, id := f.builtIn(publisher)
 			f.writeSigned(f.src, localManifest(), publisher)
-			v, err := Install(f.src, f.root, "", trust, pluginmodel.ModeSameUser, opts...)
+			v, err := installCopy(f.src, f.root, "", trust, opts...)
 			require.NoError(t, err)
 			require.Equal(t, pluginmodel.SignerKnown, v.Signer)
 			require.Equal(t, id, v.SignerKeyID)
@@ -163,12 +164,12 @@ func TestBadKnownSignatureRefused(t *testing.T) {
 		"signs another manifest": func(t *testing.T, publisher *ecdsa.PrivateKey, _ string) []byte {
 			other := localManifest()
 			other[len(other)-2] = ' '
-			sig, err := SignManifest(other, publisher)
+			sig, err := pluginsign.SignManifest(other, publisher)
 			require.NoError(t, err)
 			return sig
 		},
 		"fails its schema": func(t *testing.T, publisher *ecdsa.PrivateKey, _ string) []byte {
-			sig, err := SignManifest(localManifest(), publisher)
+			sig, err := pluginsign.SignManifest(localManifest(), publisher)
 			require.NoError(t, err)
 			var s signatureFile
 			require.NoError(t, json.Unmarshal(sig, &s))
@@ -189,7 +190,7 @@ func TestBadKnownSignatureRefused(t *testing.T) {
 		for optName, opts := range options {
 			t.Run(name+"/"+optName, func(t *testing.T) {
 				t.Parallel()
-				publisher, err := GenerateKey()
+				publisher, err := pluginsign.GenerateKey()
 				require.NoError(t, err)
 
 				// At Stage.
@@ -197,7 +198,7 @@ func TestBadKnownSignatureRefused(t *testing.T) {
 				trust, id := f.builtIn(publisher)
 				f.writeSigned(f.src, localManifest(), publisher)
 				require.NoError(t, os.WriteFile(filepath.Join(f.src, SignatureFile), makeSig(t, publisher, id), 0o644))
-				_, err = Install(f.src, f.root, "", trust, pluginmodel.ModeSameUser, opts...)
+				_, err = installCopy(f.src, f.root, "", trust, opts...)
 				ve := requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 				require.Equal(t, filepath.Join(f.src, SignatureFile), ve.File)
 				require.Empty(t, entries(t, filepath.Join(f.root, "acme-ner", pluginmodel.DefaultInstance)), "a refused add leaves no copy")
@@ -206,7 +207,7 @@ func TestBadKnownSignatureRefused(t *testing.T) {
 				g := newFixture(t)
 				gtrust, gid := g.builtIn(publisher)
 				g.writeSigned(g.src, localManifest(), publisher)
-				v, err := Install(g.src, g.root, "", gtrust, pluginmodel.ModeSameUser, opts...)
+				v, err := installCopy(g.src, g.root, "", gtrust, opts...)
 				require.NoError(t, err)
 				require.Equal(t, pluginmodel.SignerKnown, v.Signer)
 				sigPath := filepath.Join(v.Dir, SignatureFile)
@@ -235,12 +236,12 @@ func TestUnsignedStillRefusedWithoutApproval(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.unsigned()
-			_, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, opts...)
+			_, err := installCopy(f.src, f.root, "", f.trust, opts...)
 			ve := requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 			require.Equal(t, filepath.Join(f.src, SignatureFile), ve.File)
 			require.Empty(t, entries(t, filepath.Join(f.root, "acme-ner", pluginmodel.DefaultInstance)))
 
-			v, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+			v, err := installCopy(f.src, f.root, "", f.trust, pluginhostApproval)
 			require.NoError(t, err)
 			_, err = f.verifyWith(v.ManifestSHA256, f.trust, opts...)
 			ve = requireRefused(t, err, pluginmodel.RefusedNotTrusted)
@@ -248,10 +249,10 @@ func TestUnsignedStillRefusedWithoutApproval(t *testing.T) {
 
 			// A copy signed by a key the trust store lacks is refused too.
 			g := newFixture(t)
-			stranger, err := GenerateKey()
+			stranger, err := pluginsign.GenerateKey()
 			require.NoError(t, err)
 			g.writeSigned(g.src, localManifest(), stranger)
-			_, err = Install(g.src, g.root, "", g.trust, pluginmodel.ModeSameUser, opts...)
+			_, err = installCopy(g.src, g.root, "", g.trust, opts...)
 			ve = requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 			require.Contains(t, ve.Why, "not trusted")
 		})
@@ -278,7 +279,7 @@ func TestApprovalKeepsEveryOtherCheck(t *testing.T) {
 		"file hash at add": func(t *testing.T, f *fixture, _ pluginmodel.Verified) {
 			srcModel := filepath.Join(f.src, "model", "weights.bin")
 			require.NoError(t, os.WriteFile(srcModel, []byte("TOP-SECRET-MODEL-WEIGHTz"), 0o644))
-			_, err := Install(f.src, f.root, "x", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+			_, err := installCopy(f.src, f.root, "x", f.trust, pluginhostApproval)
 			ve := requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 			require.True(t, strings.HasSuffix(ve.File, filepath.Join("model", "weights.bin")), ve.File)
 			require.Contains(t, ve.Why, "SHA-256")
@@ -306,7 +307,7 @@ func TestApprovalKeepsEveryOtherCheck(t *testing.T) {
 			elsewhere := filepath.Join(f.base, "weights.bin")
 			require.NoError(t, os.Rename(model, elsewhere))
 			require.NoError(t, os.Symlink(elsewhere, model))
-			_, err := Install(f.src, f.root, "x", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+			_, err := installCopy(f.src, f.root, "x", f.trust, pluginhostApproval)
 			ve := requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 			require.Equal(t, model, ve.File)
 			require.Contains(t, ve.Why, "symlink")
@@ -315,7 +316,7 @@ func TestApprovalKeepsEveryOtherCheck(t *testing.T) {
 			sig := filepath.Join(f.src, SignatureFile)
 			require.NoError(t, os.WriteFile(filepath.Join(f.base, "elsewhere.sig"), []byte("{}"), 0o644))
 			require.NoError(t, os.Symlink(filepath.Join(f.base, "elsewhere.sig"), sig))
-			_, err := Install(f.src, f.root, "x", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+			_, err := installCopy(f.src, f.root, "x", f.trust, pluginhostApproval)
 			ve := requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 			require.Equal(t, sig, ve.File)
 			require.Contains(t, ve.Why, "symlink")
@@ -347,7 +348,7 @@ func TestApprovalKeepsEveryOtherCheck(t *testing.T) {
 		"manifest rule": func(t *testing.T, f *fixture, _ pluginmodel.Verified) {
 			m := strings.Replace(string(localManifest()), `"version": "1.4.0"`, `"version": "one"`, 1)
 			require.NoError(t, os.WriteFile(filepath.Join(f.src, ManifestFile), []byte(m), 0o644))
-			_, err := Install(f.src, f.root, "x", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+			_, err := installCopy(f.src, f.root, "x", f.trust, pluginhostApproval)
 			ve := requireRefused(t, err, pluginmodel.RefusedBadManifest)
 			require.Equal(t, filepath.Join(f.src, ManifestFile), ve.File)
 		},
@@ -355,7 +356,7 @@ func TestApprovalKeepsEveryOtherCheck(t *testing.T) {
 			m := strings.Replace(string(localManifest()), `"files": {`, `"files": { "basalt-plugin.json.sig": "`+sha("x")+`",`, 1)
 			require.NoError(t, os.WriteFile(filepath.Join(f.src, ManifestFile), []byte(m), 0o644))
 			require.NoError(t, os.WriteFile(filepath.Join(f.src, SignatureFile), []byte("x"), 0o644))
-			_, err := Install(f.src, f.root, "x", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+			_, err := installCopy(f.src, f.root, "x", f.trust, pluginhostApproval)
 			ve := requireRefused(t, err, pluginmodel.RefusedBadManifest)
 			require.Equal(t, whyFilesNameManifest, ve.Why)
 		},
@@ -375,7 +376,7 @@ func TestApprovalKeepsEveryOtherCheck(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.unsigned()
-			v, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+			v, err := installCopy(f.src, f.root, "", f.trust, pluginhostApproval)
 			require.NoError(t, err)
 			_, err = f.verifyWith(v.ManifestSHA256, f.trust, pluginhostApproval)
 			require.NoError(t, err, "the unsigned copy passes before it is broken")
@@ -390,16 +391,16 @@ func TestApprovalKeepsEveryOtherCheck(t *testing.T) {
 func TestCommitKeepsOnlyTheSameSigner(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	publisher, err := GenerateKey()
+	publisher, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	trust, id := f.builtIn(publisher)
 	f.writeSigned(f.src, localManifest(), publisher)
-	known, err := Install(f.src, f.root, "", trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	known, err := installCopy(f.src, f.root, "", trust, pluginhostApproval)
 	require.NoError(t, err)
 	require.Equal(t, pluginmodel.SignerKnown, known.Signer)
 
 	f.unsigned()
-	unknown, err := Install(f.src, f.root, "", trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	unknown, err := installCopy(f.src, f.root, "", trust, pluginhostApproval)
 	require.NoError(t, err)
 	require.Equal(t, known.Dir, unknown.Dir)
 	require.Equal(t, pluginmodel.SignerUnknown, unknown.Signer)
@@ -409,7 +410,7 @@ func TestCommitKeepsOnlyTheSameSigner(t *testing.T) {
 	require.Equal(t, pluginmodel.SignerUnknown, got.Signer)
 
 	f.writeSigned(f.src, localManifest(), publisher)
-	again, err := Install(f.src, f.root, "", trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	again, err := installCopy(f.src, f.root, "", trust, pluginhostApproval)
 	require.NoError(t, err)
 	require.Equal(t, pluginmodel.SignerKnown, again.Signer)
 	require.Equal(t, id, again.SignerKeyID)
@@ -424,21 +425,21 @@ func TestCommitKeepsOnlyTheSameSigner(t *testing.T) {
 func TestCommitKeepsOnlyTheSameSignatureFile(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	v, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	v, err := installCopy(f.src, f.root, "", f.trust, pluginhostApproval)
 	require.NoError(t, err)
 	require.Equal(t, pluginmodel.SignerUnknown, v.Signer)
 	require.Contains(t, entries(t, v.Dir), SignatureFile)
 
 	f.unsigned()
-	u, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	u, err := installCopy(f.src, f.root, "", f.trust, pluginhostApproval)
 	require.NoError(t, err)
 	require.Equal(t, v.Dir, u.Dir)
 	require.NotContains(t, entries(t, u.Dir), SignatureFile, "the unsigned copy replaced the one with a .sig")
 
-	stranger, err := GenerateKey()
+	stranger, err := pluginsign.GenerateKey()
 	require.NoError(t, err)
 	f.writeSigned(f.src, localManifest(), stranger)
-	s, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	s, err := installCopy(f.src, f.root, "", f.trust, pluginhostApproval)
 	require.NoError(t, err)
 	want, err := os.ReadFile(filepath.Join(f.src, SignatureFile))
 	require.NoError(t, err)
@@ -453,7 +454,7 @@ func TestSignatureDirectoryRefused(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.unsigned()
-	v, err := Install(f.src, f.root, "", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	v, err := installCopy(f.src, f.root, "", f.trust, pluginhostApproval)
 	require.NoError(t, err)
 
 	inCopy := filepath.Join(v.Dir, SignatureFile)
@@ -464,7 +465,7 @@ func TestSignatureDirectoryRefused(t *testing.T) {
 
 	inSource := filepath.Join(f.src, SignatureFile)
 	require.NoError(t, os.Mkdir(inSource, 0o755))
-	_, err = Install(f.src, f.root, "x", f.trust, pluginmodel.ModeSameUser, pluginhostApproval)
+	_, err = installCopy(f.src, f.root, "x", f.trust, pluginhostApproval)
 	ve = requireRefused(t, err, pluginmodel.RefusedNotTrusted)
 	require.Equal(t, inSource, ve.File)
 }

@@ -14,6 +14,9 @@ import (
 const (
 	SystemdUnitName = "basalt-engine.service"
 	LaunchdLabel    = "dev.basaltdb.engine"
+	// RemovalMarkerName is the file the engine creates in its config folder
+	// to ask the removal job to remove it from this computer.
+	RemovalMarkerName = "remove-requested"
 )
 
 // Errors of an administrator dialog run.
@@ -26,14 +29,15 @@ var (
 )
 
 // The fixed prompts the macOS administrator dialog shows for each action,
-// so a dialog the person did not expect names what it would do. They are
+// so a dialog the person did not expect names what it would do in its
+// first sentence. Only macOS shows them (pkexec shows polkit's own text). They are
 // constants: no value from the agent, the engine or the environment
 // reaches them.
 const (
-	InstallPrompt = "BasaltDB wants to INSTALL its engine service on this computer: it creates the engine's own system account and folders and starts the engine. Cancel unless you just asked to set up BasaltDB."
-	RemovePrompt  = "BasaltDB wants to REMOVE its engine service from this computer: it stops the engine and deletes its folders and system accounts. Cancel unless you just removed BasaltDB on the setup page."
-	RestartPrompt = "BasaltDB wants to RESTART its engine service on this computer: the engine runs an older build than the basalt you just ran. Cancel unless you just installed or upgraded BasaltDB."
-	ResetPrompt   = "BasaltDB wants to RESET this computer's setup: it deletes the engine's config and credentials. Cancel unless you just answered 'No, this isn't mine' on the setup page."
+	InstallPrompt = "BasaltDB wants to install its engine on this Mac. It copies basalt into a system folder, creates the engine's own system account and folders and starts the engine. Cancel unless you just asked to set up BasaltDB."
+	RestartPrompt = "BasaltDB wants to restart its engine on this Mac. The engine runs another build than the basalt you just ran, so it copies that basalt into a system folder and restarts the engine onto it. Cancel unless you just installed or upgraded BasaltDB."
+	RemovePrompt  = "BasaltDB wants to remove its engine from this Mac. It stops the engine and deletes its folders. Cancel unless you just asked to remove BasaltDB."
+	ResetPrompt   = "BasaltDB wants to reset its engine on this Mac. It deletes the engine's config and credentials. Cancel unless you just answered 'No, this isn't mine' on the setup page."
 )
 
 // Kinds of crash.
@@ -45,6 +49,14 @@ const (
 // CrashDirName is the directory, under the state directory, that holds the
 // crash reports.
 const CrashDirName = "crash"
+
+// MaxCredentialBytes bounds a credential: the connection string service
+// install reads from stdin and a credential file it reads back.
+const MaxCredentialBytes = 4096
+
+// ErrCrashNotPruned is a crash save's error when the report was written but
+// older reports could not all be deleted: the report's id is good.
+var ErrCrashNotPruned = errors.New("older crash reports were not deleted")
 
 // CrashInput is what a crash handler knows.
 type CrashInput struct {

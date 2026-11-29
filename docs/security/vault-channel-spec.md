@@ -66,6 +66,7 @@ Neither reveals `s`, and neither gives the other. The page derives both from the
 | `basalt-engine-rotate.1\n` | Reserved: a key rotation statement. No shipped command signs it; the rotation command is removed |
 | `basalt-connect-collect.1\n` | A request to a separate setup service, not this channel; listed so the full set of contexts is visible |
 | `basalt-connect-reach.1\n` | A report to the same setup service; listed for the same reason |
+| `basalt-connect-removed.1\n` | A report to the same setup service that the engine removed itself; listed for the same reason |
 
 Pinned by `signature.json`.
 
@@ -96,6 +97,7 @@ context-box-key = basalt-engine-box-key.1\n
 context-rotate = basalt-engine-rotate.1\n
 context-connect-collect = basalt-connect-collect.1\n
 context-connect-reach = basalt-connect-reach.1\n
+context-connect-removed = basalt-connect-removed.1\n
 padding-min = 1024
 padding-max = 32768
 padding-length-prefix = 4
@@ -246,23 +248,17 @@ A `reject` revokes the revert's link, so its session ends with `LINK_REFUSED` on
 
 The path's id must be the item of the session's link, and the request header `basalt-link-secret` must be that link's secret (its `sha256` and its `linkToken` both match); otherwise `404`. Request headers are lowercase; a request carries `basalt-link-secret` and `origin` (`https://portal.basaltvault.app`), and on `POST` `content-type: application/json`; any other header is answered `400`. The engine hands the request to the same handlers as on loopback, with the same checks and statuses. When a revert's scope is widened, its link is rotated inside the open session: later requests carry the new secret and the old one is answered `404`.
 
-**Limits** (enforced by the engine and the page; the relay must carry messages up to these sizes):
+**Limits** (enforced by the engine and the page). The limits the relay applies too (frame, `ROUTE` and control message sizes, sessions per link and per engine, handshakes per link, link expiry, the challenge's lifetime, live links per engine) are in [`api/mcp/vault/limits.json`](../../api/mcp/vault/limits.json), which the engine's tests check its constants against; the relay must carry messages up to those sizes. The others:
 
 ```constants vault
 message-1 = exactly 99 bytes
 message-2 = at most 1024 bytes
-frame = at most 32786 bytes
-route-message = at most 32804 bytes
-control-message = at most 4096 bytes
 request-body = at most 16384 bytes
 response-body = at most 16 MiB, checked by the page only
 handshake-time = 10 seconds
 idle-session = 5 minutes
 session-lifetime = 30 minutes
 requests-per-session = 64
-sessions-per-link = 4
-sessions-per-engine = 64
-handshakes-per-link = 20 per 10 minutes
 route-type = 0x10
 session-id-bytes = 16
 ```
@@ -274,11 +270,11 @@ Evidence: [contract, Frames](../../contract/vault-channel.md#frames), [Limits](.
 **The engine's socket.** `wss://relay.basaltvault.app/v1/engines/<engineId>`, compiled into the binary.
 
 1. The engine opens it with the header `basalt-engine-key: <signing key SPKI, base64url>`. The Vault refuses (`AUTH_FAILED`) a key that is not a valid P-256 SPKI or does not hash to the path's `engineId`.
-2. The Vault sends `CHALLENGE` with 32 random bytes: fresh per socket, single use, valid 30 seconds.
+2. The Vault sends `CHALLENGE` with 32 random bytes: fresh per socket, single use, valid for `CHALLENGE_TTL` ([`limits.json`](../../api/mcp/vault/limits.json)).
 3. The engine answers `AUTH` with `version` 1 and `sig` over `basalt-vault-engine.1\n` + the challenge (as sent, base64url text) + `\n` + the host, where the host is the engine's own Vault host, never one the Vault names. A bad or late answer: `AUTH_FAILED`.
 4. The Vault sends `READY`. One live socket per engine id: a newer authenticated socket replaces the older, which is closed with `REPLACED`. After every `READY` the engine registers every live link again.
 
-Control messages are text WebSocket messages of at most 4 KiB, JSON ([schema](../../api/mcp/vault/control-message.schema.json)). Session bytes are binary `ROUTE` messages: `0x01` `||` `0x10` `||` `sid` (16 bytes) `||` the page's message exactly as received, or the engine's message for the page.
+Control messages are text WebSocket messages of at most `MAX_CONTROL` ([`limits.json`](../../api/mcp/vault/limits.json)), JSON ([schema](../../api/mcp/vault/control-message.schema.json)). Session bytes are binary `ROUTE` messages: `0x01` `||` `0x10` `||` `sid` (16 bytes) `||` the page's message exactly as received, or the engine's message for the page.
 
 | Message | Direction | Fields | Meaning |
 |---|---|---|---|
@@ -316,7 +312,7 @@ Evidence: [contract, The engine's socket](../../contract/vault-channel.md#the-en
 
 A receipt is a statement signed by the engine of what a relayed signature did. Token: `basalt-receipt.1.` + `payload` + `.` + `sig`.
 
-- `payload`: base64url of UTF-8 JSON, a closed object ([schema](../../api/mcp/vault/receipt.schema.json)): `format` (always 1), `kind` (`APPROVAL` or `REVERT`), `itemId` (UUID), `status` (`APPROVED`, or for a revert `APPLIED` or `APPLYING`), `headline` (1 to 500 characters), `rowsHash` (64 lowercase hex characters: the hash of the binding the passkey signed, from Postgres's record), `agent`, `engineId` (22 characters), `at` (UTC, whole seconds, `YYYY-MM-DDThh:mm:ssZ`), and `changeId` (UUID) when there is one.
+- `payload`: base64url of UTF-8 JSON, a closed object ([schema](../../api/mcp/vault/receipt.schema.json)): `format` (always 1), `kind` (`APPROVAL` or `REVERT`), `itemId` (UUID), `status` (`APPROVED`, or for a revert `APPLIED` or `APPLYING`), `headline` (1 to 500 characters), `rowsHash` (64 lowercase hex characters: the hash of the binding the passkey signed, from the store's record), `agent`, `engineId` (22 characters), `at` (UTC, whole seconds, `YYYY-MM-DDThh:mm:ssZ`), and `changeId` (UUID) when there is one.
 - `sig`: ECDSA over `basalt-receipt.1\n` followed by the payload's **decoded bytes**, base64url. Signing the exact bytes means no one needs canonical JSON.
 - The engine signs a receipt only after Postgres accepted the signature, and builds the payload from its own read of the item then: nothing the page, a code or the agent sent goes into it except through Postgres, and the agent cannot make one.
 
@@ -344,7 +340,7 @@ A receipt checked only against a key that came with it (the session's own `engin
 
 **Accepted residual risks.** These are stated plainly because the design does not remove them.
 
-- **A compromised portal.** The page is the code that builds what the person signs and shows what they sign. If the page is changed, the person can be shown other rows than the ones in the binding they sign. The design's mitigations are partial: the person's passkey signs only a real pending item's binding; the engine's receipt names the real item and its rows hash, built from Postgres's record, so a page that made the person sign another item than the one shown is caught when the receipt is compared in the chat; and a check of the served page files against the copy in the binary runs as `make portal-verify` and in the release workflow and cannot catch a page served to one person alone.
+- **A compromised portal.** The page is the code that builds what the person signs and shows what they sign. If the page is changed, the person can be shown other rows than the ones in the binding they sign. The design's mitigations are partial: the person's passkey signs only a real pending item's binding; the engine's receipt names the real item and its rows hash, built from the store's record, so a page that made the person sign another item than the one shown is caught when the receipt is compared in the chat; and a check of the served page files against the copy in the binary runs as `make portal-verify` and in the release workflow and cannot catch a page served to one person alone.
 - **Signature substitution.** A hostile page can relay the person's signature for a different real item of the same database than the one shown. The most it obtains is the person's signature over a real item that was pending; the receipt names that item.
 - **Unpinned relay engine identity.** On the relay the link carries no engine id and the page remembers nothing, so the engine's identity is trust on first use, checked only by the person comparing the fingerprint on the page with the one the engine's status or the agent's earlier messages gave. Whoever holds a link secret and gets the relay to route the token to their own engine can show another fingerprint and issue receipts that verify only against their own key. This is accepted; a pin was only possible on the removed direct transport.
 - **Relay metadata.** The relay sees that a page read an item and probably signed, and when (section 5).

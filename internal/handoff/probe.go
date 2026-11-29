@@ -15,8 +15,10 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
-
-	"github.com/basaltdbhq/basaltdb/pkg/trustpin"
+	"github.com/basaltdbhq/basaltdb/internal/core/trustpin"
+	coretrust "github.com/basaltdbhq/basaltdb/internal/core/trustprofile"
+	"github.com/basaltdbhq/basaltdb/internal/lib/pgtls"
+	"github.com/basaltdbhq/basaltdb/internal/setup"
 	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
 )
 
@@ -29,20 +31,6 @@ const (
 	paramChannelBinding = "channel_binding"
 	sslVerifyFull       = "verify-full"
 	bindingRequire      = "require"
-)
-
-// SQLSTATEs a login bound to fail answers with.
-const (
-	// sqlstateInvalidPassword is a refused SCRAM exchange: with
-	// channel_binding=require the client only gets this far over a TLS
-	// connection whose certificate verified and a server that offered
-	// SCRAM-SHA-256-PLUS.
-	sqlstateInvalidPassword = "28P01"
-	sqlstateClassAuth       = "28"
-	// sqlstateInternal with supavisorNoTenant is Supabase's pooler not
-	// knowing the user.
-	sqlstateInternal  = "XX000"
-	supavisorNoTenant = "Tenant or user not found"
 )
 
 // probeTimeout bounds one probe login.
@@ -136,14 +124,23 @@ func ReachOf(err error) (Reach, bool) {
 // every login it makes sends a random one (CONTRACT.md, The engine and a
 // connect-only code, The probe, with a wrong password).
 type Prober struct {
-	// Resolver resolves the host once; SystemResolver outside tests.
+	// Resolver resolves the host once; internal/app gives
+	// sysdns.Resolver. It is required to resolve.
 	Resolver Resolver
 	// Dial opens the TCP connection to the checked address; nil dials it.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// ReadChain reads the chain host presents at ip and port with the TLS
+	// handshake alone, over dial (nil: the system's TCP), connecting to ip
+	// whatever address is asked for. It is required to read a chain;
+	// internal/app gives handoffnet.ReadChain.
+	ReadChain func(ctx context.Context, dial pgtls.Dial, ip netip.Addr, host string, port int) ([]*x509.Certificate, error)
 	// Roots, when set, replace every root the server's certificate is
 	// verified against; nil uses the system's, plus the roots of the trust
 	// profile that matches the host (Supabase, Amazon RDS, the operator's).
 	Roots *x509.CertPool
+	// PinRoots are the system's and the public roots Approve's pin check
+	// reads; it is required to approve. internal/app gives certroots.Store.
+	PinRoots coretrust.Roots
 	// Profiles are the trust profiles the probe uses (package
 	// trustprofile); nil is Trust's. Tests give test CAs.
 	Profiles *trustprofile.Set
@@ -161,6 +158,10 @@ type Prober struct {
 	Login func(ctx context.Context, dsn string, set *trustprofile.Set, ip string, dial func(ctx context.Context, network, addr string) (net.Conn, error), roots *x509.CertPool) error
 	// Now is the clock certificates are checked at; nil is time.Now.
 	Now func() time.Time
+	// Errors reads the server's message of a refused login (Supabase's
+	// pooler not knowing the user); internal/app gives the Postgres
+	// adapter's. It is read only for an internal_error answer.
+	Errors setup.DBErrors
 }
 
 // Pin is a certificate authority the person trusted on the connect page
@@ -190,14 +191,20 @@ func (p Prober) Approve(ctx context.Context, a setupcode.Address, ip netip.Addr,
 	if p.Roots != nil || p.profiles().For(a.Host) != nil {
 		return Pin{}, nil
 	}
-	chain, err := trustpin.Fetch(ctx, p.dialTo(ip, a.Port), a.Host, a.Port)
+	if p.ReadChain == nil {
+		return Pin{}, errors.New("handoff: the prober has no chain reader")
+	}
+	if p.PinRoots == nil {
+		return Pin{}, errors.New("handoff: the prober has no pin roots")
+	}
+	chain, err := p.ReadChain(ctx, p.Dial, ip, a.Host, a.Port)
 	switch {
-	case errors.Is(err, trustpin.ErrNoTLS):
+	case errors.Is(err, pgtls.ErrNoTLS):
 		return Pin{}, &ReachError{Reason: ReasonTLSNotVerified}
 	case err != nil:
 		return Pin{}, &ReachError{Reason: reasonOf(err)}
 	}
-	seen, prof, err := trustpin.Approved(chain, a.Host, p.now(), approved)
+	seen, prof, err := trustpin.Approved(chain, a.Host, p.now(), approved, p.PinRoots)
 	switch {
 	case seen.System:
 		return Pin{}, nil
@@ -231,19 +238,6 @@ func (p Prober) Repin(ctx context.Context, a setupcode.Address, ip netip.Addr, a
 		return Pin{}, &ReachError{Reason: ReasonTrustRootMismatch}
 	}
 	return pin, nil
-}
-
-// dialTo dials ip, whatever address is asked for: the one the host
-// resolved to and the checks passed.
-func (p Prober) dialTo(ip netip.Addr, port int) trustpin.Dial {
-	to := net.JoinHostPort(ip.String(), strconv.Itoa(port))
-	return func(ctx context.Context, network, _ string) (net.Conn, error) {
-		if p.Dial != nil {
-			return p.Dial(ctx, network, to)
-		}
-		var d net.Dialer
-		return d.DialContext(ctx, network, to)
-	}
 }
 
 func (p Prober) profiles() *trustprofile.Set {
@@ -288,7 +282,10 @@ func (p Prober) Resolve(ctx context.Context, a setupcode.Address) (netip.Addr, e
 	if err := a.Check(); err != nil {
 		return netip.Addr{}, err
 	}
-	ip, err := pick(ctx, p.resolver(), a.Host)
+	if p.Resolver == nil {
+		return netip.Addr{}, errors.New("handoff: the prober has no resolver")
+	}
+	ip, err := Pick(ctx, p.Resolver, a.Host)
 	switch {
 	case errors.Is(err, setupcode.ErrAddressInvalid):
 		return netip.Addr{}, &ReachError{Reason: ReasonAddressRefused}
@@ -308,7 +305,7 @@ func (p Prober) ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr,
 	var last error
 	for _, binding := range []bool{true, false} {
 		err := p.login(ctx, a, ip, user, binding, pin)
-		if proves(binding, err) {
+		if setup.LoginProves(p.Errors, sslVerifyFull, binding, err) {
 			return Probed{IP: ip, ChannelBinding: binding}, nil
 		}
 		last = err
@@ -317,13 +314,6 @@ func (p Prober) ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr,
 		}
 	}
 	return Probed{}, &ReachError{Reason: reasonOf(last)}
-}
-
-func (p Prober) resolver() Resolver {
-	if p.Resolver == nil {
-		return SystemResolver{}
-	}
-	return p.Resolver
 }
 
 // reasonOf is why a probe login that proved nothing failed: TIMEOUT for no
@@ -389,31 +379,6 @@ func ConnString(a setupcode.Address, user, password string, binding bool) string
 		RawQuery: q.Encode(),
 	}
 	return u.String()
-}
-
-// LoginRefused reports whether err is the database refusing a login: any
-// class 28 error, or Supabase's pooler not knowing the user. The setup
-// finisher counts it as a setup not run yet, as basalt init --remote does.
-func LoginRefused(err error) bool { return proves(false, err) }
-
-// proves reports whether a probe login's error proves the candidate: with
-// channel binding only a refused password (28P01) does; without, any
-// refusal of the login (class 28, or Supabase's pooler not knowing the
-// user), since pgx sends the startup message only after a TLS handshake
-// whose certificate verified for the host name.
-func proves(binding bool, err error) bool {
-	var pg interface {
-		error
-		SQLState() string
-	}
-	if !errors.As(err, &pg) {
-		return false
-	}
-	code := pg.SQLState()
-	if binding {
-		return code == sqlstateInvalidPassword
-	}
-	return strings.HasPrefix(code, sqlstateClassAuth) || (code == sqlstateInternal && strings.Contains(pg.Error(), supavisorNoTenant))
 }
 
 // unreachable is a login that reached no server: the dial failed or timed

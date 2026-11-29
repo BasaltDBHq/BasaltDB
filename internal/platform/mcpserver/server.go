@@ -16,6 +16,7 @@ import (
 	"runtime/debug"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/budget"
+	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 )
 
@@ -28,10 +29,11 @@ const (
 	rpcErrInvalidParams  = -32602
 )
 
-const (
-	scannerInitSize = 64 * 1024
-	scannerMaxSize  = 16 << 20
-)
+const scannerInitSize = 64 * 1024
+
+// MaxMessageBytes is the longest message the server reads; the shim's
+// stdio relay reads both sides to the same length.
+const MaxMessageBytes = 16 << 20
 
 // Tool is one MCP tool: its listing and its handler. InputSchema is the JSON
 // Schema of the arguments. Call returns a value rendered as JSON text, or an
@@ -53,11 +55,12 @@ type Info struct {
 	// result carries it as an extra text item.
 	Notice func() string
 	// OnPanic, optional, is called when a tool panics, with the tool's
-	// name, the panic value and the stack. It saves a crash report and
-	// returns its id ("" when it saved none). With it set, the panic ends
-	// that call with an INTERNAL error instead of the process; without it
-	// the panic is not recovered.
-	OnPanic func(tool string, v any, stack []byte) (reportID string)
+	// name, the panic value and the stack. It logs the panic under an
+	// error id and saves a crash report, and returns the error id and the
+	// report's id ("" when it saved none). With it set, the panic ends that
+	// call with an INTERNAL error carrying both instead of the process;
+	// without it the panic is not recovered.
+	OnPanic func(tool string, v any, stack []byte) (errorID, reportID string)
 	// OperatedBy and PagesOrigin, optional, go in the hello answer
 	// (Hello.OperatedBy, Hello.PagesOrigin).
 	OperatedBy  string
@@ -159,7 +162,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 func (s *Server) ServeGated(ctx context.Context, in io.Reader, out io.Writer, gate Gate) error {
 	sess := &session{}
 	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, scannerInitSize), scannerMaxSize)
+	sc.Buffer(make([]byte, scannerInitSize), MaxMessageBytes)
 	shim := Hello{} // a shim that never says hello is version 0
 	for sc.Scan() {
 		if err := ctx.Err(); err != nil {
@@ -337,24 +340,10 @@ func (s *Server) call(ctx context.Context, tool Tool, args json.RawMessage) (out
 			if v == nil {
 				return
 			}
-			out, err = nil, panicError(s.info.OnPanic(tool.Name, v, debug.Stack()))
+			out, err = nil, guidance.PanicError(s.info.OnPanic(tool.Name, v, debug.Stack()))
 		}()
 	}
 	return tool.Call(budget.With(ctx), args)
-}
-
-// panicError is the INTERNAL error a tool that panicked answers with.
-func panicError(reportID string) *toolresult.ToolError {
-	te := &toolresult.ToolError{
-		Code: "INTERNAL", Message: "internal engine error",
-		NextSteps: []toolresult.NextStep{{Actor: toolresult.ActorAgent, Action: toolresult.ActionStop, Text: "Stop. Do not retry this call: the engine failed inside it."}},
-	}
-	if reportID == "" {
-		return te
-	}
-	te.PersonMessage = "The basalt engine hit an internal error and saved a crash report. " +
-		"Its id is " + reportID + ". The status tool names the report's file and the link to file it on GitHub."
-	return te
 }
 
 // addNotice appends the server's notice to res once per connection.

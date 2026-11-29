@@ -25,11 +25,13 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval/approvaltest"
+	"github.com/basaltdbhq/basaltdb/internal/core/approvalstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 	postgres "github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
@@ -67,7 +69,7 @@ type revealEnv struct {
 	logs    *syncBuffer
 	held    uuid.UUID
 	lines   []string
-	revert  action.PreparedRevert
+	revert  revertstore.PreparedRevert
 }
 
 func newRevealEnv(t *testing.T) *revealEnv {
@@ -89,14 +91,14 @@ func newRevealEnv(t *testing.T) *revealEnv {
 	done := guard.Intent{RunID: uuid.Must(uuid.NewV7()), Text: "Drop lead 5"}
 	require.NoError(t, guard.StartRun(ctx, bot.Conn, done))
 	e.hold(t, store, done, 5, func(id uuid.UUID, binding string) {
-		as, err := person.Sign(approval.Challenge(binding), passkeytest.FlagsUPUV, nil)
+		as, err := person.Sign(passkeytest.Challenge(binding), passkeytest.FlagsUPUV, nil)
 		require.NoError(t, err)
 		_, err = store.SubmitApproval(ctx, id, as)
 		require.NoError(t, err)
-		_, err = store.WriteApproved(ctx, action.Intent(done), id, action.OpDelete, `DELETE FROM public.leads WHERE id = $1`, []any{json.Number("5")})
+		_, err = store.WriteApproved(ctx, action.Intent(done), id, action.OpDelete, `DELETE FROM public.leads WHERE id = $1`, []any{json.Number("5")}, ignoreReturned)
 		require.NoError(t, err)
 	})
-	e.revert, err = store.PrepareRevert(ctx, action.Scope{Kind: revert.ScopeRun, ID: done.RunID}, "Undo it", guardmodel.MCPPrepareTimeout)
+	e.revert, err = store.PrepareRevert(ctx, revertstore.Scope{Kind: revert.ScopeRun, ID: done.RunID}, "Undo it", guardmodel.MCPPrepareTimeout)
 	require.NoError(t, err)
 
 	// The held write the page reveals.
@@ -118,12 +120,13 @@ func (e *revealEnv) hold(t *testing.T, store *postgres.Store, in guard.Intent, i
 	t.Helper()
 	ctx := context.Background()
 	stmt, params := `DELETE FROM public.leads WHERE id = $1`, []any{json.Number(strconv.Itoa(id))}
-	lines, err := store.Preview(ctx, action.Intent(in), stmt, params, []string{})
+	req := action.Request{Text: stmt, Params: params}
+	p, err := store.Preview(ctx, action.Intent(in), req)
 	require.NoError(t, err)
-	held, err := store.Hold(ctx, action.Intent(in), action.HoldRequest{Statement: stmt, Params: params, Assigned: []string{}, Lines: lines})
+	held, err := store.Hold(ctx, action.Intent(in), approvalstore.HoldRequest{Op: action.OpDelete, Request: req, Assigned: p.Assigned, Lines: p.Lines})
 	require.NoError(t, err)
 	if id == 20 {
-		e.lines = lines
+		e.lines = p.Lines
 	}
 	then(held.ApprovalID, held.BindingText)
 }
@@ -262,12 +265,9 @@ func TestRevealRoutes(t *testing.T) {
 
 	// The person signs the revert; a reveal after it gets the revert's
 	// normal answer, since the signature took the row first.
-	sig, err := e.person.Sign(approval.Challenge(rreq.Binding), passkeytest.FlagsUPUV, nil)
+	sig, err := e.person.Sign(passkeytest.Challenge(rreq.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
-	_, _, err = e.svc.RelayRevert(ctx, revert.Response{
-		RevertID: e.revert.RevertID, CredentialID: sig.CredentialID,
-		AuthenticatorData: sig.AuthenticatorData, ClientDataJSON: sig.ClientDataJSON, Signature: sig.Signature,
-	})
+	_, _, err = e.svc.RelayRevert(ctx, revert.Response{RevertID: e.revert.RevertID, SignedAssertion: passkeytest.Signed(sig)})
 	require.NoError(t, err)
 	late, _ := e.body(t, approval.KindRevert, e.revert.RevertID, rreq.RevealNonce, rb.RowsHash)
 	status, out = viaLoopback(http.MethodPost, revertPath+"/reveal", s.secret, late)

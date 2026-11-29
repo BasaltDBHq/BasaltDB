@@ -14,13 +14,13 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/core/approval"
+	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
-	"github.com/basaltdbhq/basaltdb/internal/core/sqlguard"
+	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
-	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/ledger"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 	postgres "github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
 )
@@ -44,13 +44,25 @@ func zoned(t *testing.T, agentURL, zone string) string {
 
 func zonedPool(t *testing.T, agentURL, zone string) *pgxpool.Pool {
 	t.Helper()
-	pool, err := postgres.NewPool(context.Background(), zoned(t, agentURL, zone), 2)
+	pool, _, err := postgres.NewSwitchablePool(context.Background(), zoned(t, agentURL, zone), 2)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	var got string
 	require.NoError(t, pool.QueryRow(context.Background(), "SHOW TimeZone").Scan(&got))
 	require.Equal(t, zone, got, "the session starts in the client's zone")
 	return pool
+}
+
+// applyInPinnedTx applies revert id with the person's assertion as, in one
+// pinned transaction on conn.
+func applyInPinnedTx(ctx context.Context, conn *pgx.Conn, id uuid.UUID, as passkey.Assertion) (revertstore.AppliedRevert, error) {
+	var out revertstore.AppliedRevert
+	err := pgx.BeginTxFunc(ctx, guard.Pinned(conn), pgx.TxOptions{}, func(tx pgx.Tx) error {
+		var err error
+		out, err = guard.ApplyRevert(ctx, tx, id, as)
+		return err
+	})
+	return out, err
 }
 
 func zonedConn(t *testing.T, agentURL, zone string) *pgx.Conn {
@@ -80,7 +92,7 @@ func write(t *testing.T, store *postgres.Store, sql string) uuid.UUID {
 	ctx := context.Background()
 	in := action.Intent{RunID: uuid.Must(uuid.NewV7()), Text: "Tag events"}
 	require.NoError(t, store.StartRun(ctx, in))
-	_, err := store.Write(ctx, in, action.OpUpdate, sql, nil)
+	_, err := store.Write(ctx, in, action.OpUpdate, sql, nil, ignoreReturned)
 	require.NoError(t, err)
 	return in.RunID
 }
@@ -108,10 +120,10 @@ func TestRevertDoesNotDependOnTheSessionZone(t *testing.T) {
 			signer, err := passkeytest.New(passkey.Production)
 			require.NoError(t, err)
 			require.NoError(t, guard.RegisterPasskey(ctx, d.Admin, signer.Credential(), "app"))
-			limits := sqlguard.DefaultLimits()
+			limits := action.DefaultLimits()
 			writer := postgres.NewStore(zonedPool(t, a.URL, zones[0]), limits, time.Now)
 			run := write(t, writer, `UPDATE public.events SET note = 'tagged' WHERE id IN (1, 2)`)
-			scope := action.Scope{Kind: revert.ScopeRun, ID: run}
+			scope := revertstore.Scope{Kind: revert.ScopeRun, ID: run}
 
 			engine := postgres.NewStore(zonedPool(t, a.URL, zones[1]), limits, time.Now)
 			pv, err := engine.PreviewRevert(ctx, scope, "", 10)
@@ -121,20 +133,24 @@ func TestRevertDoesNotDependOnTheSessionZone(t *testing.T) {
 			require.NoError(t, err)
 			requireNoSkip(t, prep.Lines)
 
-			cli := ledger.NewPerson(zonedConn(t, a.URL, zones[1]), time.Now)
-			lines, err := cli.PreviewRevert(ctx, scope)
-			require.NoError(t, err)
+			person := guard.Pinned(zonedConn(t, a.URL, zones[1]))
+			var lines []string
+			require.NoError(t, pgx.BeginTxFunc(ctx, person, pgx.TxOptions{}, func(tx pgx.Tx) error {
+				var err error
+				lines, err = guard.PreviewRevert(ctx, tx, scope)
+				return err
+			}))
 			requireNoSkip(t, lines)
-			personPrep, err := cli.PrepareRevert(ctx, scope, "Undo")
+			personPrep, err := guard.PrepareRevertWithin(ctx, person, scope, "Undo", guardmodel.CLIPrepareTimeout)
 			require.NoError(t, err)
 			prep = personPrep
 			requireNoSkip(t, prep.Lines)
 
 			// Signed, and applied from the writer's zone: Postgres
 			// rebuilds the lines at apply and finds the same rowsHash.
-			as, err := signer.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+			as, err := signer.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 			require.NoError(t, err)
-			applied, err := ledger.NewPerson(zonedConn(t, a.URL, zones[0]), time.Now).ApplyRevert(ctx, prep.RevertID, as)
+			applied, err := applyInPinnedTx(ctx, zonedConn(t, a.URL, zones[0]), prep.RevertID, as)
 			require.NoError(t, err)
 			require.Equal(t, 2, applied.Rows)
 			require.Zero(t, applied.Skipped)
@@ -148,7 +164,7 @@ func TestSignedLinesDoNotDependOnTheSessionZone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	_, a := zoneDB(t)
-	limits := sqlguard.DefaultLimits()
+	limits := action.DefaultLimits()
 	const update = `UPDATE public.events SET note = 'moved', at = at + interval '1 day' WHERE id IN (3, 4)`
 	zones := []string{"UTC", "Asia/Jakarta", "America/St_Johns"}
 	held := make([][]string, 0, len(zones))
@@ -156,13 +172,13 @@ func TestSignedLinesDoNotDependOnTheSessionZone(t *testing.T) {
 		store := postgres.NewStore(zonedPool(t, a.URL, zone), limits, time.Now)
 		in := action.Intent{RunID: uuid.Must(uuid.NewV7()), Text: "Move events"}
 		require.NoError(t, store.StartRun(ctx, in))
-		lines, err := store.Preview(ctx, in, update, nil, nil)
+		p, err := store.Preview(ctx, in, action.Request{Text: update})
 		require.NoError(t, err)
-		held = append(held, lines)
+		held = append(held, p.Lines)
 
 		// The row images the guard stores, read back as revert lines.
 		run := write(t, store, `UPDATE public.events SET note = note || '.' WHERE id = 1`)
-		pv, err := store.PreviewRevert(ctx, action.Scope{Kind: revert.ScopeRun, ID: run}, "", 10)
+		pv, err := store.PreviewRevert(ctx, revertstore.Scope{Kind: revert.ScopeRun, ID: run}, "", 10)
 		require.NoError(t, err)
 		requireUTC(t, previewTexts(pv))
 	}
@@ -174,7 +190,7 @@ func TestSignedLinesDoNotDependOnTheSessionZone(t *testing.T) {
 }
 
 // previewTexts are the texts of a preview page's lines.
-func previewTexts(pv action.PreviewPage) []string {
+func previewTexts(pv revertstore.PreviewPage) []string {
 	out := make([]string, 0, len(pv.Page))
 	for _, l := range pv.Page {
 		out = append(out, l.Text)
@@ -199,7 +215,7 @@ func requireUTC(t *testing.T, lines []string) {
 func TestQueryDoesNotDependOnTheSessionStyle(t *testing.T) {
 	t.Parallel()
 	_, a := zoneDB(t)
-	r := postgres.NewReader(zonedPool(t, a.URL, "Asia/Jakarta"), sqlguard.DefaultLimits(), time.Now)
+	r := postgres.NewReader(zonedPool(t, a.URL, "Asia/Jakarta"), action.DefaultLimits(), time.Now)
 	res, err := r.Read(context.Background(), `SELECT at, took FROM public.events WHERE id = 1`, nil, action.Statement{})
 	require.NoError(t, err)
 	require.Len(t, res.Rows, 1)
@@ -258,7 +274,7 @@ func TestAWriteThatSkipsTheEngineStoresTheEngineImages(t *testing.T) {
 		return nil
 	}))
 
-	engine := postgres.NewStore(zonedPool(t, a.URL, "UTC"), sqlguard.DefaultLimits(), time.Now)
+	engine := postgres.NewStore(zonedPool(t, a.URL, "UTC"), action.DefaultLimits(), time.Now)
 	viaEngine := write(t, engine, `UPDATE public.readings SET note = 'tagged' WHERE id IN (3, 4)`)
 
 	// The images, without the key, are the same either way.
@@ -271,16 +287,16 @@ func TestAWriteThatSkipsTheEngineStoresTheEngineImages(t *testing.T) {
 	require.Contains(t, all, `"ratio": 0.30000000000000004`)
 
 	// The engine reverts the direct write without a false conflict.
-	scope := action.Scope{Kind: revert.ScopeRun, ID: in.RunID}
+	scope := revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}
 	pv, err := engine.PreviewRevert(ctx, scope, "", 10)
 	require.NoError(t, err)
 	requireNoSkip(t, previewTexts(pv))
 	prep, err := engine.PrepareRevert(ctx, scope, "Undo", time.Minute)
 	require.NoError(t, err)
 	requireNoSkip(t, prep.Lines)
-	as, err := signer.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+	as, err := signer.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
-	applied, err := ledger.NewPerson(zonedConn(t, a.URL, "UTC"), time.Now).ApplyRevert(ctx, prep.RevertID, as)
+	applied, err := applyInPinnedTx(ctx, zonedConn(t, a.URL, "UTC"), prep.RevertID, as)
 	require.NoError(t, err)
 	require.Equal(t, 2, applied.Rows)
 	require.Zero(t, applied.Skipped)
@@ -352,20 +368,20 @@ func TestAWriteThatSkipsTheEngineStoresByteaAsTheEngine(t *testing.T) {
 	require.NoError(t, direct.QueryRow(ctx, `SELECT body::text FROM public.files WHERE id = 1`).Scan(&shown))
 	require.Equal(t, `\000\377A`, shown, "the agent's session keeps its bytea_output")
 
-	engine := postgres.NewStore(zonedPool(t, a.URL, "UTC"), sqlguard.DefaultLimits(), time.Now)
+	engine := postgres.NewStore(zonedPool(t, a.URL, "UTC"), action.DefaultLimits(), time.Now)
 	viaEngine := write(t, engine, `UPDATE public.files SET note = 'tagged' WHERE id IN (3, 4)`)
 	got := images(t, d, in.RunID)
 	require.Len(t, got, 2)
 	require.Equal(t, images(t, d, viaEngine), got)
 	require.Contains(t, strings.Join(got, "\n"), `"body": "\\x00ff41"`)
 
-	scope := action.Scope{Kind: revert.ScopeRun, ID: in.RunID}
+	scope := revertstore.Scope{Kind: revert.ScopeRun, ID: in.RunID}
 	prep, err := engine.PrepareRevert(ctx, scope, "Undo", time.Minute)
 	require.NoError(t, err)
 	requireNoSkip(t, prep.Lines)
-	as, err := signer.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+	as, err := signer.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
-	applied, err := ledger.NewPerson(zonedConn(t, a.URL, "UTC"), time.Now).ApplyRevert(ctx, prep.RevertID, as)
+	applied, err := applyInPinnedTx(ctx, zonedConn(t, a.URL, "UTC"), prep.RevertID, as)
 	require.NoError(t, err)
 	require.Equal(t, 2, applied.Rows)
 	require.Zero(t, applied.Skipped)
@@ -378,19 +394,19 @@ func TestRevertFunctionsCalledByHandDoNotDependOnTheSession(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	d, a, signer := blobDB(t)
-	engine := postgres.NewStore(zonedPool(t, a.URL, "UTC"), sqlguard.DefaultLimits(), time.Now)
+	engine := postgres.NewStore(zonedPool(t, a.URL, "UTC"), action.DefaultLimits(), time.Now)
 	run := write(t, engine, `UPDATE public.files SET note = 'tagged', ratio = ratio * 3, body = body || '\x01'::bytea,
 		at = at + interval '1 day', took = took * 2 WHERE id IN (1, 2)`)
 
 	hand := handConn(t, a.URL)
-	scope := action.Scope{Kind: revert.ScopeRun, ID: run}
+	scope := revertstore.Scope{Kind: revert.ScopeRun, ID: run}
 	lines, err := guard.PreviewRevert(ctx, hand, scope)
 	require.NoError(t, err)
 	requireNoSkip(t, lines)
 	prep, err := guard.PrepareRevert(ctx, hand, scope, "Undo by hand")
 	require.NoError(t, err)
 	requireNoSkip(t, prep.Lines)
-	as, err := signer.Sign(approval.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
+	as, err := signer.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)
 	applied, err := guard.ApplyRevert(ctx, hand, prep.RevertID, as)
 	require.NoError(t, err)

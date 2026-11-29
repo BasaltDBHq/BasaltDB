@@ -69,14 +69,14 @@ func applyApproved(ctx context.Context, c *pgx.Conn, in guard.Intent, id uuid.UU
 
 func sign(t *testing.T, p *passkeytest.Authenticator, held guard.Held, tamper func(*passkey.Assertion)) passkey.Assertion {
 	t.Helper()
-	as, err := p.Sign(approval.Challenge(held.BindingText), passkeytest.FlagsUPUV, tamper)
+	as, err := p.Sign(passkeytest.Challenge(held.BindingText), passkeytest.FlagsUPUV, tamper)
 	require.NoError(t, err)
 	return as
 }
 
 func requireInvalid(t *testing.T, err error, detail string) {
 	t.Helper()
-	requireCode(t, err, guardmodel.CodeApprovalInvalid)
+	requireCode(t, err, guard.CodeApprovalInvalid)
 	var pg *pgconn.PgError
 	require.True(t, errors.As(err, &pg))
 	require.Contains(t, pg.Detail, detail)
@@ -94,7 +94,7 @@ func TestApprovalFlow(t *testing.T) {
 	const stmt = `DELETE FROM public.leads WHERE id = $1`
 	params := []any{3}
 
-	requireCode(t, applyApproved(context.Background(), a.Conn, in, uuid.Must(uuid.NewV7()), stmt, params), guardmodel.CodeApprovalInvalid)
+	requireNoSuchApproval(t, applyApproved(context.Background(), a.Conn, in, uuid.Must(uuid.NewV7()), stmt, params))
 	err := pgx.BeginFunc(context.Background(), a.Conn, func(tx pgx.Tx) error {
 		if err := guard.BeginGuarded(context.Background(), tx, in, guardtest.Timeout); err != nil {
 			return err
@@ -102,7 +102,7 @@ func TestApprovalFlow(t *testing.T) {
 		_, err := tx.Exec(context.Background(), stmt, params...)
 		return err
 	})
-	requireCode(t, err, guardmodel.CodeApprovalRequired)
+	requireCode(t, err, guard.CodeApprovalRequired)
 
 	held, lines := previewAndHold(t, a.Conn, in, stmt, params, []string{})
 	// lead 3, its notes 5 and 6, their tags 5 and 6: the agent cannot read
@@ -117,8 +117,8 @@ func TestApprovalFlow(t *testing.T) {
 	b, err := req.Check()
 	require.NoError(t, err, "the Go codec accepts what Postgres built")
 	require.Equal(t, in.RunID, b.RunID)
-	require.Equal(t, a.Role, b.Agent)
-	require.Equal(t, stmt, b.Statement)
+	require.Equal(t, a.Name, b.Agent)
+	require.Equal(t, stmt, b.Request.Statement)
 	require.WithinDuration(t, time.Now().Add(24*time.Hour), held.ExpiresAt, time.Minute)
 	require.Equal(t, "APPROVAL_PENDING", scalarOf[string](t, a.Conn,
 		`SELECT status FROM basalt_meta.agent_changes WHERE approval_id = $1`, held.ApprovalID))
@@ -133,6 +133,10 @@ func TestApprovalFlow(t *testing.T) {
 		_, err = guard.SubmitApproval(context.Background(), a.Conn, held.ApprovalID, sign(t, forger, held, nil))
 		requireInvalid(t, err, "bad passkey signature")
 	})
+	t.Run("an unknown approval", func(t *testing.T) {
+		_, err := guard.SubmitApproval(context.Background(), a.Conn, uuid.Must(uuid.NewV7()), sign(t, p, held, nil))
+		requireNoSuchApproval(t, err)
+	})
 	t.Run("an unregistered passkey", func(t *testing.T) {
 		stranger, err := passkeytest.New(passkey.Production)
 		require.NoError(t, err)
@@ -140,13 +144,13 @@ func TestApprovalFlow(t *testing.T) {
 		requireInvalid(t, err, "unknown passkey")
 	})
 	t.Run("a signature for another binding", func(t *testing.T) {
-		as, err := p.Sign(approval.Challenge(held.BindingText+" "), passkeytest.FlagsUPUV, nil)
+		as, err := p.Sign(passkeytest.Challenge(held.BindingText+" "), passkeytest.FlagsUPUV, nil)
 		require.NoError(t, err)
 		_, err = guard.SubmitApproval(context.Background(), a.Conn, held.ApprovalID, as)
 		requireInvalid(t, err, "client data does not match")
 	})
 	t.Run("no user verification", func(t *testing.T) {
-		as, err := p.Sign(approval.Challenge(held.BindingText), passkeytest.FlagUP, nil)
+		as, err := p.Sign(passkeytest.Challenge(held.BindingText), passkeytest.FlagUP, nil)
 		require.NoError(t, err)
 		_, err = guard.SubmitApproval(context.Background(), a.Conn, held.ApprovalID, as)
 		requireInvalid(t, err, "verification required")
@@ -305,8 +309,8 @@ func TestApprovalExpiry(t *testing.T) {
 	d.Exec(t, `UPDATE basalt_meta.approvals SET expires_at = now() - interval '1 second'`)
 
 	_, err = guard.SubmitApproval(context.Background(), a.Conn, unsigned.ApprovalID, sign(t, p, unsigned, nil))
-	requireCode(t, err, guardmodel.CodeApprovalExpired)
-	requireCode(t, applyApproved(context.Background(), a.Conn, in, signedHeld.ApprovalID, `DELETE FROM public.leads WHERE id = 61`, nil), guardmodel.CodeApprovalExpired)
+	requireCode(t, err, guard.CodeApprovalExpired)
+	requireCode(t, applyApproved(context.Background(), a.Conn, in, signedHeld.ApprovalID, `DELETE FROM public.leads WHERE id = 61`, nil), guard.CodeApprovalExpired)
 
 	_, err = a.Conn.Exec(context.Background(), `SELECT basalt_meta.prune()`)
 	require.NoError(t, err)
@@ -320,7 +324,7 @@ func TestHoldValidation(t *testing.T) {
 	a := d.NewAgent(t, "bot", leads, leads)
 	in := newRun(t, a, "validation")
 	line := func(id int) string {
-		return `{"op": "DELETE", "key": {"id": ` + big.NewInt(int64(id)).String() + `}, "old": null, "set": null, "table": "public.leads", "cascaded": false}`
+		return `{"op": "DELETE", "key": {"id": ` + big.NewInt(int64(id)).String() + `}, "old": null, "set": null, "resource": "public.leads", "cascaded": false}`
 	}
 	many := make([]string, 51)
 	for i := range many {
@@ -334,14 +338,14 @@ func TestHoldValidation(t *testing.T) {
 	}{
 		{"no lines", in, nil, nil},
 		{"over 50 lines", in, nil, many},
-		{"not jsonb text", in, nil, []string{`{"op":"DELETE","table":"t"}`}},
+		{"not jsonb text", in, nil, []string{`{"op":"DELETE","resource":"t"}`}},
 		{"out of order", in, nil, []string{line(20), line(10)}},
-		{"only cascaded lines", in, nil, []string{`{"op": "DELETE", "key": {"id": 1}, "old": null, "set": null, "table": "t", "cascaded": true}`}},
+		{"only cascaded lines", in, nil, []string{`{"op": "DELETE", "key": {"id": 1}, "old": null, "set": null, "resource": "t", "cascaded": true}`}},
 		{"duplicate assigned columns", in, []string{"a", "a"}, []string{line(1)}},
 	}
 	for _, tc := range cases {
 		_, err := guard.Hold(context.Background(), a.Conn, tc.in, guardtest.Timeout, guard.HoldRequest{Statement: "DELETE FROM public.leads", Assigned: tc.assigned, Lines: tc.lines})
-		requireCode(t, err, guardmodel.CodeLedgerInputInvalid)
+		requireCode(t, err, guard.CodeLedgerInputInvalid)
 	}
 
 	// preview_lines only in a preview.
@@ -352,7 +356,7 @@ func TestHoldValidation(t *testing.T) {
 		_, err := guard.PreviewLines(context.Background(), tx, nil)
 		return err
 	})
-	requireCode(t, err, guardmodel.CodeNotAllowed)
+	requireCode(t, err, guard.CodeNotAllowed)
 }
 
 func TestPasskeyRegistration(t *testing.T) {
@@ -368,7 +372,7 @@ func TestPasskeyRegistration(t *testing.T) {
 
 	// Off the curve.
 	_, err := d.Admin.Exec(context.Background(), `SELECT basalt_meta.register_passkey('\x01', $1, $1, 'basaltvault.app', 'https://basaltvault.app', 'x', NULL)`, make([]byte, 32))
-	requireCode(t, err, guardmodel.CodeLedgerInputInvalid)
+	requireCode(t, err, guard.CodeLedgerInputInvalid)
 
 	// Agents cannot register a key or write the passkey table.
 	x, y, err := p.Credential().XY()

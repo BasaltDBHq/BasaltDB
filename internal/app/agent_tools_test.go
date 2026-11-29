@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/basaltdbhq/basaltdb/internal/agent/in/agentmcp"
+	approvalsvc "github.com/basaltdbhq/basaltdb/internal/approval"
 	revertsvc "github.com/basaltdbhq/basaltdb/internal/revert"
 
 	"github.com/google/uuid"
@@ -26,6 +26,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/ledger"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgerrors"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
 )
 
@@ -43,7 +44,7 @@ type nopStore struct{}
 
 func (nopStore) FindRun(context.Context, uuid.UUID) (action.Run, error) { return action.Run{}, nil }
 func (nopStore) StartRun(context.Context, action.Intent) error          { return nil }
-func (nopStore) Write(context.Context, action.Intent, action.Op, string, []any) (action.WriteResult, error) {
+func (nopStore) Write(context.Context, action.Intent, action.Op, string, []any, store.Returned) (action.WriteResult, error) {
 	return action.WriteResult{}, nil
 }
 func (nopStore) RecordRefusal(context.Context, action.Refusal) error { return nil }
@@ -51,8 +52,8 @@ func (nopStore) History(context.Context, action.ChangeListParams) (changeHistory
 	return changeHistory{}, nil
 }
 
-func (nopStore) ListRuns(context.Context, action.RunListParams) (pagination.Page[action.RunSummary], error) {
-	return pagination.Page[action.RunSummary]{}, nil
+func (nopStore) ListRuns(context.Context, action.RunListParams) (pagination.Page[action.RunListItem], error) {
+	return pagination.Page[action.RunListItem]{}, nil
 }
 
 func deps() Deps {
@@ -88,8 +89,8 @@ func TestToolErrorMapping(t *testing.T) {
 		return store.MapError(fmt.Errorf("exec: %w", &pgconn.PgError{Code: code, Message: msg}))
 	}
 	cases := []struct {
-		err                    error
-		code, reason, sqlState string
+		err                     error
+		code, reason, storeCode string
 	}{
 		{pg("BS001", "INTENT_REQUIRED: UPDATE on public.leads"), guidance.CodeIntentRequired, "", "BS001"},
 		{pg("BS002", "APPROVAL_REQUIRED: 11 rows"), guidance.CodeApprovalRequired, "", "BS002"},
@@ -98,6 +99,8 @@ func TestToolErrorMapping(t *testing.T) {
 		{pg("BS005", "APPROVAL_EXPIRED"), guidance.CodeApprovalExpired, "", "BS005"},
 		{pg("BS005", "APPROVAL_INVALID: approval already used"), guidance.CodeApprovalInvalid, guidance.ReasonBadSignature, "BS005"},
 		{store.MapError(&pgconn.PgError{Code: "BS005", Message: "APPROVAL_INVALID", Detail: "approval already used"}), guidance.CodeApprovalInvalid, guidance.ReasonAlreadyUsed, "BS005"},
+		{store.MapError(&pgconn.PgError{Code: "BS005", Message: "APPROVAL_INVALID", Detail: "WITHDRAWN", Hint: "the agent withdrew this request: x; nothing changed"}), guidance.CodeApprovalInvalid, guidance.ReasonWithdrawn, "BS005"},
+		{store.MapError(&pgconn.PgError{Code: "BS005", Message: "REVERT_INVALID", Detail: "WITHDRAWN", Hint: "the agent withdrew this request: x; nothing changed"}), guidance.CodeRevertInvalid, guidance.ReasonWithdrawn, "BS005"},
 		{pg("BS006", "PREVIEW_CANNOT_COMMIT"), guidance.CodeInternal, "", "BS006"},
 		{pg("BS007", "NOT_ALLOWED: unknown basalt.mode"), guidance.CodeStatementRefused, guidance.ReasonNotAllowed, "BS007"},
 		{pg("BS008", "LEDGER_INPUT_INVALID"), guidance.CodeInternal, "", "BS008"},
@@ -108,7 +111,7 @@ func TestToolErrorMapping(t *testing.T) {
 		{pg("57P01", "terminating connection due to administrator command"), guidance.CodeUnavailable, guidance.ReasonDatabaseUnreachable, "57P01"},
 		{pg("53300", `too many connections for role "basalt_agent_bot"`), guidance.CodeUnavailable, guidance.ReasonTooManyConnections, "53300"},
 		{pg("53100", "could not extend file: No space left on device"), guidance.CodeUnavailable, guidance.ReasonDatabaseUnreachable, "53100"},
-		{pg("23505", "duplicate key"), guidance.CodeSQLError, "", "23505"},
+		{pg("23505", "duplicate key"), guidance.CodeStoreError, "", "23505"},
 		{&action.RefusalError{Reason: action.ReasonDDL}, guidance.CodeStatementRefused, "DDL_NOT_ALLOWED", ""},
 		{fmt.Errorf("read: %w", action.ErrRowLimit), guidance.CodeQueryTimeout, guidance.ReasonRowLimit, ""},
 		{fmt.Errorf("read: %w", budget.ErrSizeLimit), guidance.CodeQueryTimeout, guidance.ReasonSizeLimit, ""},
@@ -118,15 +121,18 @@ func TestToolErrorMapping(t *testing.T) {
 		{context.DeadlineExceeded, guidance.CodeUnavailable, guidance.ReasonDatabaseUnreachable, ""},
 		{fmt.Errorf("list: %w", ledger.ErrInvalidParams), guidance.CodeInvalidArgument, "", ""},
 		{guard.ErrInvalidIntent, guidance.CodeInvalidArgument, "", ""},
-		{fmt.Errorf("list: %w: invalid cursor: missing id", ledger.ErrInvalidParams), guidance.CodeInvalidArgument, guidance.ReasonStaleCursor, ""},
+		{fmt.Errorf("list: %w: %w: missing id", ledger.ErrInvalidParams, pagination.ErrStaleCursor), guidance.CodeInvalidArgument, guidance.ReasonStaleCursor, ""},
+		{pagination.StaleCursor("not a search cursor"), guidance.CodeInvalidArgument, guidance.ReasonStaleCursor, ""},
+		// The reason comes from the typed error, never from the text.
+		{fmt.Errorf("list: %w: invalid cursor: missing id", ledger.ErrInvalidParams), guidance.CodeInvalidArgument, "", ""},
 		{store.MapError(&pgconn.PgError{Code: "BS007", Message: "NOT_ALLOWED", Detail: "table public.t has no primary key"}), guidance.CodeStatementRefused, guidance.ReasonNoPrimaryKey, "BS007"},
 		{errors.New("password=hunter2 something broke"), guidance.CodeInternal, "", ""},
 	}
 	for _, c := range cases {
-		te := testErrors().ToolError(c.err)
+		te := pgerrors.Map().ToolError(c.err)
 		require.Equal(t, c.code, te.Code, c.err.Error())
 		require.Equal(t, c.reason, te.Reason, c.err.Error())
-		require.Equal(t, c.sqlState, te.SQLState, c.err.Error())
+		require.Equal(t, c.storeCode, te.StoreCode, c.err.Error())
 		require.NotContains(t, te.Message, "hunter2")
 	}
 }
@@ -142,18 +148,17 @@ func TestNewServicePanicsWithoutDeps(t *testing.T) {
 		"Core.Errors.InvalidParams":     func(d *Deps) { d.Core.Errors.InvalidParams = nil },
 		"Core.Errors.InvalidIntent":     func(d *Deps) { d.Core.Errors.InvalidIntent = nil },
 		"Core.Errors.RowTooLarge":       func(d *Deps) { d.Core.Errors.RowTooLarge = nil },
-		"Write.Store":                   func(d *Deps) { d.Write.Store = nil },
-		"Write.Record":                  func(d *Deps) { d.Write.Record = nil },
+		"Agent.Data":                    func(d *Deps) { d.Agent.Data = nil },
+		"Agent.Record":                  func(d *Deps) { d.Agent.Record = nil },
 		"Approval.Store":                func(d *Deps) { d.Approval.Store = nil },
-		"Approval.ErrNotFound":          func(d *Deps) { d.Approval.ErrNotFound = nil },
 		"Revert.Store":                  func(d *Deps) { d.Revert.Store = nil },
-		"Revert.ErrNotFound":            func(d *Deps) { d.Revert.ErrNotFound = nil },
 		"Revert.AfterAnswer":            func(d *Deps) { d.Revert.AfterAnswer = nil },
 		"Revert.RotateSession":          func(d *Deps) { d.Revert.RotateSession = nil },
 		"Delivery.VaultConflict":        func(d *Deps) { d.Delivery.VaultConflict = nil },
 		"Delivery.ErrVaultNotConnected": func(d *Deps) { d.Delivery.ErrVaultNotConnected = nil },
 		"Status.Passkeys":               func(d *Deps) { d.Status.Passkeys = nil },
 		"Status.CrashReports":           func(d *Deps) { d.Status.CrashReports = nil },
+		"Status.CrashFile":              func(d *Deps) { d.Status.CrashFile = nil },
 		"Status.LatestGuardVersion":     func(d *Deps) { d.Status.LatestGuardVersion = nil },
 		"Status.UpdateMessage":          func(d *Deps) { d.Status.UpdateMessage = nil },
 		"Status.StartHoldOffUntil":      func(d *Deps) { d.Status.StartHoldOffUntil = nil },
@@ -163,6 +168,34 @@ func TestNewServicePanicsWithoutDeps(t *testing.T) {
 		require.PanicsWithValue(t, "agent: required dependencies missing: "+name, func() { NewService(d) }, name)
 	}
 	require.NotPanics(t, func() { NewService(deps()) })
+}
+
+// unsignedStore is a store that does not check a passkey signature itself.
+type unsignedStore struct{ parts }
+
+func (unsignedStore) Capabilities() action.Capabilities { return action.Capabilities{} }
+
+// A store that does not check the person's signature itself is refused:
+// the approval and revert services hand the person's proofs straight to the
+// store.
+func TestNewServiceRefusesAStoreWithoutSignatureCheck(t *testing.T) {
+	t.Parallel()
+	d := deps()
+	p, _ := d.Core.Store.(parts)
+	useStore(&d, unsignedStore{p})
+	require.PanicsWithValue(t, "agent: required dependencies missing: Approval.SignatureCheck, Revert.SignatureCheck", func() { NewService(d) })
+}
+
+// The approval's store set carries the approval store in each of its
+// ports.
+func TestApprovalStoreSetIsBuiltFromTheStores(t *testing.T) {
+	t.Parallel()
+	d := deps()
+	s := NewService(d)
+	set := s.approvalStoreSet()
+	require.Equal(t, approvalsvc.Records(d.Approval.Store), set.Records)
+	require.Equal(t, approvalsvc.Holds(d.Approval.Store), set.Holds)
+	require.Equal(t, approvalsvc.Proofs(d.Approval.Store), set.Proofs)
 }
 
 // An INTERNAL or UNAVAILABLE error carries a UUIDv7 errorId that the engine
@@ -176,7 +209,7 @@ func TestErrorIDIsInTheBodyAndTheLogLine(t *testing.T) {
 		var logged strings.Builder
 		d := deps()
 		d.Core.Log = slog.New(slog.NewTextHandler(&logged, nil))
-		call := agentmcp.Wrap(NewService(d), "query", func(context.Context, json.RawMessage) (any, error) { return nil, cause })
+		call := gate{svc: NewService(d)}.wrap("query", func(context.Context, json.RawMessage) (any, error) { return nil, cause })
 
 		_, err := call(context.Background(), nil)
 		var te *toolresult.ToolError
@@ -195,7 +228,7 @@ func TestErrorIDIsInTheBodyAndTheLogLine(t *testing.T) {
 
 func TestErrorIDOnlyOnInternalAndUnavailable(t *testing.T) {
 	t.Parallel()
-	call := agentmcp.Wrap(NewService(deps()), "query", func(context.Context, json.RawMessage) (any, error) {
+	call := gate{svc: NewService(deps())}.wrap("query", func(context.Context, json.RawMessage) (any, error) {
 		return nil, &guidance.ArgumentError{Message: "bad"}
 	})
 	_, err := call(context.Background(), nil)

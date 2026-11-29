@@ -53,3 +53,28 @@ func TestMCPPicksTheConfigThatHoldsTheAgent(t *testing.T) {
 	require.NotContains(t, errw.String(), "two engine configs")
 	require.NotContains(t, errw.String(), "both engine configs")
 }
+
+// basalt mcp with no engine config anywhere. The configs live under a fake
+// host, so a service install on this machine does not change the answers.
+func TestMCPWithNoConfig(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		args       []string
+		code       int
+		stderrPart string
+	}{
+		{args: nil, code: cli.ExitUsage, stderrPart: "-agent"},
+		{args: []string{"--agent", "Bad/Name"}, code: cli.ExitUsage},
+		// No engine: the shim answers itself; an empty session ends cleanly.
+		{args: []string{"--agent", "nobody_runs_this"}, code: cli.ExitOK},
+	}
+	for _, tc := range cases {
+		h := newFakeHost(t)
+		system := filepath.Join(h.configDir, "etc", "engine.json")
+		var out, errw bytes.Buffer
+		code := enginecli.RunMCPAt(context.Background(), tc.args,
+			cli.Stdio{In: strings.NewReader(""), Out: &out, Err: &errw}, h, engineCLIHost{}, system)
+		require.Equal(t, tc.code, code, "%v: %s", tc.args, errw.String())
+		require.Contains(t, errw.String(), tc.stderrPart, tc.args)
+	}
+}

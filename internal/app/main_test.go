@@ -35,10 +35,8 @@ func TestRun(t *testing.T) {
 		{args: []string{"passkey", "list"}, code: cli.ExitUsage, stderrPart: `unknown command "passkey"`},
 		{args: []string{"trust", "pin", "--host", "h"}, code: cli.ExitUsage, stderrPart: `unknown command "trust"`},
 		{args: []string{"classify"}, code: cli.ExitUsage, stderrPart: `unknown command "classify"`},
-		{args: []string{"mcp"}, code: cli.ExitUsage, stderrPart: "-agent"},
-		{args: []string{"mcp", "--agent", "Bad/Name"}, code: cli.ExitUsage},
-		// No engine: the shim answers itself; an empty session ends cleanly.
-		{args: []string{"mcp", "--agent", "nobody_runs_this"}, code: cli.ExitOK},
+		// mcp reads the engine configs: TestMCPWithNoConfig runs it on a fake
+		// host, so a service install on this machine does not change it.
 		{args: []string{"engine", "--config", filepath.Join(t.TempDir(), "none.json")}, code: cli.ExitError, stderrPart: "basalt engine:"},
 		{args: []string{"engine", "extra"}, code: cli.ExitUsage},
 		{args: []string{"service"}, code: cli.ExitUsage, stderrPart: "want install"},

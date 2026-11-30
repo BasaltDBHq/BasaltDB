@@ -6,7 +6,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 )
 
-// The Vault in basalt init and basalt status (CONTRACT.md, Vault channel,
+// The Vault in basalt init and basalt status (CONTRACT.md, Page relay channel,
 // Configuration and status; owner decision VC-19).
 
 // VaultMode is the value of --vault: whether the engine dials out to the

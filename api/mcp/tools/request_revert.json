@@ -162,7 +162,7 @@
       },
       "personMessage": {
         "type": "string",
-        "description": "The message to show the person verbatim, keeping its line breaks: while PENDING what the revert restores and skips, the link on a line of its own (or a pointer to the link already given) and the expiry; otherwise the outcome. APPLIED and APPLYING answers start with the receipt line (CONTRACT.md, Vault channel, Receipts)."
+        "description": "The message to show the person verbatim, keeping its line breaks: while PENDING what the revert restores and skips, the link on a line of its own (or a pointer to the link already given) and the expiry; otherwise the outcome. APPLIED and APPLYING answers start with the receipt line (CONTRACT.md, Page relay channel, Receipts)."
       },
       "links": {
         "type": "array",

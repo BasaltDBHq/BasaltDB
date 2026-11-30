@@ -41,7 +41,7 @@ type Probe interface {
 }
 
 // VaultReporter says how the engine's connection to the hosted Vault stands
-// (status.vault, CONTRACT.md, Vault channel, Configuration and status).
+// (status.vault, CONTRACT.md, Page relay channel, Configuration and status).
 // Optional: without one, status leaves vault out.
 type VaultReporter interface {
 	VaultStatus() guidance.VaultStatus

@@ -9,7 +9,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 )
 
-// Session limits of CONTRACT.md, Vault channel, Limits.
+// Session limits of CONTRACT.md, Page relay channel, Limits.
 const (
 	// MaxSessionsPerLink is the most open sessions one link may have.
 	MaxSessionsPerLink = 4

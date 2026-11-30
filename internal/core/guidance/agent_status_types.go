@@ -17,7 +17,7 @@ type VaultStatus struct {
 }
 
 // EngineRecordStatus is status.engineRecord: this engine's key as the
-// agent's database records it (CONTRACT.md, Vault channel, Engine keys).
+// agent's database records it (CONTRACT.md, Page relay channel, Engine keys).
 type EngineRecordStatus struct {
 	State      string `json:"state"`
 	RecordedAt string `json:"recordedAt,omitempty"`

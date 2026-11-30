@@ -46,7 +46,7 @@ type ReceiptSigner interface {
 	Fingerprint() string
 }
 
-// LinkRelay registers portal short links with the Vault (CONTRACT.md, Vault
+// LinkRelay registers portal short links with the Vault (CONTRACT.md, Page relay
 // channel, The engine's socket to the Vault). *vault.Client is the one
 // implementation outside tests.
 type LinkRelay interface {

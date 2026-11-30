@@ -14,7 +14,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 )
 
-// The pages API over a Vault link session (CONTRACT.md, Vault channel,
+// The pages API over a Vault link session (CONTRACT.md, Page relay channel,
 // Frames): the page's requests arrive decrypted from the session and go to
 // the same handlers as on loopback, with the same checks, statuses and
 // bodies. Postgres still verifies every passkey signature the relays

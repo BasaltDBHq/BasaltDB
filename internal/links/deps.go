@@ -51,7 +51,7 @@ type Deps struct {
 	// the agent service's default (one second) when zero.
 	Poll time.Duration
 	// Receipts is the engine's signing key, which signs the receipt of
-	// every signature the engine relays (CONTRACT.md, Vault channel,
+	// every signature the engine relays (CONTRACT.md, Page relay channel,
 	// Receipts). Nil when the key file is refused (KEY_ERROR): answers then
 	// carry noReceipt.
 	Receipts ReceiptSigner

@@ -1,5 +1,5 @@
 // Package pagetest is a portal page written in Go for hermetic tests: it
-// opens a link session through a Vault (CONTRACT.md, Vault channel, The
+// opens a link session through a Vault (CONTRACT.md, Page relay channel, The
 // page's socket), runs the handshake as the initiator and speaks the pages
 // API in frames, as the portal's WebCrypto page does.
 package pagetest

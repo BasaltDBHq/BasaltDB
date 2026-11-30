@@ -142,7 +142,7 @@ type secretFileEntry struct {
 	ID        uuid.UUID `json:"id"`
 	Hash      string    `json:"hash"`
 	ExpiresAt time.Time `json:"expiresAt"`
-	// LinkToken and PSK are a relay link's, base64url (CONTRACT.md, Vault
+	// LinkToken and PSK are a relay link's, base64url (CONTRACT.md, Page relay
 	// channel: the engine keeps them next to sha256(secret)).
 	LinkToken string `json:"linkToken,omitempty"`
 	PSK       string `json:"psk,omitempty"`

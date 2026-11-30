@@ -1,4 +1,4 @@
-// The RELAY transport (CONTRACT.md, Vault channel: Link secrets in a
+// The RELAY transport (CONTRACT.md, Page relay channel: Link secrets in a
 // session, The page's socket): on the portal, a short link's page reaches
 // its engine through the hosted Vault. The page opens
 // wss://relay.basaltvault.app/v1/links/<linkToken> and runs the link

@@ -107,7 +107,7 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 		c.setConn(nil)
 		close(cn.done)
 	}()
-	c.opts.Log.Info("vault socket ready", "engineId", c.opts.Keys.EngineID())
+	c.opts.Log.Info("page relay connected", "engineId", c.opts.Keys.EngineID())
 	return true, cn.serve(ctx)
 }
 
@@ -257,7 +257,7 @@ func (cn *conn) ping(ctx context.Context) {
 		cancel()
 		if err != nil {
 			if ctx.Err() == nil {
-				o.Log.Warn("vault socket: no pong; dialing again", "err", err)
+				o.Log.Warn("page relay socket: no pong; dialing again", "err", err)
 			}
 			_ = cn.ws.CloseNow()
 			return

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://basaltvault.app/schemas/vault-close-codes.v1.json",
   "title": "Close-code registry",
-  "description": "The WebSocket close codes of the Vault channel (close-codes.json), shared by the engine, the pages and the Vault. The close reason text is the code's name. A code from the Vault is a hint for what the page shows, never trusted for anything else. See CONTRACT.md, Vault channel, Close codes.",
+  "description": "The WebSocket close codes of the Vault channel (close-codes.json), shared by the engine, the pages and the Vault. The close reason text is the code's name. A code from the Vault is a hint for what the page shows, never trusted for anything else. See CONTRACT.md, Page relay channel, Close codes.",
   "type": "object",
   "additionalProperties": false,
   "required": ["codes"],

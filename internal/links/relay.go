@@ -10,7 +10,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 )
 
-// RelayLink is a new portal short link over the Vault (CONTRACT.md, Vault
+// RelayLink is a new portal short link over the Vault (CONTRACT.md, Page relay
 // channel), or "" to fall back. Only while the socket is READY: the engine
 // issues the link's secret, registers the token derived from it (never the
 // secret or its psk) and waits up to vault.RegisterTimeout for OK. With no

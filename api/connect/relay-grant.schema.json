@@ -15,7 +15,7 @@
     "sub": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{22}$",
-      "description": "The engine id of the engine the grant is for (CONTRACT.md, Vault channel, Engine keys)."
+      "description": "The engine id of the engine the grant is for (CONTRACT.md, Page relay channel, Engine keys)."
     },
     "jti": {
       "type": "string",

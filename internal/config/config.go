@@ -121,7 +121,7 @@ type Config struct {
 	// as one of them. Empty admits nobody.
 	PersonUIDs []uint32 `json:"personUids,omitempty" validate:"unique"`
 	// Vault is ON when the engine dials out to the Vault for portal link
-	// sessions (CONTRACT.md, Vault channel); OFF, or empty, when it does
+	// sessions (CONTRACT.md, Page relay channel); OFF, or empty, when it does
 	// not. See VaultOn.
 	Vault string `json:"vault,omitempty" validate:"omitempty,oneof=ON OFF"`
 	// VaultURL overrides the Vault's address for development and tests

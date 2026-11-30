@@ -1,5 +1,5 @@
 // Package vaulttest is a fake Vault for hermetic tests: it speaks the Vault
-// side of CONTRACT.md, Vault channel, on a loopback HTTP server.
+// side of CONTRACT.md, Page relay channel, on a loopback HTTP server.
 //
 // It authenticates engine sockets (/v1/engines/<engineId>), binds link tokens
 // to the engine that registered them (LINK_CONFLICT for any other engine),

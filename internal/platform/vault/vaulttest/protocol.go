@@ -16,7 +16,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-// Wire constants of CONTRACT.md, Vault channel.
+// Wire constants of CONTRACT.md, Page relay channel.
 const (
 	// PortalOrigin is the only Origin the Vault accepts on a page socket.
 	PortalOrigin = "https://portal.basaltvault.app"

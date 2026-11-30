@@ -1,6 +1,6 @@
 package vault_test
 
-// A reference implementation of the Vault channel (CONTRACT.md, Vault channel),
+// A reference implementation of the Vault channel (CONTRACT.md, Page relay channel),
 // only as far as the shared test vectors need: link derivation, engine ids,
 // Noise_NNpsk0_P256_AESGCM_SHA256, frames and their padding, signing contexts
 // and receipts. It is test-only. The engine's own handshake is VC1-3's.

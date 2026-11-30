@@ -1,6 +1,6 @@
 package vault_test
 
-// The shared Vault channel vectors (CONTRACT.md, Vault channel, Test vectors):
+// The shared Vault channel vectors (CONTRACT.md, Page relay channel, Test vectors):
 // testdata/*.json in the format of vectors.schema.json. The Test*Vectors tests
 // run every case through the reference in vaultref_test.go; web/lib/vault.test.mjs
 // runs the same files with WebCrypto. Regenerate with

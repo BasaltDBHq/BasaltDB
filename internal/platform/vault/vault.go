@@ -1,5 +1,5 @@
 // Package vault is the engine's one outbound connection: its WebSocket to
-// the Vault (CONTRACT.md, Vault channel, The engine's socket to the Vault).
+// the Vault (CONTRACT.md, Page relay channel, The engine's socket to the Vault).
 //
 // A Client dials wss://relay.basaltvault.app/v1/engines/<engineId> (or the
 // development override), answers CHALLENGE with an AUTH signed by the
@@ -45,7 +45,7 @@ const DefaultURL = "wss://relay.basaltvault.app"
 // EngineKeyHeader carries the engine's signing key SPKI when it opens its socket.
 const EngineKeyHeader = "basalt-engine-key"
 
-// Timings of CONTRACT.md, Vault channel.
+// Timings of CONTRACT.md, Page relay channel.
 const (
 	// BackoffMin and BackoffMax bound the wait between attempts (VC-2).
 	BackoffMin = time.Second
@@ -280,7 +280,7 @@ func (c *Client) Run(ctx context.Context) error {
 		}
 		wait := c.opts.Jitter(c.backoffCeiling(attempt))
 		attempt++
-		c.opts.Log.Warn("vault socket lost; dialing again", "err", err, "in", wait)
+		c.opts.Log.Warn("page relay lost; dialing again", "err", err, "in", wait)
 		if !sleep(ctx, wait) {
 			return nil
 		}

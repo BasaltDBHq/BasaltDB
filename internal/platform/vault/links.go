@@ -11,7 +11,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 )
 
-// Link registration (CONTRACT.md, Vault channel, The engine's socket to the
+// Link registration (CONTRACT.md, Page relay channel, The engine's socket to the
 // Vault). Before handing over a portal short link the engine registers its
 // linkToken and waits up to RegisterTimeout for OK; with no socket, an ERROR
 // or no answer the caller hands over the long link instead. Only the token
@@ -201,7 +201,7 @@ func (cn *conn) forget(ref int64) {
 // engine hand over a link it did not register.
 func (cn *conn) answered(ref *int64, a answer) {
 	if ref == nil {
-		cn.c.opts.Log.Warn("vault socket: an ERROR to no request", "code", a.code)
+		cn.c.opts.Log.Warn("page relay socket: an ERROR to no request", "code", a.code)
 		return
 	}
 	cn.mu.Lock()
@@ -209,7 +209,7 @@ func (cn *conn) answered(ref *int64, a answer) {
 	delete(cn.pending, *ref)
 	cn.mu.Unlock()
 	if !ok {
-		cn.c.opts.Log.Debug("vault socket: an answer to no request", "ref", *ref)
+		cn.c.opts.Log.Debug("page relay socket: an answer to no request", "ref", *ref)
 		return
 	}
 	onAnswer(a)

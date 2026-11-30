@@ -1,6 +1,6 @@
 // Runs with `node --test web/lib/*.test.mjs` (make web-check). What the
 // approval and revert pages say of the receipt in an approve or apply
-// answer on a session (CONTRACT.md, Vault channel, Receipts, In the page):
+// answer on a session (CONTRACT.md, Page relay channel, Receipts, In the page):
 // checked against the session's own key, shown with its fingerprint and
 // the request to compare it with the chat, and never called verified.
 import { test } from "node:test";

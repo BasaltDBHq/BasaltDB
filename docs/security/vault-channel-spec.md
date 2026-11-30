@@ -1,4 +1,4 @@
-# The Vault channel: a spec for outside reviewers
+# The Page relay channel: a spec for outside reviewers
 
 This document describes the end-to-end encrypted channel between a BasaltDB engine and the portal page a person approves on, carried by a relay the person does not have to trust. It is written to be read alone: every byte layout, derivation and check is stated here, so you can review the design without reading the rest of the repository. Links point to evidence (the contract section, a schema, a test vector), never to something you need in order to understand a step.
 
@@ -8,7 +8,7 @@ How to report a problem: [SECURITY.md](../../SECURITY.md).
 
 ## 1. Goal, parties and trust
 
-**Goal.** A person approves a held database write or a revert in a browser, from anywhere, for an engine that has no inbound port (on a server, in a container). The approval is a WebAuthn passkey signature made in the browser. The engine dials out to a hosted relay (the "Vault", `relay.basaltvault.app`); the browser page dials in; the relay pairs the two sockets and forwards bytes. The channel's job is to let the page read an item from the engine and send back the person's signature, so that the relay, and anyone on the network path, learns no content and can alter nothing without the session failing.
+**Goal.** A person approves a held database write or a revert in a browser, from anywhere, for an engine that has no inbound port (on a server, in a container). The approval is a WebAuthn passkey signature made in the browser. The engine dials out to a hosted relay (the page relay, `relay.basaltvault.app`); the browser page dials in; the relay pairs the two sockets and forwards bytes. The channel's job is to let the page read an item from the engine and send back the person's signature, so that the relay, and anyone on the network path, learns no content and can alter nothing without the session failing.
 
 **Parties.**
 
@@ -17,13 +17,13 @@ How to report a problem: [SECURITY.md](../../SECURITY.md).
 | Person | Owns the database and the passkey. Reads the page, compares fingerprints, taps the authenticator. |
 | Portal page | JavaScript served as static files from `portal.basaltvault.app`. Runs the initiator side of the handshake in WebCrypto. Keeps no state between sessions. |
 | Engine | A Go process next to the agent. Holds the link secrets it issued, a P-256 signing key and a P-256 box key, and answers the page's requests with the same handlers it serves on loopback. |
-| Vault (relay) | Closed-source service. Pairs sockets and forwards opaque bytes. This document specifies only what the protocol lets it see and do. |
+| Page relay | Closed-source service. Pairs sockets and forwards opaque bytes. This document specifies only what the protocol lets it see and do. |
 | Postgres | The person's database, with a guard schema installed. It verifies the passkey signature over a binding of the exact rows, and it is the only place an approval takes effect. |
 
 **Who is trusted for what.**
 
-- The Vault is **untrusted**. A Vault that drops, delays, duplicates, reorders, replays, truncates, reflects or alters any message can make a session fail, never make either side accept something. It never holds a key that opens a session.
-- The network path between the page and the Vault, and between the Vault and the engine, is untrusted.
+- The page relay is **untrusted**. A page relay that drops, delays, duplicates, reorders, replays, truncates, reflects or alters any message can make a session fail, never make either side accept something. It never holds a key that opens a session.
+- The network path between the page and the page relay, and between the page relay and the engine, is untrusted.
 - The engine is trusted for what it shows and for its signed receipts, but it cannot approve anything: only the person's passkey signs, and Postgres checks that signature against the real pending item.
 - The portal page's code is trusted by the person, because the page is what builds what the person signs. This is the main accepted risk (section 7).
 - The agent (the software that proposes writes) is not trusted. Nothing in this channel gives it a signing power.
@@ -50,16 +50,16 @@ All cryptography is P-256 (ECDH and ECDSA), SHA-256, HMAC-SHA-256, HKDF-SHA-256 
 
 **Derivations** (HKDF-SHA-256 with input keying material `s`, an **empty** salt):
 
-- `linkToken` = HKDF(ikm `s`, salt empty, info `basalt-vault-link.1`, 16 bytes), base64url: 22 characters. The Vault's routing key for the link.
+- `linkToken` = HKDF(ikm `s`, salt empty, info `basalt-vault-link.1`, 16 bytes), base64url: 22 characters. The page relay's routing key for the link.
 - `psk` = HKDF(ikm `s`, salt empty, info `basalt-vault-psk.1`, 32 bytes). The session's pre-shared key.
 
-Neither reveals `s`, and neither gives the other. The page derives both from the fragment and never sends `s` or `psk` to the Vault: the page socket's path carries `linkToken` only. The secret itself travels only inside the encrypted session, in a request header, so the engine can check the request is for the session's own link. Pinned by `link-derivation.json`.
+Neither reveals `s`, and neither gives the other. The page derives both from the fragment and never sends `s` or `psk` to the page relay: the page socket's path carries `linkToken` only. The secret itself travels only inside the encrypted session, in a request header, so the engine can check the request is for the session's own link. Pinned by `link-derivation.json`.
 
 **Signing contexts.** The engine's signing key signs only the inputs below. Each input starts with its own context line (ending in a newline), so no signature made for one purpose verifies as another. A new context is a protocol change.
 
 | Context line | Over |
 |---|---|
-| `basalt-vault-engine.1\n` | The Vault's challenge and the engine's Vault host (socket authentication, section 5) |
+| `basalt-vault-engine.1\n` | The page relay's challenge and the engine's page relay host (socket authentication, section 5) |
 | `basalt-vault-session-sig.1\n` | The handshake hash `h` after the `e, ee` tokens of message 2 (section 3) |
 | `basalt-receipt.1\n` | A receipt's payload bytes (section 6) |
 | `basalt-engine-box-key.1\n` | The engine id and the box key's public key |
@@ -172,23 +172,23 @@ Every failure from step 3 to step 5 closes with `LINK_REFUSED`, alike, so a prob
 
 **Engine identity is not pinned on the relay.** The link carries no engine id and the page keeps nothing between sessions, so the page accepts whatever key a holder of the link's `psk` signs with. The person's check is to compare the fingerprint the page shows with the one the engine's status shows. See section 7.
 
-**Close codes** (WebSocket close codes, with the name as the close reason; registry [`close-codes.json`](../../api/mcp/vault/close-codes.json)). A code that arrives from the Vault only decides what the page shows; nothing else trusts it.
+**Close codes** (WebSocket close codes, with the name as the close reason; registry [`close-codes.json`](../../api/mcp/vault/close-codes.json)). A code that arrives from the page relay only decides what the page shows; nothing else trusts it.
 
 | Code | Name | Sent by | When |
 |---|---|---|---|
-| 4000 | `PROTOCOL` | page, engine, Vault | A message out of place or malformed |
-| 4001 | `UNSUPPORTED_VERSION` | page, engine, Vault | A version byte or `AUTH` version other than 1 |
-| 4002 | `AUTH_FAILED` | Vault | Engine socket: bad key header, or bad or late `AUTH` |
-| 4003 | `REPLACED` | Vault | Engine socket: a newer authenticated socket for the same id |
-| 4004 | `LINK_UNKNOWN` | Vault | No engine registered the token, it expired, or it was unregistered |
-| 4005 | `ENGINE_OFFLINE` | Vault | The token's engine has no socket |
+| 4000 | `PROTOCOL` | page, engine, page relay | A message out of place or malformed |
+| 4001 | `UNSUPPORTED_VERSION` | page, engine, page relay | A version byte or `AUTH` version other than 1 |
+| 4002 | `AUTH_FAILED` | page relay | Engine socket: bad key header, or bad or late `AUTH` |
+| 4003 | `REPLACED` | page relay | Engine socket: a newer authenticated socket for the same id |
+| 4004 | `LINK_UNKNOWN` | page relay | No engine registered the token, it expired, or it was unregistered |
+| 4005 | `ENGINE_OFFLINE` | page relay | The token's engine has no socket |
 | 4006 | `LINK_REFUSED` | engine | Message 1 refused, or a link revoked or expired mid-session |
 | 4007 | `HANDSHAKE_FAILED` | page | Message 2 refused |
 | 4008 | `FRAME_INVALID` | page, engine | A frame that does not decrypt with the next counter, or has non-canonical padding |
-| 4009 | `TOO_LARGE` | page, engine, Vault | A message over its limit |
-| 4010 | `RATE_LIMITED` | engine, Vault | Too many handshakes, requests or connections |
-| 4011 | `SESSION_LIMIT` | engine, Vault | Too many open sessions for the link or the engine |
-| 4012 | `TIMEOUT` | page, engine, Vault | Handshake over 10 s, idle 5 minutes, or 30 minutes lifetime or link expiry |
+| 4009 | `TOO_LARGE` | page, engine, page relay | A message over its limit |
+| 4010 | `RATE_LIMITED` | engine, page relay | Too many handshakes, requests or connections |
+| 4011 | `SESSION_LIMIT` | engine, page relay | Too many open sessions for the link or the engine |
+| 4012 | `TIMEOUT` | page, engine, page relay | Handshake over 10 s, idle 5 minutes, or 30 minutes lifetime or link expiry |
 | 4013 | `ENGINE_REVOKED` | engine | Not sent: the engine does not act on a revocation (section 8). Kept so a page that gets it shows the engine offline |
 | 4014 | `ENGINE_SHUTDOWN` | engine | The engine is stopping |
 
@@ -267,48 +267,48 @@ session-id-bytes = 16
 
 Evidence: [contract, Frames](../../contract/vault-channel.md#frames), [Limits](../../contract/vault-channel.md#limits), `frame.json`.
 
-## 5. The Vault's interface, and what it sees
+## 5. The page relay's interface, and what it sees
 
 **The engine's socket.** `wss://relay.basaltvault.app/v1/engines/<engineId>`, compiled into the binary.
 
-1. The engine opens it with the header `basalt-engine-key: <signing key SPKI, base64url>`. The Vault refuses (`AUTH_FAILED`) a key that is not a valid P-256 SPKI or does not hash to the path's `engineId`.
-2. The Vault sends `CHALLENGE` with 32 random bytes: fresh per socket, single use, valid for `CHALLENGE_TTL` ([`limits.json`](../../api/mcp/vault/limits.json)).
-3. The engine answers `AUTH` with `version` 1 and `sig` over `basalt-vault-engine.1\n` + the challenge (as sent, base64url text) + `\n` + the host, where the host is the engine's own Vault host, never one the Vault names. A bad or late answer: `AUTH_FAILED`.
-4. The Vault sends `READY`. One live socket per engine id: a newer authenticated socket replaces the older, which is closed with `REPLACED`. After every `READY` the engine registers every live link again.
+1. The engine opens it with the header `basalt-engine-key: <signing key SPKI, base64url>`. The page relay refuses (`AUTH_FAILED`) a key that is not a valid P-256 SPKI or does not hash to the path's `engineId`.
+2. The page relay sends `CHALLENGE` with 32 random bytes: fresh per socket, single use, valid for `CHALLENGE_TTL` ([`limits.json`](../../api/mcp/vault/limits.json)).
+3. The engine answers `AUTH` with `version` 1 and `sig` over `basalt-vault-engine.1\n` + the challenge (as sent, base64url text) + `\n` + the host, where the host is the engine's own page relay host, never one the page relay names. A bad or late answer: `AUTH_FAILED`.
+4. The page relay sends `READY`. One live socket per engine id: a newer authenticated socket replaces the older, which is closed with `REPLACED`. After every `READY` the engine registers every live link again.
 
 Control messages are text WebSocket messages of at most `MAX_CONTROL` ([`limits.json`](../../api/mcp/vault/limits.json)), JSON ([schema](../../api/mcp/vault/control-message.schema.json)). Session bytes are binary `ROUTE` messages: `0x01` `||` `0x10` `||` `sid` (16 bytes) `||` the page's message exactly as received, or the engine's message for the page.
 
 | Message | Direction | Fields | Meaning |
 |---|---|---|---|
-| `REGISTER_LINK` | engine to Vault | `ref`, `linkToken`, `expiresAt` | Route page sockets for this token to me until `expiresAt` (at most 24 hours and 5 minutes ahead) |
-| `UNREGISTER_LINK` | engine to Vault | `ref`, `linkToken` | Stop routing it, and close its page sockets. Only the engine the token is bound to can |
-| `OK` | Vault to engine | `ref` | Request `ref` succeeded |
-| `ERROR` | Vault to engine | `ref`, `code` | `LINK_CONFLICT`, `LINK_LIMIT`, `INVALID_EXPIRY`, `UNKNOWN_SESSION`, `RATE_LIMITED`, `PROTOCOL` |
-| `SESSION_OPEN` | Vault to engine | `sid`, `linkToken` | A page connected for the token; its message 1 follows as a `ROUTE` |
-| `SESSION_CLOSE` | either way | `sid`, `code` | The session ended; the Vault closes the page's socket with the same code |
+| `REGISTER_LINK` | engine to page relay | `ref`, `linkToken`, `expiresAt` | Route page sockets for this token to me until `expiresAt` (at most 24 hours and 5 minutes ahead) |
+| `UNREGISTER_LINK` | engine to page relay | `ref`, `linkToken` | Stop routing it, and close its page sockets. Only the engine the token is bound to can |
+| `OK` | page relay to engine | `ref` | Request `ref` succeeded |
+| `ERROR` | page relay to engine | `ref`, `code` | `LINK_CONFLICT`, `LINK_LIMIT`, `INVALID_EXPIRY`, `UNKNOWN_SESSION`, `RATE_LIMITED`, `PROTOCOL` |
+| `SESSION_OPEN` | page relay to engine | `sid`, `linkToken` | A page connected for the token; its message 1 follows as a `ROUTE` |
+| `SESSION_CLOSE` | either way | `sid`, `code` | The session ended; the page relay closes the page's socket with the same code |
 
 **No control message is trusted.** A forged `SESSION_OPEN` costs one refused handshake; a forged `OK` gives a link the page cannot reach (the engine falls back to a long link); a forged `SESSION_CLOSE` or `ERROR` ends a session or a registration. None can open a session, read one or make the engine act on a request.
 
-**The page's socket.** `wss://relay.basaltvault.app/v1/links/<linkToken>`, opened by a portal page (the Vault refuses another `Origin`; a check against other sites' pages, not a security boundary). The Vault closes with `LINK_UNKNOWN` when no engine registered the token or it expired, and with `ENGINE_OFFLINE` when its engine has no socket. Otherwise it sends `SESSION_OPEN` to the engine and forwards every binary message both ways unchanged and in order. The page sends nothing but handshake message 1 and frames, and keeps no state between sessions.
+**The page's socket.** `wss://relay.basaltvault.app/v1/links/<linkToken>`, opened by a portal page (the page relay refuses another `Origin`; a check against other sites' pages, not a security boundary). The page relay closes with `LINK_UNKNOWN` when no engine registered the token or it expired, and with `ENGINE_OFFLINE` when its engine has no socket. Otherwise it sends `SESSION_OPEN` to the engine and forwards every binary message both ways unchanged and in order. The page sends nothing but handshake message 1 and frames, and keeps no state between sessions.
 
-**A token belongs to one engine.** The Vault binds each registered token to the engine id that registered it on an authenticated socket, and refuses (`LINK_CONFLICT`) a registration of a live token by any other engine id until the token expires or is unregistered. Known limit: if the Vault loses that binding, an engine that also holds the link secret could register the token first. The impact is that of the unpinned relay identity (section 7).
+**A token belongs to one engine.** The page relay binds each registered token to the engine id that registered it on an authenticated socket, and refuses (`LINK_CONFLICT`) a registration of a live token by any other engine id until the token expires or is unregistered. Known limit: if the page relay loses that binding, an engine that also holds the link secret could register the token first. The impact is that of the unpinned relay identity (section 7).
 
-**What the Vault sees (metadata only).**
+**What the page relay sees (metadata only).**
 
 - Engine ids and their public keys; when each engine is connected, and from which network address.
 - Link tokens: when they are registered, used and unregistered, and their expiry.
 - Page network addresses and user agents.
 - How many sessions and frames there are, their padded sizes, their timing, and close codes.
 
-Padding hides one frame's exact size, not these: how many frames a message took (a large response shows as many full frames), which way each went, and the rhythm of a session. From them the Vault can usually tell that a page read an item and then posted a signature: that an approval or revert was probably signed, and when, though not which item, rows or result.
+Padding hides one frame's exact size, not these: how many frames a message took (a large response shows as many full frames), which way each went, and the rhythm of a session. From them the page relay can usually tell that a page read an item and then posted a signature: that an approval or revert was probably signed, and when, though not which item, rows or result.
 
 What the relay stores to run: which engine registered each link token and its expiry; counters of public-key operations per engine and client (a hash of the client's network address, kept for at most a minute); and the times pages opened sessions on a link, to cap them. [relay-privacy.md](../relay-privacy.md) states this for people. This document does not specify the service's hosting, storage or operations, which are not part of the protocol.
 
-**What the Vault never sees.** Link secrets, `psk`s or session keys; item ids, rows, statements, headlines, signatures, receipts or results; any database credential; any private key.
+**What the page relay never sees.** Link secrets, `psk`s or session keys; item ids, rows, statements, headlines, signatures, receipts or results; any database credential; any private key.
 
-**What the Vault must do** (nothing in the engine or the page relies on these; each is about service and privacy, not about what gets accepted): forward session bytes unchanged and in order; keep sessions apart; route a token only to the engine that registered it first; drop tokens at their expiry; accept the sizes above; send fresh single-use challenges; never log session bytes.
+**What the page relay must do** (nothing in the engine or the page relies on these; each is about service and privacy, not about what gets accepted): forward session bytes unchanged and in order; keep sessions apart; route a token only to the engine that registered it first; drop tokens at their expiry; accept the sizes above; send fresh single-use challenges; never log session bytes.
 
-Evidence: [contract, The engine's socket](../../contract/vault-channel.md#the-engines-socket-to-the-vault), [What the Vault sees](../../contract/vault-channel.md#what-the-vault-sees).
+Evidence: [contract, The engine's socket](../../contract/vault-channel.md#the-engines-socket-to-the-page-relay), [What the page relay sees](../../contract/vault-channel.md#what-the-page-relay-sees).
 
 ## 6. Receipts
 

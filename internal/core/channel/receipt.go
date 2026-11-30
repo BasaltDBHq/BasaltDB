@@ -10,7 +10,7 @@ import (
 )
 
 // ReceiptPrefix starts every receipt token, basalt-receipt.1.<payload>.<sig>
-// (CONTRACT.md, Vault channel, Receipts).
+// (CONTRACT.md, Page relay channel, Receipts).
 const ReceiptPrefix = "basalt-receipt.1."
 
 // Receipt kinds and statuses (api/mcp/vault/receipt.schema.json).

@@ -47,7 +47,7 @@ If the guard is behind only by non-breaking migrations, nothing is degraded. `ru
 
 ## Checking by hand
 
-You read the setup through the agent: ask it to call `status`. The result says where the engine runs, whether it is reachable and its build, who operates it, the Vault state and engine id (see [vault.md](vault.md)), and, for the agent, whether the guard is current, whether a passkey is registered, and each problem with its next step. The agent's `status` names only its own database. There is no `basalt status` command.
+You read the setup through the agent: ask it to call `status`. The result says where the engine runs, whether it is reachable and its build, who operates it, the page relay state and engine id (see [vault.md](vault.md)), and, for the agent, whether the guard is current, whether a passkey is registered, and each problem with its next step. The agent's `status` names only its own database. There is no `basalt status` command.
 
 ## Updating the guard
 

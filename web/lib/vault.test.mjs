@@ -1,6 +1,6 @@
 // Runs with `node --test web/lib/*.test.mjs` (make web-check). The cases are
 // the shared Vault channel vectors the Go reference writes and runs too
-// (api/mcp/vault/testdata, CONTRACT.md, Vault channel, Test vectors). Every
+// (api/mcp/vault/testdata, CONTRACT.md, Page relay channel, Test vectors). Every
 // primitive here is WebCrypto, as the portal page will use it.
 import { test } from "node:test";
 import assert from "node:assert/strict";

@@ -1,18 +1,29 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://basaltvault.app/schemas/relay-grant.v1.json",
-  "title": "Database relay grant",
-  "description": "The payload of a database relay grant, basalt-db-relay-grant.1.<b64url(json)>.<sig> (CONTRACT.md, Database relay, The grant). Signed by the connect service; the relay checks the signature, the engine only reads the payload to compare it with the address it collected. Closed: an unknown key is refused. It holds no database name, user, password or email.",
+  "title": "Database relay grant claims",
+  "description": "The claims of a database relay grant: a JWT in compact JWS form whose header is {\"alg\":\"ES256\",\"typ\":\"basalt-db-relay-grant.v1+jwt\"} (CONTRACT.md, Database relay, The grant). Signed ES256 by the connect service; the relay checks the signature with alg pinned to ES256, the typ exactly and aud equal to its own host. The engine only reads the claims to compare them with the address it collected. Closed: an unknown claim is refused. It holds no database name, user, password or email.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["format", "relayHost", "accountId", "engineId", "host", "port", "issuedAt", "expiresAt", "grantId", "limits"],
+  "required": ["aud", "sub", "jti", "iat", "exp", "accountId", "protocol", "host", "port", "limits"],
   "properties": {
-    "format": { "const": 1 },
-    "relayHost": {
+    "aud": {
       "type": "string",
       "enum": ["db-relay-us.basaltvault.app", "db-relay-eu.basaltvault.app", "db-relay-sea.basaltvault.app"],
-      "description": "The relay the engine dials: the region nearest the database, chosen by the connect service when it signs the grant."
+      "description": "The relay host the engine dials: the region nearest the database, chosen by the connect service when it signs the grant. One string, not an array."
     },
+    "sub": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "description": "The engine id of the engine the grant is for (CONTRACT.md, Vault channel, Engine keys)."
+    },
+    "jti": {
+      "type": "string",
+      "format": "uuid",
+      "description": "The grant id. Keys the relay's daily byte counter and its revoke list."
+    },
+    "iat": { "type": "integer", "description": "Issued at: NumericDate, whole seconds." },
+    "exp": { "type": "integer", "description": "Expiry: NumericDate, whole seconds, 24 hours after iat." },
     "accountId": {
       "type": "string",
       "minLength": 1,
@@ -20,10 +31,10 @@
       "pattern": "^[A-Za-z0-9_-]+$",
       "description": "An opaque account id. Not an email address."
     },
-    "engineId": {
+    "protocol": {
       "type": "string",
-      "pattern": "^[A-Za-z0-9_-]{22}$",
-      "description": "The engine id of the engine the grant is for (CONTRACT.md, Vault channel, Engine keys)."
+      "enum": ["POSTGRES"],
+      "description": "The store's wire protocol. The relay picks its first-bytes check and its allowed ports from it (CONTRACT.md, Database relay, Limits)."
     },
     "host": {
       "type": "string",
@@ -34,14 +45,9 @@
     },
     "port": {
       "type": "integer",
-      "enum": [5432, 6543]
-    },
-    "issuedAt": { "type": "string", "format": "date-time", "description": "RFC 3339 UTC, whole seconds." },
-    "expiresAt": { "type": "string", "format": "date-time", "description": "RFC 3339 UTC, whole seconds: 24 hours after issuedAt." },
-    "grantId": {
-      "type": "string",
-      "format": "uuid",
-      "description": "Keys the relay's daily byte counter and its revoke list."
+      "minimum": 1,
+      "maximum": 65535,
+      "description": "The database port. Which ports a protocol may use is in the contract's Limits table, enforced by the relay and the connect service."
     },
     "limits": {
       "type": "object",

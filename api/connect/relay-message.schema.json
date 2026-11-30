@@ -12,7 +12,7 @@
       "properties": {
         "type": { "const": "GRANT" },
         "version": { "const": 1 },
-        "grant": { "type": "string", "pattern": "^basalt-db-relay-grant\\.1\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$", "description": "The grant token. Sensitive: it names the database host." }
+        "grant": { "type": "string", "pattern": "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$", "description": "The grant: a compact JWS, typ basalt-db-relay-grant.v1+jwt, alg ES256. Sensitive: it names the database host." }
       }
     },
     {

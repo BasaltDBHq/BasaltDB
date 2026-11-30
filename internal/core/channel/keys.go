@@ -39,6 +39,9 @@ const (
 	// itself from the bot's machine after a removal on the connect page
 	// (CONTRACT.md, Connect, The removal hand-off).
 	ContextConnectRemoved SigningContext = "basalt-connect-removed.1\n"
+	// ContextDBRelayAuth signs the engine's answer to the database relay's
+	// challenge (CONTRACT.md, Database relay, The socket).
+	ContextDBRelayAuth SigningContext = "basalt-db-relay-auth.1\n"
 )
 
 // ConnectAudience is the connect service's host, the audience every
@@ -71,9 +74,17 @@ func ConnectRemovedBody(setupID, fingerprint, at, result, reason string) []byte 
 	return []byte(string(ConnectCollectBody(setupID, fingerprint, at)) + "\n" + result + "\n" + reason)
 }
 
+// DBRelayAuthBody is what follows the basalt-db-relay-auth.1 line: the
+// challenge as the relay sent it (base64url), the grant's grantId and the
+// relay host the engine dialed, one per line, with nothing after the host.
+func DBRelayAuthBody(challenge, grantID, relayHost string) []byte {
+	return []byte(challenge + "\n" + grantID + "\n" + relayHost)
+}
+
 func (c SigningContext) valid() bool {
 	switch c {
-	case ContextVaultAuth, ContextSession, ContextReceipt, ContextBoxKey, ContextRotate, ContextConnectCollect, ContextConnectReach, ContextConnectRemoved:
+	case ContextVaultAuth, ContextSession, ContextReceipt, ContextBoxKey, ContextRotate, ContextConnectCollect, ContextConnectReach, ContextConnectRemoved,
+		ContextDBRelayAuth:
 		return true
 	default:
 		return false

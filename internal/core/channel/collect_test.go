@@ -81,3 +81,32 @@ func TestConnectRemovedBody(t *testing.T) {
 	require.NoError(t, err)
 	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectRemoved, body, collect), "a collect signature")
 }
+
+// The bytes the engine signs to answer the database relay's challenge
+// (CONTRACT.md, Database relay, The socket), as a fixed vector the relay
+// service checks its own verifier against: the context line, the challenge
+// (bytes 0 to 31, base64url), the grantId and the relay host, one per line,
+// with nothing after the host.
+func TestDBRelayAuthVector(t *testing.T) {
+	t.Parallel()
+	const (
+		challenge = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+		grantID   = "0193a1f7-8c52-7b8a-9c3a-9f0000000001"
+		relayHost = "db-relay-us.basaltvault.app"
+		want      = "626173616c742d64622d72656c61792d617574682e310a" +
+			"41414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380a" +
+			"30313933613166372d386335322d376238612d396333612d3966303030303030303030310a" +
+			"64622d72656c61792d75732e626173616c747661756c742e617070"
+	)
+	signed := append([]byte(ContextDBRelayAuth), DBRelayAuthBody(challenge, grantID, relayHost)...)
+	require.Equal(t, want, hex.EncodeToString(signed))
+
+	keys, err := GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	body := DBRelayAuthBody(challenge, grantID, relayHost)
+	sig, err := keys.Sign(ContextDBRelayAuth, body)
+	require.NoError(t, err)
+	require.NoError(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextDBRelayAuth, body, sig))
+	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextDBRelayAuth, DBRelayAuthBody(challenge, grantID, "db-relay-eu.basaltvault.app"), sig), "another relay")
+	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectCollect, body, sig), "another context")
+}

@@ -1,7 +1,10 @@
 // Package supabase knows the host names of Supabase's Postgres pooler.
 package supabase
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // poolerSuffixes are the host suffixes of Supabase's pooler (Supavisor):
 // its certificate names both *.pooler.supabase.com and
@@ -22,4 +25,15 @@ func PoolerHost(host string) bool {
 		}
 	}
 	return false
+}
+
+// directHost is the shape of a Supabase project's own database host,
+// db.<ref>.supabase.co, its ref twenty lowercase letters and digits.
+var directHost = regexp.MustCompile(`^db\.[a-z0-9]{20}\.supabase\.co$`)
+
+// DirectHost reports whether host is a Supabase project's own database
+// host, db.<ref>.supabase.co, in any case, with or without a trailing dot.
+// It offers channel binding (SCRAM-SHA-256-PLUS); the pooler does not.
+func DirectHost(host string) bool {
+	return directHost.MatchString(strings.TrimSuffix(strings.ToLower(host), "."))
 }

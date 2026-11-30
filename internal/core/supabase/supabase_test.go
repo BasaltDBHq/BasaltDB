@@ -25,3 +25,21 @@ func TestPoolerHost(t *testing.T) {
 		require.Equal(t, want, supabase.PoolerHost(host), host)
 	}
 }
+
+func TestDirectHost(t *testing.T) {
+	t.Parallel()
+	for host, want := range map[string]bool{
+		"db.abcdefghijklmnopqrst.supabase.co":      true,
+		"DB.ABCDEFGHIJKLMNOPQRST.Supabase.Co.":     true,
+		"db.abcdefghijklmnopqrs.supabase.co":       false,
+		"db.abcdefghijklmnopqrst.supabase.com":     false,
+		"x.db.abcdefghijklmnopqrst.supabase.co":    false,
+		"db.abcdefghijklmnopqrst.supabase.co.evil": false,
+		"abcdefghijklmnopqrst.supabase.co":         false,
+		"aws-0-eu-central-1.pooler.supabase.com":   false,
+		"db.abcdefghij-lmnopqrst.supabase.co":      false,
+		"":                                         false,
+	} {
+		require.Equal(t, want, supabase.DirectHost(host), host)
+	}
+}

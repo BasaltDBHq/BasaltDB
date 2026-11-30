@@ -1,0 +1,314 @@
+package pgdial
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strconv"
+	"sync/atomic"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/channel"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
+	"github.com/basaltdbhq/basaltdb/internal/core/supabase"
+	coretrust "github.com/basaltdbhq/basaltdb/internal/core/trustprofile"
+	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
+)
+
+// Relay is the database relay that carries the engine's connections to
+// the one database its grant names (CONTRACT.md, Database relay), with the
+// engine's signing key that answers the relay's challenge. The pool dials
+// through it only for that database's host and port; every other
+// connection is direct, as before.
+type Relay struct {
+	// Token is the grant as the connect service issued it
+	// (a compact JWS, typ basalt-db-relay-grant.v1+jwt). It names the database
+	// host: never log it.
+	Token  string
+	Signer channel.Signer
+	// grant is Token parsed (parsed).
+	grant relaygrant.Grant
+	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
+	// development and tests: a ws:// URL on a loopback address only.
+	url string
+}
+
+// parsed is r with its token read. A token that is not a grant refuses
+// every connection of the pool: the engine never guesses where it points.
+func (r *Relay) parsed() (*Relay, error) {
+	g, err := relaygrant.Parse(r.Token)
+	if err != nil {
+		return nil, fmt.Errorf("pgdial: %w", err)
+	}
+	p := *r
+	p.grant = g
+	return &p, nil
+}
+
+// relaySource is the relay every runtime pool reads on each new
+// connection; nil, or a source that returns nil, is no relay.
+var relaySource atomic.Pointer[func() *Relay]
+
+func currentRelay() *Relay {
+	if src := relaySource.Load(); src != nil {
+		return (*src)()
+	}
+	return nil
+}
+
+// Why a connection the grant names does not go through the relay. Each is
+// refused: the engine never connects directly instead, and never sends a
+// byte to the relay.
+var (
+	// ErrRelayNotVerifyFull: the connection does not use
+	// sslmode=verify-full, the only mode the relay path allows.
+	ErrRelayNotVerifyFull = errors.New("pgdial: the database relay carries only sslmode=verify-full connections")
+	// ErrRelayHost: no built-in trust profile covers the host, or the
+	// relay does not serve it.
+	ErrRelayHost = errors.New("pgdial: the database relay carries only hosts a built-in trust profile covers")
+	// ErrRelayMultiHost: the connection string names more than one host.
+	ErrRelayMultiHost = errors.New("pgdial: the database relay carries a connection to one host only")
+	// ErrRelayDirectTLS: the connection asks for sslnegotiation=direct;
+	// the relay expects Postgres's SSLRequest first.
+	ErrRelayDirectTLS = errors.New("pgdial: the database relay carries only sslnegotiation=postgres connections")
+	// ErrRelayGrantProtocol: the grant is for another protocol than
+	// POSTGRES, or for a port Postgres does not use through the relay.
+	ErrRelayGrantProtocol = errors.New("pgdial: the database relay grant is not for Postgres on port 5432 or 6543")
+	// ErrRelayEngine: the grant is for another engine.
+	ErrRelayEngine = errors.New("pgdial: the database relay grant is for another engine")
+)
+
+// relayConfig makes cfg, a connection to the grant's host and port, go
+// through r (CONTRACT.md, Database relay, The invariant): verify-full on
+// the database's own host name, the built-in profile's roots and nothing
+// else (not the system's, not a root the string names, not a pin), the
+// channel binding the profile's host shape calls for, and a dial hook in
+// place of pgx's own, so the dial goes to the relay and the TLS server
+// name stays the database host.
+func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
+	if r.grant.Protocol != relaygrant.ProtocolPostgres || !slices.Contains(relayPorts, r.grant.Port) {
+		return ErrRelayGrantProtocol
+	}
+	t := cfg.TLSConfig
+	for _, fb := range cfg.Fallbacks {
+		if fb.Host != cfg.Host || fb.Port != cfg.Port {
+			return ErrRelayMultiHost
+		}
+	}
+	if cfg.SSLNegotiation == "direct" {
+		return ErrRelayDirectTLS
+	}
+	if len(cfg.Fallbacks) > 0 || t == nil || t.InsecureSkipVerify || t.VerifyPeerCertificate != nil || t.ServerName != cfg.Host {
+		return ErrRelayNotVerifyFull
+	}
+	rt, ok := coretrust.Relay(cfg.Host, set)
+	if !ok {
+		return ErrRelayHost
+	}
+	binding, ok := relayBinding(rt.Profile, cfg.Host)
+	if !ok {
+		return ErrRelayHost
+	}
+	if r.Signer == nil || r.grant.EngineID != channel.EngineIDOf(r.Signer.PublicKeySPKI()) {
+		return ErrRelayEngine
+	}
+	t.RootCAs = rt.Roots
+	t.VerifyConnection = nil
+	cfg.ChannelBinding = binding
+	// The relay resolves the host; the bot's own resolver may answer every
+	// name with a fake address, and pgx would dial what it answers.
+	cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+	// pgx's CancelRequest dials through the same hook; the relay refuses
+	// it (PROTOCOL), since its first bytes are not an SSLRequest. The pool
+	// cancels by deadline, which closes the connection instead.
+	cfg.DialFunc = r.dial
+	return nil
+}
+
+// relayPorts are the ports the relay carries for protocol POSTGRES.
+var relayPorts = []int{5432, 6543}
+
+// The channel_binding values the relay path sets.
+const (
+	// bindingRequire: the host offers SCRAM-SHA-256-PLUS, and a login
+	// without it fails.
+	bindingRequire = "require"
+	// bindingDisable: the host does not offer it, and verify-full alone
+	// guards the connection.
+	bindingDisable = "disable"
+)
+
+// relayBinding is the channel_binding for host, covered by the built-in
+// profile named profile, and false when the relay does not carry host.
+// It is chosen from the host's shape, never probed through the relay. In
+// the first version that is Supabase alone: a project's own host
+// db.<ref>.supabase.co offers channel binding, its pooler does not.
+func relayBinding(profile, host string) (string, bool) {
+	if profile != "supabase" {
+		return "", false
+	}
+	switch {
+	case supabase.DirectHost(host):
+		return bindingRequire, true
+	case supabase.PoolerHost(host):
+		return bindingDisable, true
+	}
+	return "", false
+}
+
+// The relay's text messages (relay-message.schema.json).
+const (
+	msgGrant     = "GRANT"
+	msgChallenge = "CHALLENGE"
+	msgAuth      = "AUTH"
+	msgReady     = "READY"
+	// controlMax bounds a text message.
+	controlMax = 4 << 10
+	// challengeBytes is the relay's challenge, decoded.
+	challengeBytes = 32
+	// engineKeyHeader carries the engine's signing key on the upgrade.
+	engineKeyHeader = "basalt-engine-key"
+)
+
+// dial opens a socket to the relay for one Postgres connection and runs
+// the opening exchange (CONTRACT.md, Database relay, The socket): the
+// grant, the relay's challenge, the engine's signature, READY. The
+// returned conn carries the connection's raw bytes; pgx's own network and
+// address are not used.
+func (r *Relay) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	endpoint, dialed, err := r.endpoint()
+	if err != nil {
+		return nil, err
+	}
+	header := http.Header{}
+	header.Set(engineKeyHeader, base64.RawURLEncoding.EncodeToString(r.Signer.PublicKeySPKI()))
+	//nolint:bodyclose // websocket.Dial closes the response body itself.
+	ws, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: noRedirects, HTTPHeader: header})
+	if err != nil {
+		return nil, fmt.Errorf("pgdial: the database relay does not answer: %w", relayError(err))
+	}
+	ws.SetReadLimit(controlMax)
+	if err := r.open(ctx, ws, dialed); err != nil {
+		_ = ws.CloseNow()
+		return nil, err
+	}
+	return newRelayConn(ws, dialed), nil
+}
+
+// noRedirects fails the upgrade on a redirect: following one would send
+// the engine's key header, and then the grant that names the database
+// host, wherever the relay pointed.
+var noRedirects = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+// endpoint is the relay's URL and the host it names, the one the engine's
+// signature covers.
+func (r *Relay) endpoint() (endpoint, host string, err error) {
+	if r.url == "" {
+		if !slices.Contains(relaygrant.RelayHosts, r.grant.RelayHost) {
+			return "", "", errors.New("pgdial: the grant names a database relay this engine does not know")
+		}
+		return "wss://" + r.grant.RelayHost + "/v1/engines/" + r.grant.EngineID + "/database", r.grant.RelayHost, nil
+	}
+	u, err := url.Parse(r.url)
+	if err != nil || u.Scheme != "ws" || !loopback(u.Hostname()) {
+		return "", "", errors.New("pgdial: a database relay URL override must be ws:// on a loopback address")
+	}
+	return r.url, u.Hostname(), nil
+}
+
+func loopback(host string) bool {
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
+// open runs the exchange before READY. A message out of place, a field the
+// schema does not name or a malformed challenge ends it: nothing the relay
+// sends can name a root, a pin or a mode.
+func (r *Relay) open(ctx context.Context, ws *websocket.Conn, dialed string) error {
+	if err := writeJSON(ctx, ws, map[string]any{"type": msgGrant, "version": 1, "grant": r.Token}); err != nil {
+		return err
+	}
+	var ch struct {
+		Type      string `json:"type"`
+		Challenge string `json:"challenge"`
+	}
+	if err := readJSON(ctx, ws, &ch); err != nil {
+		return err
+	}
+	if ch.Type != msgChallenge || !challengePattern.MatchString(ch.Challenge) {
+		return errRelayProtocol
+	}
+	if raw, err := base64.RawURLEncoding.Strict().DecodeString(ch.Challenge); err != nil || len(raw) != challengeBytes {
+		return errRelayProtocol
+	}
+	sig, err := r.Signer.Sign(channel.ContextDBRelayAuth, channel.DBRelayAuthBody(ch.Challenge, r.grant.GrantID, dialed))
+	if err != nil {
+		return err
+	}
+	if err := writeJSON(ctx, ws, map[string]any{"type": msgAuth, "version": 1, "sig": base64.RawURLEncoding.EncodeToString(sig)}); err != nil {
+		return err
+	}
+	var ready struct {
+		Type string `json:"type"`
+	}
+	if err := readJSON(ctx, ws, &ready); err != nil {
+		return err
+	}
+	if ready.Type != msgReady {
+		return errRelayProtocol
+	}
+	return nil
+}
+
+// challengePattern is the challenge's form in relay-message.schema.json:
+// 32 bytes in base64url, nothing else, so no extra line is ever signed.
+var challengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+
+// errRelayProtocol is a relay message out of place or not in the
+// contract's form.
+var errRelayProtocol = errors.New("pgdial: the database relay sent a message out of place")
+
+// RelayClosedError is the relay closing the socket with one of its close
+// codes (CONTRACT.md, Database relay, Close codes). Only the code is kept:
+// the reason is the relay's text, and nothing reads it.
+type RelayClosedError struct {
+	Code int
+}
+
+// relayCloseNames are the relay's close codes.
+var relayCloseNames = map[int]string{
+	4100: "GRANT_EXPIRED",
+	4101: "GRANT_INVALID",
+	4102: "CONNECTION_LIMIT",
+	4103: "BYTE_LIMIT",
+	4104: "PROTOCOL",
+	4105: "DATABASE_UNREACHABLE",
+	4106: "RATE_LIMITED",
+}
+
+// Name is the close code's name, "" for a code the contract does not list.
+func (e *RelayClosedError) Name() string { return relayCloseNames[e.Code] }
+
+func (e *RelayClosedError) Error() string {
+	if n := e.Name(); n != "" {
+		return "the database relay closed the connection: " + n
+	}
+	return "the database relay closed the connection with code " + strconv.Itoa(e.Code)
+}
+
+// relayError is err with a close from the relay as a RelayClosedError, its
+// reason dropped.
+func relayError(err error) error {
+	if code := websocket.CloseStatus(err); code != -1 {
+		return &RelayClosedError{Code: int(code)}
+	}
+	return err
+}

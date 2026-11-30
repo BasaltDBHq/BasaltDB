@@ -1,4 +1,4 @@
-// The page's side of a link session (CONTRACT.md, Page relay channel: Link
+// The page's side of a link session (CONTRACT.md, Vault channel: Link
 // secrets in a session, Handshake, Frames, Limits): the portal page runs
 // Noise_NNpsk0_P256_AESGCM_SHA256 as the initiator over a WebSocket, then
 // speaks the pages API in padded, encrypted frames. Nothing here knows which

@@ -45,12 +45,11 @@ func (env agentEnv) agentRelay(agent string) pgdial.RelaySource {
 	if g == nil || env.keys == nil {
 		return nil
 	}
-	return relaySource(g, env.keys, env.cfg.RelayURL)
+	return relaySource(g, env.keys, env.cfg.RelayURL, env.reserves.of(agent))
 }
 
 // relaySource is the relay of g's agent for a new connection.
-func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string) pgdial.RelaySource {
-	reserve := reserveOf(g)
+func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserve *pgdial.Reserve) pgdial.RelaySource {
 	return func(ctx context.Context) *pgdial.Relay {
 		token := g.Token(ctx)
 		if token == "" {
@@ -75,12 +74,27 @@ func relayOutcome(err error) handoff.RelayOutcome {
 	return handoff.RelayOutcome{}
 }
 
-// reserves are the agents' spare relay connections, one per agent's grants.
-var reserves sync.Map // *handoff.RelayGrants -> *pgdial.Reserve
+// reserveSet is a run's spare relay connections, one per agent name.
+type reserveSet struct {
+	mu sync.Mutex
+	m  map[string]*pgdial.Reserve
+}
 
-// reserveOf is the one spare relay connection of g's agent, shared by every
-// source made for it.
-func reserveOf(g *handoff.RelayGrants) *pgdial.Reserve {
-	r, _ := reserves.LoadOrStore(g, pgdial.NewReserve())
-	return r.(*pgdial.Reserve) //nolint:errcheck,forcetypeassert // the map holds only Reserves
+// of is agent's spare relay connection, shared by every source made for it
+// in the run. A nil set gives each caller its own.
+func (s *reserveSet) of(agent string) *pgdial.Reserve {
+	if s == nil {
+		return pgdial.NewReserve()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m == nil {
+		s.m = map[string]*pgdial.Reserve{}
+	}
+	r, ok := s.m[agent]
+	if !ok {
+		r = pgdial.NewReserve()
+		s.m[agent] = r
+	}
+	return r
 }

@@ -413,10 +413,10 @@ func relayFor(ctx context.Context, host string, port int, relay RelaySource) (*R
 }
 
 // ApplyRelayPool fits cfg, a pool config from PoolConfig, to the relay
-// when relay's grant names cfg's host and port: one connection below the
-// grant's open-connection limit (the engine's single connections share the
-// one it leaves, see Reserve; a limit of 1 leaves the pool that one and no
-// single connection), and connections retired before the relay closes
+// when relay's grant names cfg's host and port: at most one connection
+// below the grant's open-connection limit (the engine's single connections
+// share the one it leaves, see Reserve; the pool never grows past the size
+// the caller set), and connections retired before the relay closes
 // them. It reports whether the pool is on the relay path; any other pool
 // (nil relay, no grant, another database) is left as it is.
 func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource) bool {
@@ -424,10 +424,8 @@ func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource)
 	if !ok {
 		return false
 	}
-	if n := int32(p.grant.Limits.OpenConnections); n > 1 && n < 1<<30 {
-		cfg.MaxConns = n - 1
-	} else if n == 1 {
-		cfg.MaxConns = 1
+	if n := int32(p.grant.Limits.OpenConnections) - 1; n >= 1 && n < cfg.MaxConns {
+		cfg.MaxConns = n
 	}
 	if cfg.MinConns > cfg.MaxConns {
 		cfg.MinConns = cfg.MaxConns
@@ -437,10 +435,6 @@ func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource)
 	cfg.MaxConnIdleTime = RelayConnIdleTime
 	return true
 }
-
-// ErrRelayNoSpareConnection: the grant allows one open connection and the
-// pool holds it, so the engine opens no single connection of its own.
-var ErrRelayNoSpareConnection = errors.New("pgdial: the database relay grant allows one connection, which the pool holds")
 
 // Reserve is one agent's spare relay connection: ConnectEngine's single
 // connections take it one at a time, waiting with their context, so the
@@ -452,11 +446,8 @@ func NewReserve() *Reserve { return &Reserve{slot: make(chan struct{}, 1)} }
 
 // wrap is dial that first takes the slot and gives it back when the
 // connection it opened closes, or when the dial fails.
-func (r *Reserve) wrap(dial pgconn.DialFunc, limit int) pgconn.DialFunc {
+func (r *Reserve) wrap(dial pgconn.DialFunc) pgconn.DialFunc {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if limit < 2 {
-			return nil, ErrRelayNoSpareConnection
-		}
 		select {
 		case r.slot <- struct{}{}:
 		case <-ctx.Done():

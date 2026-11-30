@@ -423,3 +423,36 @@ func TestRefusedDatabaseForgetsTheGrant(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, f.file.token)
 }
+
+// A renewal that changes the open-connection limit has the engine build the
+// agent anew, since its pool was sized for the old limit; one that keeps it
+// does not.
+func TestRenewalThatChangesTheLimitRebuildsTheAgent(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	for name, tc := range map[string]struct {
+		limit   int
+		rebuilt bool
+	}{"lowered": {2, true}, "raised": {5, true}, "same": {3, false}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var next string
+			f := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return next, nil })
+			c := relaygranttest.For(grantEngine, grantHost, grantPort)
+			c.Iat, c.Exp = issued.Add(12*time.Hour).Unix(), issued.Add(36*time.Hour).Unix()
+			c.Limits.OpenConnections = tc.limit
+			next = relaygranttest.Token(t, c)
+			called := make(chan struct{}, 1)
+			f.g.OnLimitChange(func() { called <- struct{}{} })
+			f.clock.add(12 * time.Hour)
+			f.g.Step(context.Background())
+			require.Equal(t, next, f.file.token)
+			select {
+			case <-called:
+				require.True(t, tc.rebuilt)
+			case <-time.After(200 * time.Millisecond):
+				require.False(t, tc.rebuilt)
+			}
+		})
+	}
+}

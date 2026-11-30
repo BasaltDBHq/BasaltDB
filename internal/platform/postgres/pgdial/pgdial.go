@@ -216,7 +216,7 @@ func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay
 		return nil, err
 	}
 	if rl != nil && rl.Reserve != nil {
-		cfg.DialFunc = rl.Reserve.wrap(cfg.DialFunc, rl.grant.Limits.OpenConnections)
+		cfg.DialFunc = rl.Reserve.wrap(cfg.DialFunc)
 	}
 	return pgx.ConnectConfig(ctx, cfg)
 }

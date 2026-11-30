@@ -825,8 +825,8 @@ func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
 	}
 	dsn := relayDSN(host, 5432, "sslmode=verify-full")
 
-	t.Run("the pool is one below the grant's limit, and the whole limit when it is 1", func(t *testing.T) {
-		for limit, want := range map[int]int{1: 1, 2: 1, 3: 2, 10: 9} {
+	t.Run("the pool is one below the grant's limit, and never above the caller's size", func(t *testing.T) {
+		for limit, want := range map[int]int{2: 1, 3: 2, 5: 4, 10: 4} {
 			cfg := pool(t, dsn)
 			require.True(t, ApplyRelayPool(context.Background(), cfg, source(token(limit, 5432))))
 			require.EqualValues(t, want, cfg.MaxConns)
@@ -870,7 +870,7 @@ func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
 func TestReserveKeepsSingleConnectionsToOneSlot(t *testing.T) {
 	t.Parallel()
 	var open, peak atomic.Int32
-	dial := func(context.Context, string, string) (net.Conn, error) { //nolint:unparam // a pgconn.DialFunc
+	dial := func(context.Context, string, string) (net.Conn, error) {
 		n := open.Add(1)
 		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
 		}
@@ -879,7 +879,7 @@ func TestReserveKeepsSingleConnectionsToOneSlot(t *testing.T) {
 		return &countedConn{Conn: a, open: &open}, nil
 	}
 	res := NewReserve()
-	wrapped := res.wrap(dial, 3)
+	wrapped := res.wrap(dial)
 	var wg sync.WaitGroup
 	for range 12 {
 		wg.Add(1)
@@ -907,16 +907,12 @@ func TestReserveKeepsSingleConnectionsToOneSlot(t *testing.T) {
 		require.NoError(t, c.Close())
 	})
 	t.Run("a failed dial gives the slot back", func(t *testing.T) {
-		bad := res.wrap(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("down") }, 3)
+		bad := res.wrap(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("down") })
 		_, err := bad(context.Background(), "tcp", "x")
 		require.Error(t, err)
 		c, err := wrapped(context.Background(), "tcp", "x")
 		require.NoError(t, err)
 		require.NoError(t, c.Close())
-	})
-	t.Run("a grant of one connection leaves none for a single connection", func(t *testing.T) {
-		_, err := res.wrap(dial, 1)(context.Background(), "tcp", "x")
-		require.ErrorIs(t, err, ErrRelayNoSpareConnection)
 	})
 }
 

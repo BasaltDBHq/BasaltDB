@@ -1,0 +1,139 @@
+## Database relay
+
+Planned. A bot's computer that reaches the web but not a database (its network answers every host with a fake address and carries only HTTPS) cannot run the engine's direct Postgres connection. For that case only, the engine sends the person's Postgres connection through the **database relay**, a hosted service. The relay carries bytes and cannot read or change them: the engine's TLS session to the database runs inside the tunnel, end to end, with a verified certificate. This section is everything the engine sends to the relay and checks about it. The relay's internals (hosting, storage, the numbers it applies beyond the limits below) are not part of the contract, and neither is how the connect service signs a grant.
+
+The relay is a feature of the paid BasaltVault service and needs an account. It is not the [Vault channel](vault-channel.md#vault-channel): that one pairs a portal page with the engine, this one carries the engine's database connection. They share the engine's signing key and nothing else.
+
+### When the engine uses the relay
+
+Only when all of these hold; otherwise the engine connects directly, as before, and ignores any grant.
+
+- **The setup code says so.** `basalt init --remote` adds `"network": "WEB_ONLY"` to a connect-only code when its own check finds a web-only network ([The reach reason `WEB_ONLY_NETWORK`](setup.md#web-only-networks)). The code's fingerprint covers it.
+- **The person approved it.** For such a code the connect page asks the person to sign in, and shows the [disclosure](#the-disclosure) inside the one approval. The connect service then returns a grant with the address ([`CollectAddress`](connect.md#the-address-hand-off)). Without a grant the engine never uses the relay, whatever the network does.
+- **The engine repeats its network check** when it collects. When the network is no longer web-only it connects directly and ignores the grant.
+- **The host is one a built-in trust profile covers** ([Trust profiles](trust.md#trust-profiles)): in the first version, Supabase's pooler and its direct host (`db.<ref>.supabase.co`). Any other host is not sent through the relay: the engine reports the problem `ADDRESS_INVALID`.
+
+The relay is never used for the CLI's own database commands, and nothing goes through it before the person approves.
+
+### The invariant
+
+The relay is acceptable only because it cannot read or change what it carries. The engine enforces this itself, whatever the relay, the grant or the connect service say:
+
+1. **`sslmode=verify-full`, always.** A setup whose connection would use a lower mode never uses the relay (the engine reports a problem instead), including one the page offered below `verify-full`.
+2. **Roots come only from the engine:** the compiled-in trust profile for the host, never the system roots, and never a pin read through the relay or anything the relay, the connect service or the Vault delivers. A relay setup has no pin.
+3. **The TLS server name is the database host**, not the relay's. The engine dials the relay through the connection's dial hook and keeps the database host in its connection settings.
+4. **Channel binding where the host offers it**, chosen from the built-in profile and never probed through the relay: `channel_binding=require` for a direct host (`db.<ref>.supabase.co`), with no fallback, and `channel_binding=disable` for a pooler host, which does not offer it and relies on `verify-full`.
+5. **The grant must match the address.** The engine refuses a grant whose host or port differs from the address it collected (the host in canonical form: lowercase, as the shape rules of [The engine and a connect-only code](setup.md#the-engine-and-a-connect-only-code) read it), and a grant whose `engineId` is not its own.
+
+A relay that tampered, or forwarded to another server, fails the certificate check or the login. A relay that answers `N` to the SSLRequest gets no startup message: the engine refuses to continue in plain text.
+
+| Party | Trusted for | Never trusted for |
+|---|---|---|
+| Engine | Everything: it is the person's software | |
+| Connect service | Who may use the relay, and the grant's limits | Confidentiality: it cannot make the engine trust a root, a pin or a lower `sslmode` |
+| Database relay | Availability | Confidentiality and integrity |
+
+### The socket
+
+`wss://<relayHost>/v1/engines/<engineId>/database`, one WebSocket per Postgres connection. `<relayHost>` is the grant's `relayHost`, and the engine dials it only when it is one of the hosts compiled into the binary (`db-relay-us.basaltvault.app`, `db-relay-eu.basaltvault.app`, `db-relay-sea.basaltvault.app`); the engine refuses a grant that names any other host. `relayUrl` in `engine.json` overrides the whole URL for development and tests only, with a `ws://` URL on a loopback address (as `vaultUrl` does, [Configuration and status](vault-channel.md#configuration-and-status)); anything else is refused when the config is loaded. The connect service picks the region when it signs the grant, so the engine never picks one: it dials the grant's host.
+
+1. **Open**, with the header `basalt-engine-key: <signing key SPKI, base64url>`. The relay refuses (`GRANT_INVALID`) a key that is not a valid P-256 SPKI or does not hash to the path's `engineId`.
+2. **`GRANT`** (engine to relay, the first message, never in the URL, so request logs cannot hold it): `{ "type": "GRANT", "version": 1, "grant": "<the grant token>" }`.
+3. **`CHALLENGE`** (relay to engine): `{ "type": "CHALLENGE", "challenge": "<32 random bytes, base64url>" }`. Chosen by the relay, fresh and single use per socket, valid for 10 seconds.
+4. **`AUTH`** (engine to relay): `{ "type": "AUTH", "version": 1, "sig": "<signature>" }`, ECDSA P-256 by the engine's signing key ([Primitives and encodings](vault-channel.md#primitives-and-encodings)) over `basalt-db-relay-auth.1\n` + the challenge as sent (base64url) + `\n` + the grant's `grantId` + `\n` + the relay host the engine dialed, with nothing after it. The host is the one the engine dialed, so a grant seen in transit, or a signature made for another relay, cannot be replayed.
+5. **Checks** at the relay, in this order: the grant's signature, its `engineId` against the signing key, its expiry (5 minutes of skew either side), that the grant names this relay host, the `AUTH` signature, the grant's revocation and its limits. Any failure closes the socket with the code in [Close codes](#close-codes).
+6. **`READY`** (relay to engine): `{ "type": "READY" }`. From here, every message is a binary message carrying raw bytes of the Postgres connection, exactly as the TCP stream has them, with no framing of our own, in both directions. The first bytes the engine sends are Postgres's 8-byte SSLRequest; the relay answers as the database does.
+
+The text messages are JSON per [`relay-message.schema.json`](../api/connect/relay-message.schema.json), at most 4 KiB. The relay then resolves the database host itself, checks every address against the refused ranges ([Limits](#limits)), dials the checked address on the granted port, and checks the first bytes: the SSLRequest, then a TLS ClientHello whose SNI equals the granted host. Anything else is closed `PROTOCOL`. Backpressure is TCP's, on both legs.
+
+A WebSocket ping every 30 seconds from the relay, and 2 missed pongs close the socket: a bot's computer that was paused never sends a close, and its connections stop counting against the grant's open-connection limit within about a minute. A ping does not count as activity for the idle timeout.
+
+### The grant
+
+`basalt-db-relay-grant.1.<payload>.<sig>`, one string, a token in the form of a [receipt](vault-channel.md#receipts):
+
+- `payload`: base64url without padding of UTF-8 JSON per [`relay-grant.schema.json`](../api/connect/relay-grant.schema.json): `format` (1), `relayHost`, `accountId` (opaque), `engineId`, `host` (lowercase), `port`, `issuedAt`, `expiresAt` (RFC 3339 UTC, whole seconds), `grantId` and `limits` (`openConnections`, `dailyBytes`). It holds no database name, user, password or email.
+- `sig`: ECDSA P-256 by a key of the connect service, 64 bytes `r ‖ s` in base64url, over `basalt-db-relay-grant.1\n` followed by the payload's decoded bytes. The relay holds only the public key. **The engine does not check this signature**, and nothing relies on it: it only reads the payload to compare it with what it collected (invariant 5) and to know the expiry and limits. A forged grant is refused by the relay, and a grant with the right fields is useless without the engine's key.
+- **Issued** only by the connect page approval that showed the disclosure, and returned in `CollectAddressResponse.relayGrant` ([The address hand-off](connect.md#the-address-hand-off)), beside the address. The engine keeps it in `<stateDir>/relay-grant.json` (`0600`, atomically written, as the key file is), and never logs it: it names the database host.
+- **Lifetime: 24 hours,** renewed about every 12 hours. The engine sends the connect service its current grant with a fresh signature of its engine key, and receives a new grant when the account still allows the database (not revoked, within its plan). The person sees nothing. When no grant is issued the old one runs out, the relay closes `GRANT_EXPIRED`, and the engine reports why ([Failures](#failures)). Renewal accepts a grant that expired up to 7 days ago with a fresh signature; older than that, the person approves again on the connect page. The engine keeps its grant and retries with backoff when the connect service is down.
+- **Open connections** keep their grant until their own 30-minute lifetime ends; new ones use the new grant. The relay closes a connection at its grant's expiry only when renewal failed.
+- **Revoke and plan changes** reach the relay as events within seconds. The 24-hour expiry is the backstop.
+
+### Limits
+
+The limits travel in the grant; the relay enforces them with counters in memory. The engine never raises its own.
+
+| Limit | Value |
+|---|---|
+| Ports | 5432 and 6543 only |
+| Open connections per grant | `limits.openConnections` (3 on the free plan). The engine's pool size on the relay path is this number |
+| Connection lifetime | 30 minutes. The engine's pool rotates connections before it |
+| Idle timeout | 10 minutes with no bytes in either direction. The engine's pool closes a connection idle for 5 minutes, and its statement timeout on the relay path is below 10 minutes |
+| Bytes per day, per account | `limits.dailyBytes` (1 GB on the free plan), counted per UTC day, in memory: a relay restart resets it |
+| Attempts and failed dials | A per-account rate, so one account cannot probe or flood a host |
+| Refused addresses | The ranges the engine refuses ([Where the runner connects](connect.md#where-the-runner-connects)), and the relay's own cloud's internal and metadata ranges |
+
+One database belongs to exactly one region, so a grant's limits stay inside one relay.
+
+### Close codes
+
+WebSocket close codes with the name as the close reason, sent by the relay. They are outside the [Vault channel's](vault-channel.md#close-codes) registry. A code only decides what the engine tells the person; nothing else trusts it.
+
+| Code | Name | When | What the engine tells the person |
+|---|---|---|---|
+| 4100 | `GRANT_EXPIRED` | The grant ran out or was revoked, and renewal failed | Why renewal failed: revoked, the plan, the account deleted, or the connect service unreachable |
+| 4101 | `GRANT_INVALID` | A bad signature, another engine, a wrong host or port, a bad key header | An internal error; set up again |
+| 4102 | `CONNECTION_LIMIT` | Open connections at the grant's limit | Nothing: the pool is sized to the limit, so this means a bug |
+| 4103 | `BYTE_LIMIT` | The daily byte cap is reached | The cap and when it resets |
+| 4104 | `PROTOCOL` | A message out of place, or first bytes that are not an SSLRequest and a ClientHello for the granted host | An internal error |
+| 4105 | `DATABASE_UNREACHABLE` | The relay's dial failed before TLS | A possible ban after a wrong password, with the address the relay used and that a ban clears in 30 minutes; or the database is down |
+| 4106 | `RATE_LIMITED` | Too many attempts or failed dials | Wait and retry |
+
+A connection that reaches its lifetime or idle timeout is closed with 1000.
+
+### Failures
+
+- **The relay is down or redeploying.** Reads and writes stop; a transaction in progress fails and is not applied. The engine retries with backoff (1 to 60 seconds), `status` shows the relay as unreachable (`relay.state` `UNREACHABLE` and the problem `DATABASE_UNREACHABLE`, whose message says the relay does not answer) and the engine does not fall back to a direct connection, which cannot work on this network.
+- **The grant is refused or cannot be renewed**, or a cap is reached: the problem `DATABASE_UNREACHABLE` with `relay.state` `UNREACHABLE`, whose message says which and what the person does: revoked in the account, the plan allows fewer databases, the account was deleted, or the cap and when it resets. For a revoked grant or a deleted account, a new `basalt init` link approves it again.
+- **Close code `DATABASE_UNREACHABLE`.** The engine reports the problem `DATABASE_UNREACHABLE`, whose message names the likely cause and the address the relay used (so the person can lift a ban or allow it). The Supabase ban clears in 30 minutes or at once from the project's settings.
+
+### Probing and the first login
+
+The relay cannot tell a failed login from a good one, because the login happens inside TLS, and some hosts ban an address after two wrong passwords. So on the relay path:
+
+- the reach probe is **only the TLS handshake and the certificate check**, with no login ([The engine and a connect-only code](setup.md#the-engine-and-a-connect-only-code));
+- the first real login uses the agent role's password, and only after the person confirmed the database;
+- the first login is **one connection, alone**: the pool opens its others after it succeeds, so parallel wrong-password logins cannot happen;
+- a password failure through the relay (SQLSTATE `28P01`) stops the engine: no retry and no pool reconnect, and `status` reports `CREDENTIAL_REJECTED`.
+
+### Through the pool
+
+Every connection the engine makes goes through one dial hook. On the relay path a pooled connection idle for more than 30 seconds is checked before it is handed out and discarded when the check fails, since a bot's computer is paused while idle and every relay connection is dead when it resumes. A read that fails with a connection error before any result arrives is retried once on a fresh connection; a write is never retried. On resume, when the grant is past half its life, the engine renews it before dialing.
+
+### What the relay sees
+
+**Sees:** the bot computer's IP address; the engine id; the database host, port and resolved address; when each connection opens and how long it lasts; byte counts, packet sizes and timing; the cleartext part of the TLS handshake (the server name, the server's certificate).
+
+**Never sees:** the password, the database user or name, statements or rows. The Postgres startup message is sent after TLS.
+
+**Keeps:** usage totals per account and grant (connections, connection time, bytes in and out) and a count of refusals and limit hits, for billing, limits and abuse; no database host, address or per-connection figure. Its log has an event name, the engine id and a close code.
+
+### The disclosure
+
+Shown on the connect page inside the approval, only for a `WEB_ONLY` code, and part of the approval the person already gives:
+
+> This bot's computer can't reach databases directly. Its encrypted connection to `<host>` will pass through BasaltVault's database relay. We can't read it, and any change would be detected and refused; we can see that the connection exists, when, and how much data.
+
+The data stays in the person's database; what changes is that its encrypted transit passes through the relay. A person who allows the relay's address in their database's network settings lets every relay user pass that check: the password still guards the database.
+
+### Tests the relay path must pass
+
+Checked on every build, the way the [Vault's](vault-channel.md#what-the-vault-sees) hostile tests are:
+
+- a hostile relay with its own certificate for the database host, signed by a root the engine lacks: the engine refuses, and no byte after the ClientHello reaches the hostile side;
+- a hostile relay with a public-root certificate for another host, or one that forwards to another server with a valid certificate for its own name: refused on the host name;
+- a hostile relay that offers a root, a pin or a lower `sslmode` through any message or close reason: ignored;
+- a hostile relay that answers `N` to the SSLRequest: refused, and no startup message in plain text;
+- a setup below `verify-full`, a host no built-in profile covers, and a grant whose host or port differs from the collected address: the relay is never used;
+- the TLS server name is the database host when dialing through the dial hook, pinned by a test;
+- three connections and a wrong password: exactly one login reaches the database.

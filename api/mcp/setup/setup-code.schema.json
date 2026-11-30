@@ -24,7 +24,8 @@
         "build": { "$ref": "#/$defs/build" },
         "agent": { "$ref": "#/$defs/newAgent" },
         "expiresAt": { "$ref": "#/$defs/expiresAt" },
-        "engine": { "$ref": "#/$defs/engine" }
+        "engine": { "$ref": "#/$defs/engine" },
+        "network": { "$ref": "#/$defs/network" }
       }
     },
     "agentChange": {
@@ -43,7 +44,8 @@
         "agent": { "$ref": "#/$defs/changedAgent" },
         "expiresAt": { "$ref": "#/$defs/expiresAt" },
         "engine": { "$ref": "#/$defs/engine" },
-        "trustPin": { "$ref": "#/$defs/trustPin" }
+        "trustPin": { "$ref": "#/$defs/trustPin" },
+        "network": { "$ref": "#/$defs/network" }
       }
     },
     "upgrade": {
@@ -68,6 +70,10 @@
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
       "description": "CONTRACT.md, Pinning from the connect page: the SHA-256 (DER, lowercase hex) of the certificate the bot's engine has pinned for target's host, when it has a pin. A hint for the connect page, which says whether the certificate the database presents matches it. It adds no trust: the engine still checks its own reading. Only in a code with target."
+    },
+    "network": {
+      "const": "WEB_ONLY",
+      "description": "Planned (CONTRACT.md, Setup, Web-only networks). Only in a code without target: basalt init --remote found that the bot's machine reaches the web but not a database (its network answers every host with an address in 198.18.0.0/15), so the connect page asks the person to sign in and shows the database relay disclosure, and the engine may then use the relay (CONTRACT.md, Database relay). Absent otherwise. A network in a code with target is INVALID. The setup fingerprint covers it."
     },
     "engine": {
       "type": "object",

@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://basaltvault.app/schemas/relay-message.v1.json",
+  "title": "Database relay control message",
+  "description": "A text message on the engine's WebSocket to the database relay, before READY (CONTRACT.md, Database relay, The socket). After READY every message is binary and carries the Postgres connection's bytes unframed. At most 4 KiB.",
+  "oneOf": [
+    {
+      "title": "GRANT (engine to relay, first message)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "version", "grant"],
+      "properties": {
+        "type": { "const": "GRANT" },
+        "version": { "const": 1 },
+        "grant": { "type": "string", "pattern": "^basalt-db-relay-grant\\.1\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]{86}$", "description": "The grant token. Sensitive: it names the database host." }
+      }
+    },
+    {
+      "title": "CHALLENGE (relay to engine)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "challenge"],
+      "properties": {
+        "type": { "const": "CHALLENGE" },
+        "challenge": { "type": "string", "pattern": "^[A-Za-z0-9_-]{43}$", "description": "32 random bytes, base64url. Fresh and single use per socket, valid for 10 seconds." }
+      }
+    },
+    {
+      "title": "AUTH (engine to relay)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "version", "sig"],
+      "properties": {
+        "type": { "const": "AUTH" },
+        "version": { "const": 1 },
+        "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "ECDSA P-256 by the engine's signing key over basalt-db-relay-auth.1, the challenge, the grantId and the relay host dialed (CONTRACT.md, Database relay, The socket)." }
+      }
+    },
+    {
+      "title": "READY (relay to engine)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "READY" }
+      }
+    }
+  ]
+}

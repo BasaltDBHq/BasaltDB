@@ -32,7 +32,7 @@ func wireHandoff(o handoffOptions) handoffOptions {
 	if o.Prober.Errors == nil {
 		o.Prober.Errors = pgErrors{}
 	}
-	if o.Prober.Guard == nil {
+	if o.Prober.Guard == nil { // a caller that outlives reloads gives its own
 		o.Prober.Guard = handoff.NewProbeGuard()
 	}
 	if o.Prober.PinRoots == nil {

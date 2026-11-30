@@ -190,10 +190,13 @@ func pinnedOf(pin Pin) string {
 	return trustprofile.DERSHA256(pin.Top)
 }
 
-// passed reports whether the probe passed for key (probeKey) at ip within
-// reuseFor of now: only then does the SET_UP probe reuse it.
-func (v previewProbe) passed(key string, ip netip.Addr, now time.Time) bool {
-	return !v.at.IsZero() && v.reach.Reason == "" && v.key == key && v.ip == ip && now.Sub(v.at) <= reuseFor
+// passed reports whether the probe passed for key (probeKey) within
+// reuseFor of now: only then does the SET_UP probe reuse it. The address it
+// resolved to does not count: a host with several addresses can answer with
+// another one a moment later, and a second probe would be a second wrong
+// password to the same server.
+func (v previewProbe) passed(key string, now time.Time) bool {
+	return !v.at.IsZero() && v.reach.Reason == "" && v.key == key && now.Sub(v.at) <= reuseFor
 }
 
 // probeKey is what a probe of a held under trustRoot is for: a probe that
@@ -323,7 +326,7 @@ func (p *Pending) step(ctx context.Context) {
 	)
 	if err == nil {
 		p.mu.Lock()
-		reuse, v := p.preview.passed(probeKey(addr, got.TrustRoot), ip, p.o.Now()), p.preview
+		reuse, v := p.preview.passed(probeKey(addr, got.TrustRoot), p.o.Now()), p.preview
 		p.mu.Unlock()
 		switch {
 		case p.o.NoSetUpProbe && !reuse:
@@ -338,6 +341,7 @@ func (p *Pending) step(ctx context.Context) {
 		case reuse && v.pinned == pinnedOf(pin):
 			// The preview passed on the same trust: the same pin, or none.
 			probed = v.probed
+			probed.IP = ip
 		case p.o.NoSetUpProbe:
 			return
 		default:

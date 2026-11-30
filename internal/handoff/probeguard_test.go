@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
 )
 
@@ -93,8 +94,10 @@ func TestTwoProbesInARowSendOneWrongPassword(t *testing.T) {
 	require.Equal(t, first, second)
 	require.Equal(t, 1, s.checked)
 
-	// Another address is its own check.
-	_, err = p.ProbeAt(context.Background(), db, netip.MustParseAddr("203.0.113.8"), fixtureRole, Pin{})
+	// Another port is its own check.
+	other := db
+	other.Port = 6543
+	_, err = p.ProbeAt(context.Background(), other, probeIP, fixtureRole, Pin{})
 	require.NoError(t, err)
 	require.Equal(t, 2, s.checked)
 
@@ -118,4 +121,42 @@ func TestProbeThatSentNoPasswordIsNotRemembered(t *testing.T) {
 	}
 	require.Equal(t, 0, s.checked)
 	require.NotEmpty(t, s.dsns)
+}
+
+// A host that answers with another address on the next probe is the same
+// host to a ban: the second probe sends nothing. Two agents on one Supabase
+// project, which differ in database and role, send one wrong password in
+// all; another project on the same pooler is its own check.
+func TestGuardKeysOnHostAndProjectNotAddress(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	s := &loginServer{binding: errWrongPassword, plain: errWrongPassword}
+	p := newProber(s, NewProbeGuard(), &now)
+	probe := func(a setupcode.Address, ip, user string) {
+		t.Helper()
+		_, err := p.ProbeAt(context.Background(), a, netip.MustParseAddr(ip), user, Pin{})
+		require.NoError(t, err)
+	}
+	pooler := setupcode.Address{Host: "aws-0-eu-central-1.pooler.supabase.com", Port: 5432, Database: "postgres", SupabaseRef: "abcdefghijklmnopqrst"}
+	probe(pooler, "203.0.113.7", "bot_a.abcdefghijklmnopqrst")
+	probe(pooler, "203.0.113.9", "bot_a.abcdefghijklmnopqrst")
+	other := pooler
+	other.Database = "other"
+	probe(other, "203.0.113.10", "bot_b.abcdefghijklmnopqrst")
+	require.Equal(t, 1, s.checked)
+
+	another := pooler
+	another.SupabaseRef = "tsrqponmlkjihgfedcba"
+	probe(another, "203.0.113.7", "bot_a.tsrqponmlkjihgfedcba")
+	require.Equal(t, 2, s.checked)
+}
+
+// Expired entries are dropped when another probe is remembered.
+func TestGuardSweepsExpiredEntries(t *testing.T) {
+	t.Parallel()
+	g := NewProbeGuard()
+	now := time.Now()
+	g.remember("a", now, Probed{})
+	g.remember("b", now.Add(probeQuiet), Probed{})
+	require.Len(t, g.last, 1)
 }

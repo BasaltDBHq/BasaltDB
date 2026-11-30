@@ -48,3 +48,17 @@ func TestAgentFinisherReadsTheServerMessage(t *testing.T) {
 type noPassword struct{}
 
 func (noPassword) Set(string) {}
+
+// The connect probe always has a probe guard, and a guard the caller made
+// (one per process, kept across reloads) is the one it keeps.
+func TestWireHandoffKeepsTheProbeGuard(t *testing.T) {
+	t.Parallel()
+	require.NotNil(t, wireHandoff(handoffOptions{}).Prober.Guard)
+	guard := handoff.NewProbeGuard()
+	o := handoffOptions{}
+	o.Prober.Guard = guard
+	for range 2 { // a reload wires the same options again
+		o = wireHandoff(o)
+		require.Same(t, guard, o.Prober.Guard)
+	}
+}

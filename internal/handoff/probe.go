@@ -319,10 +319,10 @@ func (p Prober) Resolve(ctx context.Context, a setupcode.Address) (netip.Addr, e
 // A probe sends at most one wrong password to the server: some hosts ban an
 // address after two in a row (Supabase, for 30 minutes). A probe whose
 // first login the server refused is done, and with a Guard a second probe
-// of the same address within probeQuiet answers with the first one's
+// of the same host and project within probeQuiet answers with the first one's
 // result and sends none.
 func (p Prober) ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr, user string, pin Pin) (Probed, error) {
-	key := guardKey(a, ip, user, pin)
+	key := guardKey(a)
 	if probed, ok := p.Guard.recent(key, p.now()); ok {
 		return probed, nil
 	}

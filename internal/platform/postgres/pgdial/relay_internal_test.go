@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -276,7 +277,8 @@ func (f relayFixture) relay(t *testing.T, host string, port int, url string) *Re
 }
 
 func relayDSN(host string, port int, params string) string {
-	return "postgres://agent:secret@" + net.JoinHostPort(host, strconv.Itoa(port)) + "/postgres?" + params
+	u := url.URL{Scheme: "postgres", User: url.UserPassword("agent", "secret"), Host: net.JoinHostPort(host, strconv.Itoa(port)), Path: "/postgres", RawQuery: params}
+	return u.String()
 }
 
 // connect opens one pool connection to dsn with r and the fixture's trust.

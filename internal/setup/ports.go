@@ -420,6 +420,10 @@ type RemoteEnv interface {
 	// FetchChain reads the chain host:port presents with the TLS handshake
 	// alone; nil when the CLI reads none.
 	FetchChain() func(ctx context.Context, host string, port int) ([]*x509.Certificate, error)
+	// WebOnlyNetwork reports whether the machine's network is web-only: the
+	// relay's control name resolves into 198.18.0.0/15 and HTTPS to it
+	// works (CONTRACT.md, Setup, Web-only networks).
+	WebOnlyNetwork(ctx context.Context) bool
 	// TerminalText is s safe to print on a terminal.
 	TerminalText(s string) string
 	// MCPBinary is the basalt binary the agent's MCP command runs.

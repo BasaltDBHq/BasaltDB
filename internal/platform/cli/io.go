@@ -98,6 +98,10 @@ type IO struct {
 	// handshake alone, before a pin is offered (FetchChain outside tests;
 	// nil offers no pin).
 	FetchChain func(ctx context.Context, host string, port int) ([]*x509.Certificate, error)
+	// WebOnly reports whether this machine's network is web-only: it
+	// reaches the web but not a database (basalt init --remote marks a
+	// connect-only code with it). nil is false.
+	WebOnly func(ctx context.Context) bool
 }
 
 // Fail prints err and returns its exit code. An error can carry database

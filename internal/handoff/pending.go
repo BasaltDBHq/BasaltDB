@@ -71,6 +71,9 @@ type State struct {
 	Problem string
 	// Expired: the code expired before an address passed the probe.
 	Expired bool
+	// Relay: the engine reaches the database through the database relay
+	// (the remembered choice of Options.Path), which status reports.
+	Relay bool
 }
 
 // ErrNotWaiting is a confirm_database call for a setup or database that is
@@ -96,6 +99,9 @@ type Options struct {
 	// address is probed only by the engine, which asks the person next
 	// (a passed PREVIEW probe it may reuse still counts).
 	NoSetUpProbe bool
+	// Path chooses between the direct path and the relay at collect; nil is
+	// always direct.
+	Path *PathChooser
 }
 
 // Pending is one agent's connect-only setup on the engine: the collect,
@@ -208,6 +214,7 @@ func (p *Pending) State() State {
 	defer p.mu.Unlock()
 	st := p.st
 	st.Expired = st.Phase == PhaseWaiting && !p.o.Now().Before(p.expires)
+	st.Relay = p.o.Path.Relay()
 	if st.Database != nil {
 		d := *st.Database
 		st.Database = &d
@@ -305,6 +312,10 @@ func (p *Pending) step(ctx context.Context) {
 		return
 	}
 	addr := got.Address
+	// The relay only for a WEB_ONLY code with a grant, while this machine's
+	// own check still finds a web-only network; else the direct path, and
+	// the grant is ignored.
+	p.o.Path.Choose(ctx, addr.Host, setup.Network == setupcode.NetworkWebOnly, got.RelayGrant != "")
 	ip, err := p.o.Prober.Resolve(ctx, addr)
 	var (
 		probed Probed

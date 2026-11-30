@@ -555,3 +555,33 @@ func TestTrustPin(t *testing.T) {
 		require.Equal(t, setupcode.RefusalInvalid, refusalOf(t, err), name)
 	}
 }
+
+// network WEB_ONLY rides in a code without target only, and the fingerprint
+// covers it.
+func TestNetworkWebOnly(t *testing.T) {
+	t.Parallel()
+	connectOnly := validPayload(t)
+	connectOnly.Target = nil
+	connectOnly.Engine = &setupcode.Engine{PublicKey: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEUVw9brnjlrkE0_7Kf1T9zQzB6Ze_N13KUVrQpsO0A19FNr46UPMY-_mlR1kCoiFQK-8NV-CMU7LMClbxfZ-TVA"}
+	without := connectOnly.Fingerprint()
+	connectOnly.Network = setupcode.NetworkWebOnly
+	code, err := setupcode.Encode(connectOnly)
+	require.NoError(t, err)
+	got, err := setupcode.Decode(code)
+	require.NoError(t, err)
+	require.Equal(t, setupcode.NetworkWebOnly, got.Network)
+	require.NotEqual(t, without, got.Fingerprint(), "the fingerprint covers network")
+
+	for name, edit := range map[string]func(p *setupcode.Payload){
+		"a target": func(p *setupcode.Payload) {
+			p.Target = &setupcode.Target{Host: "db.example.com", Port: 5432, Database: "app"}
+		},
+		"another value": func(p *setupcode.Payload) { p.Network = "OFFLINE" },
+	} {
+		p := connectOnly
+		edit(&p)
+		_, err := setupcode.Encode(p)
+		require.Error(t, err, name)
+		require.Equal(t, setupcode.RefusalInvalid, refusalOf(t, err), name)
+	}
+}

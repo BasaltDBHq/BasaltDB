@@ -626,6 +626,9 @@ func (r *remoteInit) connectOnlyPayload(p Plan) (setupcode.Payload, error) {
 		return setupcode.Payload{}, err
 	}
 	out.Target, out.Engine = nil, key
+	if r.env.WebOnlyNetwork(r.ctx) {
+		out.Network = setupcode.NetworkWebOnly
+	}
 	return out, nil
 }
 

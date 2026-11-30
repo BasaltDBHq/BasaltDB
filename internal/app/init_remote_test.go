@@ -67,6 +67,8 @@ type remoteEnv struct {
 	login     func(context.Context, string) (cli.AgentConn, error)
 	probe     func(context.Context, string) error
 	noNetwork bool
+	// webOnly is the run's web-only check; nil is a normal network.
+	webOnly func(context.Context) bool
 	// prefix is the role prefix of a first code (cli.IO.RolePrefix).
 	prefix string
 }
@@ -104,6 +106,7 @@ func (e remoteEnv) io(stdout, stderr *bytes.Buffer) *cli.IO {
 	if e.noNetwork {
 		c.FetchChain = nil
 	}
+	c.WebOnly = e.webOnly
 	return c
 }
 

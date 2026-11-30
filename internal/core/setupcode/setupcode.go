@@ -102,7 +102,15 @@ type Payload struct {
 	// target, of kind AGENT or UPGRADE (setup-code.schema.json). Last in the
 	// schema's order.
 	TrustPin string `json:"trustPin,omitempty"`
+	// Network is NetworkWebOnly when basalt init --remote found that the
+	// bot's machine reaches the web but not a database (CONTRACT.md, Setup,
+	// Web-only networks), absent otherwise. Only in a code without target.
+	// The fingerprint covers it. Last in the schema's order.
+	Network string `json:"network,omitempty"`
 }
+
+// NetworkWebOnly is the Network of a code made on a web-only network.
+const NetworkWebOnly = "WEB_ONLY"
 
 // Engine is the engine part of a code: its signing key, which the person's
 // computer records in basalt_meta (version 33).

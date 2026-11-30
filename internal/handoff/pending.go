@@ -612,6 +612,12 @@ func (p *Pending) refuse(id string, db setupcode.Address) (Answer, error) {
 	if err := p.o.Files.RefuseSetup(id); err != nil {
 		return Answer{}, err
 	}
+	if p.o.Grants != nil {
+		// The relay grant names the refused database: it goes too.
+		if err := p.o.Grants.DropFor(db); err != nil {
+			p.o.Log.Warn("forget the database relay grant", "setupId", id, "err", err)
+		}
+	}
 	p.st.Phase, p.st.Database, p.st.Problem, p.probed, p.pin, p.preview = PhaseRefused, nil, "", Probed{}, Pin{}, previewProbe{}
 	p.st.Setup.AwaitingAddress, p.st.Setup.Refused = false, true
 	p.o.Log.Info("the person refused the collected database; its address and the agent's password are forgotten", "setupId", id)

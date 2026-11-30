@@ -44,8 +44,9 @@ type Relay struct {
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
 	url string
-	// openTimeout replaces relayOpenTimeout, for tests; zero is it.
-	openTimeout time.Duration
+	// openTimeout replaces relayOpenTimeout and connectTimeout
+	// relayConnectTimeout, for tests; zero is the default.
+	openTimeout, connectTimeout time.Duration
 }
 
 // NewRelay is the relay that carries the connections token grants,
@@ -159,6 +160,16 @@ func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 	// it (PROTOCOL), since its first bytes are not an SSLRequest. The pool
 	// cancels by deadline, which closes the connection instead.
 	cfg.DialFunc = r.dial
+	// Past READY the relay could still stall the SSLRequest, the
+	// handshake or the login; pgx bounds none of them unless the string
+	// sets connect_timeout, and a stalled connect would hold one of the
+	// grant's few connections.
+	if cfg.ConnectTimeout == 0 {
+		cfg.ConnectTimeout = relayConnectTimeout
+		if r.connectTimeout > 0 {
+			cfg.ConnectTimeout = r.connectTimeout
+		}
+	}
 	return nil
 }
 
@@ -225,6 +236,10 @@ func (r *Relay) dial(ctx context.Context, network, addr string) (net.Conn, error
 // names one, and a relay that accepts and then says nothing would hold
 // the pool's connect for good.
 const relayOpenTimeout = 15 * time.Second
+
+// relayConnectTimeout bounds a whole connect through the relay, opening,
+// TLS and login, when the connection string sets no connect_timeout.
+const relayConnectTimeout = 30 * time.Second
 
 func (r *Relay) dialOnce(ctx context.Context, _, _ string) (net.Conn, error) {
 	timeout := relayOpenTimeout

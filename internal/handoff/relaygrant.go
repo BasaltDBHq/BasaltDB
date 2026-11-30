@@ -444,7 +444,7 @@ func (v relayView) unreachable() string {
 	case v.last.Close == RelayCloseRateLimited:
 		return "the database relay refuses new connections for a while after too many attempts; the engine retries"
 	case v.last.Close != "":
-		return "the database relay refused the connection (" + v.last.Close + "), an internal error; setting the agent up again with basalt init fixes it"
+		return "the database relay refused the connection (" + v.last.Close + "), an internal error; setting the agent up again on a new link fixes it"
 	}
 	return "the database relay does not answer; the engine retries"
 }

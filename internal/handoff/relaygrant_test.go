@@ -400,3 +400,26 @@ func TestCollectStoresTheGrantOnlyOnTheRelayPath(t *testing.T) {
 	p.Step(context.Background())
 	require.Empty(t, f.file.token, "the direct path forgets the grant for this address")
 }
+
+// A NO to the collected database forgets its relay grant with its address.
+func TestRefusedDatabaseForgetsTheGrant(t *testing.T) {
+	t.Parallel()
+	c := &clock{now: fixtureMade.Add(time.Minute)}
+	f := newGrantsFixture(t, "", nil)
+	token := grantToken(t, c.Now())
+	s := fixtureSetup()
+	s.Network = setupcode.NetworkWebOnly
+	p, err := New(Options{
+		Agent: "lead_bot", Setup: s, Collector: &fakeCollector{addr: grantAddr, relayGrant: token}, Prober: &fakeProber{},
+		Files: &fakeFiles{setup: &s, secret: "the-real-password"}, Changed: func() {}, Log: slog.New(slog.DiscardHandler), Now: c.Now,
+		Path:   &PathChooser{Check: func(context.Context, string) bool { return true }, Now: c.Now},
+		Grants: f.g,
+	})
+	require.NoError(t, err)
+	p.Step(context.Background())
+	require.Equal(t, PhaseConfirm, p.State().Phase)
+	require.Equal(t, token, f.file.token)
+	_, err = p.Confirm(context.Background(), s.SetupID, grantAddr, false)
+	require.NoError(t, err)
+	require.Empty(t, f.file.token)
+}

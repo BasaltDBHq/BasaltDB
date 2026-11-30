@@ -787,3 +787,20 @@ func TestRelayCloseCodeIsObserved(t *testing.T) {
 	require.ErrorAs(t, observed, &closed)
 	require.Equal(t, "BYTE_LIMIT", closed.Name())
 }
+
+// A relay that answers READY and then never passes the database's answer
+// does not hold the connect either: the relay path bounds the whole
+// connect when the string sets no connect_timeout, whatever the caller's
+// context.
+func TestRelayConnectTimesOutAfterReady(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	stalled := func(c net.Conn, _ *seen) { _, _ = io.Copy(io.Discard, c) }
+	url, _ := fakeRelay(t, f.keys, honestOpening, stalled)
+	r := f.relay(t, relayPooler, 6543, url)
+	r.connectTimeout = 300 * time.Millisecond
+	start := time.Now()
+	_, err := connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r })
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 5*time.Second)
+}

@@ -7,11 +7,15 @@ import (
 	"time"
 )
 
-// RelayControlHost is the control name of the web-only check: the hostname
-// of the database relay (CONTRACT.md, Setup, Web-only networks). It cannot
-// be a database, so a network that answers it with a fake address answers
-// every name that way.
-const RelayControlHost = "db-relay.basaltvault.app"
+// RelayHosts are the database relay's regional hosts, the only ones the
+// engine dials (CONTRACT.md, Database relay, Connection).
+var RelayHosts = []string{"db-relay-us.basaltvault.app", "db-relay-eu.basaltvault.app", "db-relay-sea.basaltvault.app"}
+
+// RelayControlHost is the control name of the web-only check: the relay's
+// default region. It cannot be a database, so a network that answers it
+// with a fake address answers every name that way, and HTTPS to it goes
+// through the real proxy.
+const RelayControlHost = "db-relay-us.basaltvault.app"
 
 // fakeIPs is the range a web-only network answers every name with
 // (198.18.0.0/15, benchmarking).

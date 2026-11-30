@@ -32,6 +32,9 @@ func wireHandoff(o handoffOptions) handoffOptions {
 	if o.Prober.Errors == nil {
 		o.Prober.Errors = pgErrors{}
 	}
+	if o.Prober.Guard == nil {
+		o.Prober.Guard = handoff.NewProbeGuard()
+	}
 	if o.Prober.PinRoots == nil {
 		o.Prober.PinRoots = certroots.Store{}
 	}

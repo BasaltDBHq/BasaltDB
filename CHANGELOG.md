@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The engine's reach probe sends at most one wrong-password login to a database, and answers a repeat probe of the same address from the first one's result for 30 minutes. Before, a probe could send two wrong passwords in a row, which Supabase bans an address for.
+
 ### Added
 
 - `basalt init --remote` and the engine tell a web-only network (a bot computer that reaches the web but answers every name with an address in `198.18.0.0/15`, so no database is reachable) from a refused address. A connect-only setup code made there carries `network: WEB_ONLY`, covered by its fingerprint, and a preview probe on such a network reports the reach reason `WEB_ONLY_NETWORK` instead of `ADDRESS_REFUSED`.

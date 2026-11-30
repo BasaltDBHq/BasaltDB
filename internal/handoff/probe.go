@@ -163,6 +163,9 @@ type Prober struct {
 	// SQLState() string method), as the Postgres driver's does. It is
 	// required to probe a login; internal/app gives the Postgres adapter's.
 	Login func(ctx context.Context, dsn string, set *trustprofile.Set, ip string, dial func(ctx context.Context, network, addr string) (net.Conn, error), roots *x509.CertPool) error
+	// Guard keeps the probes of one address from sending wrong passwords
+	// back to back; nil never limits. internal/app gives the engine's own.
+	Guard *ProbeGuard
 	// Now is the clock certificates are checked at; nil is time.Now.
 	Now func() time.Time
 	// Errors reads the server's message of a refused login (Supabase's
@@ -305,18 +308,41 @@ func (p Prober) Resolve(ctx context.Context, a setupcode.Address) (netip.Addr, e
 	return ip, nil
 }
 
-// ProbeAt tries logins as user with a random password to ip, which Resolve
+// ProbeAt tries a login as user with a random password to ip, which Resolve
 // returned for a, the host name kept for TLS, with sslmode=verify-full:
-// first with channel_binding=require, then without. With a pin (Approve),
-// the certificate is verified against it as if it were written already. A
-// login refused for its password proves the server is reachable and its
-// certificate verifies; otherwise a *ReachError says why none did.
+// first with channel_binding=require, then, only when that login never got
+// as far as the server's check of a password, without. With a pin
+// (Approve), the certificate is verified against it as if it were written
+// already. A login refused for its password proves the server is reachable
+// and its certificate verifies; otherwise a *ReachError says why none did.
+//
+// A probe sends at most one wrong password to the server: some hosts ban an
+// address after two in a row (Supabase, for 30 minutes). A probe whose
+// first login the server refused is done, and with a Guard a second probe
+// of the same address within probeQuiet answers with the first one's
+// result and sends none.
 func (p Prober) ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr, user string, pin Pin) (Probed, error) {
+	key := guardKey(a, ip, user, pin)
+	if probed, ok := p.Guard.recent(key, p.now()); ok {
+		return probed, nil
+	}
 	var last error
 	for _, binding := range []bool{true, false} {
 		err := p.login(ctx, a, ip, user, binding, pin)
 		if setup.LoginProves(p.Errors, sslVerifyFull, binding, err) {
-			return Probed{IP: ip, ChannelBinding: binding}, nil
+			probed := Probed{IP: ip, ChannelBinding: binding}
+			p.Guard.remember(key, p.now(), probed)
+			return probed, nil
+		}
+		if setup.LoginRefused(p.Errors, err) {
+			// The server checked a password and refused the login for
+			// another reason than the password (a role it does not know, a
+			// pg_hba rule): it was reached over a verified certificate,
+			// and a second login would be a second refusal in its log.
+			// Channel binding is not shown to work.
+			probed := Probed{IP: ip}
+			p.Guard.remember(key, p.now(), probed)
+			return probed, nil
 		}
 		last = err
 		if unreachable(err) {

@@ -9,6 +9,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 )
 
 // connectionLost reports whether err says an open connection to the
@@ -18,16 +20,19 @@ import (
 // runs it again only when it is sure: an error the database returned
 // (*pgconn.PgError), a connection that could not be opened
 // (*pgconn.ConnectError: the database is unreachable or refused the login,
-// and the pool already tried), a timeout, and the caller's own context
-// ending are not a lost connection.
+// and the pool already tried), the database relay closing the connection
+// with a code of its own (*pgdial.RelayClosedError: a byte cap, a revoked
+// grant), a timeout, and the caller's own context ending are not a lost
+// connection.
 func connectionLost(err error) bool {
 	var (
 		pe *pgconn.PgError
 		ce *pgconn.ConnectError
+		rc *pgdial.RelayClosedError
 		ne net.Error
 	)
 	switch {
-	case err == nil, errors.As(err, &pe), errors.As(err, &ce),
+	case err == nil, errors.As(err, &pe), errors.As(err, &ce), errors.As(err, &rc),
 		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), pgconn.Timeout(err):
 		return false
 	case errors.Is(err, pgconn.ErrConnClosed), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),

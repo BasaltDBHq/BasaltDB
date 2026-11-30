@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -259,7 +261,7 @@ func TestPoolAfterSleepQueriesOnAFreshConnectionWithinThePingTimeout(t *testing.
 	took := time.Since(start)
 	require.GreaterOrEqual(t, f.dialCount(), 2, "the dead connection is discarded and a fresh one opened")
 	require.GreaterOrEqual(t, took, pgdial.PingTimeout-100*time.Millisecond, "the ping waited for its bound")
-	require.Less(t, took, pgdial.PingTimeout+2*time.Second)
+	require.Less(t, took, 2*pgdial.PingTimeout, "not minutes: the ping does not wait for TCP")
 }
 
 // A read whose connection is lost before any row arrives runs once more on
@@ -373,4 +375,10 @@ func TestConnectionLostIsOnlyALostConnection(t *testing.T) {
 	require.False(t, connectionLost(&pgconn.PgError{Code: "08006"}), "the database answered")
 	require.False(t, connectionLost(&pgconn.PgError{Code: "28P01"}))
 	require.False(t, connectionLost(errors.New("refused")))
+	// Through the database relay: the socket dying under a paused computer
+	// is a lost connection; the relay's own close code is not.
+	require.True(t, connectionLost(fmt.Errorf("failed to get reader: %w", io.EOF)))
+	require.True(t, connectionLost(fmt.Errorf("failed to read frame header: %w", syscall.ECONNRESET)))
+	const byteLimitClose = 4003
+	require.False(t, connectionLost(fmt.Errorf("receive message failed: %w", &pgdial.RelayClosedError{Code: byteLimitClose})))
 }

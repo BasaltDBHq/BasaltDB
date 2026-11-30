@@ -12,10 +12,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
@@ -41,6 +44,10 @@ type Relay struct {
 	// nil once the relay answered READY, else why not (a
 	// *RelayClosedError for a close code). It is never handed the grant.
 	Observe func(error)
+	// Reserve, when set, is the agent's one spare relay connection: the
+	// engine's own single connections (ConnectEngine) hold it, one at a
+	// time, while the pool is sized one below the grant's limit.
+	Reserve *Reserve
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
 	url string
@@ -362,5 +369,108 @@ func relayError(err error) error {
 	if code := websocket.CloseStatus(err); code != -1 {
 		return &RelayClosedError{Code: int(code)}
 	}
+	return err
+}
+
+// Pool settings on the relay path (CONTRACT.md, Database relay, Limits): the
+// relay closes a connection at its 30-minute lifetime and after 10 idle
+// minutes, so the pool retires its connections before either.
+const (
+	// RelayConnLifetime and RelayConnLifetimeJitter retire a connection
+	// after 25 to 27 minutes, below the relay's 30.
+	RelayConnLifetime       = 25 * time.Minute
+	RelayConnLifetimeJitter = 2 * time.Minute
+	// RelayConnIdleTime closes a connection idle for 5 minutes, below the
+	// relay's 10-minute idle timeout.
+	RelayConnIdleTime = 5 * time.Minute
+)
+
+// RelayMaxStatementTimeout is the longest statement timeout on the relay
+// path: below the relay's 10-minute idle timeout, which closes a connection
+// whose statement is still running with no bytes in either direction.
+const RelayMaxStatementTimeout = 9 * time.Minute
+
+// OnRelayPath reports whether a connection with cc's host and port goes
+// through relay's grant.
+func OnRelayPath(ctx context.Context, cc *pgx.ConnConfig, relay RelaySource) bool {
+	_, ok := relayFor(ctx, cc.Host, int(cc.Port), relay)
+	return ok
+}
+
+func relayFor(ctx context.Context, host string, port int, relay RelaySource) (*Relay, bool) {
+	if relay == nil {
+		return nil, false
+	}
+	r := relay(ctx)
+	if r == nil {
+		return nil, false
+	}
+	p, err := r.parsed()
+	if err != nil || !p.grant.Matches(host, port) {
+		return nil, false
+	}
+	return p, true
+}
+
+// ApplyRelayPool fits cfg, a pool config from PoolConfig, to the relay
+// when relay's grant names cfg's host and port: at most one connection
+// below the grant's open-connection limit (the engine's single connections
+// share the one it leaves, see Reserve; the pool never grows past the size
+// the caller set), and connections retired before the relay closes
+// them. It reports whether the pool is on the relay path; any other pool
+// (nil relay, no grant, another database) is left as it is.
+func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource) bool {
+	p, ok := relayFor(ctx, cfg.ConnConfig.Host, int(cfg.ConnConfig.Port), relay)
+	if !ok {
+		return false
+	}
+	if n := int32(p.grant.Limits.OpenConnections) - 1; n >= 1 && n < cfg.MaxConns {
+		cfg.MaxConns = n
+	}
+	if cfg.MinConns > cfg.MaxConns {
+		cfg.MinConns = cfg.MaxConns
+	}
+	cfg.MaxConnLifetime = RelayConnLifetime
+	cfg.MaxConnLifetimeJitter = RelayConnLifetimeJitter
+	cfg.MaxConnIdleTime = RelayConnIdleTime
+	return true
+}
+
+// Reserve is one agent's spare relay connection: ConnectEngine's single
+// connections take it one at a time, waiting with their context, so the
+// pool plus the singles never pass the grant's open-connection limit.
+type Reserve struct{ slot chan struct{} }
+
+// NewReserve is an agent's Reserve.
+func NewReserve() *Reserve { return &Reserve{slot: make(chan struct{}, 1)} }
+
+// wrap is dial that first takes the slot and gives it back when the
+// connection it opened closes, or when the dial fails.
+func (r *Reserve) wrap(dial pgconn.DialFunc) pgconn.DialFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		select {
+		case r.slot <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		var once sync.Once
+		release := func() { once.Do(func() { <-r.slot }) }
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		return &slotConn{Conn: c, release: release}, nil
+	}
+}
+
+type slotConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *slotConn) Close() error {
+	err := c.Conn.Close()
+	c.release()
 	return err
 }

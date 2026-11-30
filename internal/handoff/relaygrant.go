@@ -126,9 +126,12 @@ type RelayGrants struct {
 	// stepMu makes one renewal at a time: the loop's and a dial's.
 	stepMu sync.Mutex
 
-	mu    sync.Mutex
-	token string
-	grant relaygrant.Grant
+	mu sync.Mutex
+	// limitChanged is told, on its own goroutine, when a renewal changes
+	// the open-connection limit the agent's pool was sized for.
+	limitChanged func()
+	token        string
+	grant        relaygrant.Grant
 	// refused is the renewal refusal that stopped renewing, until a new
 	// grant is stored.
 	refused error
@@ -299,9 +302,27 @@ func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
+	changed := g.limitChanged
+	if gr.Limits.OpenConnections == old.Limits.OpenConnections {
+		changed = nil
+	}
 	g.token, g.grant, g.failures, g.retryAt = next, gr, 0, time.Time{}
+	g.mu.Unlock()
+	if changed != nil {
+		go changed()
+	}
 	return nil
+}
+
+// OnLimitChange has f called when a renewal changes the grant's
+// open-connection limit: the agent's pool is sized once, so the engine
+// builds the agent anew. A grant adopted with a collected address needs no
+// such call: that happens only while the agent is connect-only, which has
+// no pool, and its setup then ends in a rebuild (Pending's Changed).
+func (g *RelayGrants) OnLimitChange(f func()) {
+	g.mu.Lock()
+	g.limitChanged = f
+	g.mu.Unlock()
 }
 
 func (g *RelayGrants) refuse(err error) {

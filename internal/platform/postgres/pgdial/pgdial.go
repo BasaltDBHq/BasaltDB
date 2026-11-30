@@ -166,7 +166,8 @@ func poolConfig(dsn string, trust func() *trustprofile.Set, relay RelaySource) (
 	apply(dsn, cfg.ConnConfig)
 	cfg.PingTimeout = PingTimeout
 	cfg.BeforeConnect = func(ctx context.Context, cc *pgx.ConnConfig) error {
-		return route(ctx, &cc.Config, trust(), relay)
+		_, err := route(ctx, &cc.Config, trust(), relay)
+		return err
 	}
 	return cfg, nil
 }
@@ -175,22 +176,23 @@ func poolConfig(dsn string, trust func() *trustprofile.Set, relay RelaySource) (
 // relay gives (one agent's) when its grant names cfg's host and port, on the relay's stricter
 // rules or not at all; any other connection is direct and trusts set's
 // profiles.
-func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay RelaySource) error {
+func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay RelaySource) (*Relay, error) {
 	if relay == nil {
 		trustConfig(cfg, set)
-		return nil
+		return nil, nil //nolint:nilnil // a nil Relay is a direct connection
 	}
 	if r := relay(ctx); r != nil {
 		p, err := r.parsed()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if p.grant.Matches(cfg.Host, int(cfg.Port)) {
-			return p.relayConfig(cfg, set)
+			err = p.relayConfig(cfg, set)
+			return p, err
 		}
 	}
 	trustConfig(cfg, set)
-	return nil
+	return nil, nil //nolint:nilnil // a nil Relay is a direct connection
 }
 
 // ConnectEngine is Connect for a connection the engine opens on an
@@ -209,8 +211,12 @@ func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay
 		return nil, err
 	}
 	apply(dsn, cfg)
-	if err := route(ctx, &cfg.Config, set, relay); err != nil {
+	rl, err := route(ctx, &cfg.Config, set, relay)
+	if err != nil {
 		return nil, err
+	}
+	if rl != nil && rl.Reserve != nil {
+		cfg.DialFunc = rl.Reserve.wrap(cfg.DialFunc)
 	}
 	return pgx.ConnectConfig(ctx, cfg)
 }

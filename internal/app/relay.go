@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
@@ -44,17 +45,18 @@ func (env agentEnv) agentRelay(agent string) pgdial.RelaySource {
 	if g == nil || env.keys == nil {
 		return nil
 	}
-	return relaySource(g, env.keys, env.cfg.RelayURL)
+	return relaySource(g, env.keys, env.cfg.RelayURL, env.reserves.of(agent))
 }
 
 // relaySource is the relay of g's agent for a new connection.
-func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string) pgdial.RelaySource {
+func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserve *pgdial.Reserve) pgdial.RelaySource {
 	return func(ctx context.Context) *pgdial.Relay {
 		token := g.Token(ctx)
 		if token == "" {
 			return nil
 		}
 		r := pgdial.NewRelay(token, keys, url)
+		r.Reserve = reserve
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}
@@ -70,4 +72,29 @@ func relayOutcome(err error) handoff.RelayOutcome {
 		return handoff.RelayOutcome{Close: closed.Name()}
 	}
 	return handoff.RelayOutcome{}
+}
+
+// reserveSet is a run's spare relay connections, one per agent name.
+type reserveSet struct {
+	mu sync.Mutex
+	m  map[string]*pgdial.Reserve
+}
+
+// of is agent's spare relay connection, shared by every source made for it
+// in the run. A nil set gives each caller its own.
+func (s *reserveSet) of(agent string) *pgdial.Reserve {
+	if s == nil {
+		return pgdial.NewReserve()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.m == nil {
+		s.m = map[string]*pgdial.Reserve{}
+	}
+	r, ok := s.m[agent]
+	if !ok {
+		r = pgdial.NewReserve()
+		s.m[agent] = r
+	}
+	return r
 }

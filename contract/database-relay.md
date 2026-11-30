@@ -67,9 +67,9 @@ The limits travel in the grant; the relay enforces them with counters in memory.
 | Limit | Value |
 |---|---|
 | Ports | Per `protocol`: `POSTGRES` 5432 and 6543 only. The connect service signs no other, and the relay refuses any other |
-| Open connections per grant | `limits.openConnections` (3 on the free plan). The engine's pool size on the relay path is this number |
-| Connection lifetime | 30 minutes. The engine's pool rotates connections before it |
-| Idle timeout | 10 minutes with no bytes in either direction. The engine's pool closes a connection idle for 5 minutes, and its statement timeout on the relay path is below 10 minutes |
+| Open connections per grant | `limits.openConnections`, at least 2 (3 on the free plan); the engine refuses a grant below 2. On the relay path the pool is one below this number (and never above the engine's own default of 4), and the engine's own single connections (the setup finisher's login, the self-removal check) share the one slot left, one at a time, waiting for it, so the total never passes the limit. The pool is sized when the agent is built: a renewal that changes the limit has the engine build the agent anew, and a grant adopted with a collected address arrives while the agent is connect-only, which has no pool, and its setup ends in a rebuild |
+| Connection lifetime | 30 minutes. The engine's pool retires a connection after 25 minutes plus up to 2 minutes of jitter, so before it |
+| Idle timeout | 10 minutes with no bytes in either direction. The engine's pool closes a connection idle for 5 minutes, and on the relay path the engine clamps the agent's statement timeout (5 seconds by default, whatever an operator sets) to 9 minutes, below that |
 | Bytes per day, per account | `limits.dailyBytes` (1 GB on the free plan), counted per UTC day, in memory: a relay restart resets it |
 | Attempts and failed dials | A per-account rate, so one account cannot probe or flood a host |
 | Refused addresses | The ranges the engine refuses ([Where the runner connects](connect.md#where-the-runner-connects)), and the relay's own cloud's internal and metadata ranges |

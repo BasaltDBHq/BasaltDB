@@ -54,7 +54,7 @@
       "additionalProperties": false,
       "required": ["openConnections", "dailyBytes"],
       "properties": {
-        "openConnections": { "type": "integer", "minimum": 1, "description": "Open connections at once (3 on the free plan). The engine's pool size on the relay path." },
+        "openConnections": { "type": "integer", "minimum": 2, "description": "Open connections at once (3 on the free plan; at least 2). On the relay path the engine's pool is one below it and its single connections share the last." },
         "dailyBytes": { "type": "integer", "minimum": 1, "description": "Bytes in both directions per UTC day for the account (1 GB on the free plan)." }
       }
     }

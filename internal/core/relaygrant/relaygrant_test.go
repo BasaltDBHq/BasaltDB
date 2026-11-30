@@ -66,6 +66,7 @@ func TestParseRefusesWhatTheSchemaRefuses(t *testing.T) {
 		"an email account":            edit(func(c *relaygranttest.Claims) { c.AccountID = "a@b.example" }),
 		"a bad jti":                   edit(func(c *relaygranttest.Claims) { c.Jti = "not-a-uuid" }),
 		"no connections":              edit(func(c *relaygranttest.Claims) { c.Limits.OpenConnections = 0 }),
+		"one connection":              edit(func(c *relaygranttest.Claims) { c.Limits.OpenConnections = 1 }),
 	}
 	for name, c := range cases {
 		_, err := relaygrant.Parse(relaygranttest.Token(t, c))

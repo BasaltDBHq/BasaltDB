@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -803,4 +804,125 @@ func TestRelayConnectTimesOutAfterReady(t *testing.T) {
 	_, err := connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r })
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
+	f := newRelayFixture(t)
+	host := "db.abcdefghijklmnopqrst.supabase.co"
+	token := func(limit, port int) string {
+		c := relaygranttest.For(f.keys.EngineID(), host, port)
+		c.Limits.OpenConnections = limit
+		return relaygranttest.Token(t, c)
+	}
+	source := func(tok string) RelaySource {
+		return func(context.Context) *Relay { return NewRelay(tok, f.keys, "") }
+	}
+	pool := func(t *testing.T, dsn string) *pgxpool.Config {
+		cfg, err := PoolConfig(dsn, nil)
+		require.NoError(t, err)
+		cfg.MaxConns = 4
+		return cfg
+	}
+	dsn := relayDSN(host, 5432, "sslmode=verify-full")
+
+	t.Run("the pool is one below the grant's limit, and never above the caller's size", func(t *testing.T) {
+		for limit, want := range map[int]int{2: 1, 3: 2, 5: 4, 10: 4} {
+			cfg := pool(t, dsn)
+			require.True(t, ApplyRelayPool(context.Background(), cfg, source(token(limit, 5432))))
+			require.EqualValues(t, want, cfg.MaxConns)
+		}
+	})
+	t.Run("the relay path is told from a direct one", func(t *testing.T) {
+		cc := pool(t, dsn).ConnConfig
+		require.True(t, OnRelayPath(context.Background(), cc, source(token(3, 5432))))
+		require.False(t, OnRelayPath(context.Background(), cc, source(token(3, 6543))))
+		require.False(t, OnRelayPath(context.Background(), cc, nil))
+		require.Equal(t, 9*time.Minute, RelayMaxStatementTimeout)
+		require.Less(t, RelayMaxStatementTimeout, 10*time.Minute)
+	})
+	t.Run("connections are retired before the relay's 30 minutes and 10 idle minutes", func(t *testing.T) {
+		cfg := pool(t, dsn)
+		require.True(t, ApplyRelayPool(context.Background(), cfg, source(token(3, 5432))))
+		require.Equal(t, 25*time.Minute, cfg.MaxConnLifetime)
+		require.Less(t, cfg.MaxConnLifetime+cfg.MaxConnLifetimeJitter, 30*time.Minute)
+		require.Equal(t, 5*time.Minute, cfg.MaxConnIdleTime)
+	})
+	t.Run("a direct pool keeps its settings", func(t *testing.T) {
+		base := pool(t, dsn)
+		for name, src := range map[string]RelaySource{
+			"no relay":            nil,
+			"no grant":            func(context.Context) *Relay { return nil },
+			"another database":    source(token(3, 6543)),
+			"a token not a grant": source("nope"),
+		} {
+			cfg := pool(t, dsn)
+			require.False(t, ApplyRelayPool(context.Background(), cfg, src), name)
+			require.EqualValues(t, 4, cfg.MaxConns, name)
+			require.Equal(t, base.MaxConnLifetime, cfg.MaxConnLifetime, name)
+			require.Equal(t, base.MaxConnLifetimeJitter, cfg.MaxConnLifetimeJitter, name)
+			require.Equal(t, base.MaxConnIdleTime, cfg.MaxConnIdleTime, name)
+		}
+	})
+}
+
+// The pool (one below the limit) and the engine's single connections, which
+// share one reserved slot, never hold more than the grant's limit at once.
+func TestReserveKeepsSingleConnectionsToOneSlot(t *testing.T) {
+	t.Parallel()
+	var open, peak atomic.Int32
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		n := open.Add(1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+		a, b := net.Pipe()
+		_ = b.Close()
+		return &countedConn{Conn: a, open: &open}, nil
+	}
+	res := NewReserve()
+	wrapped := res.wrap(dial)
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			c, err := wrapped(ctx, "tcp", "x")
+			require.NoError(t, err)
+			time.Sleep(2 * time.Millisecond)
+			require.NoError(t, c.Close())
+			require.NoError(t, c.Close(), "closing twice gives the slot back once")
+		}()
+	}
+	wg.Wait()
+	require.EqualValues(t, 1, peak.Load(), "single connections hold the one reserved slot, one at a time")
+
+	t.Run("a waiting dial gives up with its context", func(t *testing.T) {
+		c, err := wrapped(context.Background(), "tcp", "x")
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		_, err = wrapped(ctx, "tcp", "x")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NoError(t, c.Close())
+	})
+	t.Run("a failed dial gives the slot back", func(t *testing.T) {
+		bad := res.wrap(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("down") })
+		_, err := bad(context.Background(), "tcp", "x")
+		require.Error(t, err)
+		c, err := wrapped(context.Background(), "tcp", "x")
+		require.NoError(t, err)
+		require.NoError(t, c.Close())
+	})
+}
+
+type countedConn struct {
+	net.Conn
+	open *atomic.Int32
+	once sync.Once
+}
+
+func (c *countedConn) Close() error {
+	c.once.Do(func() { c.open.Add(-1) })
+	return c.Conn.Close()
 }

@@ -56,6 +56,10 @@ var (
 // ErrInvalid is a token that is not a grant in the contract's form.
 var ErrInvalid = errors.New("the database relay grant is not valid")
 
+// MinOpenConnections is the fewest open connections a grant allows: the
+// engine keeps one for its own single connections and gives the pool the rest.
+const MinOpenConnections = 2
+
 // Limits are the grant's limits, enforced by the relay.
 type Limits struct {
 	OpenConnections int   `json:"openConnections"`
@@ -140,7 +144,7 @@ func (c claims) grant() (Grant, error) {
 		return Grant{}, errors.New("port is not a TCP port")
 	case c.Iat == nil || c.Exp == nil:
 		return Grant{}, errors.New("iat or exp is missing")
-	case c.Limits == nil || c.Limits.OpenConnections < 1 || c.Limits.DailyBytes < 1:
+	case c.Limits == nil || c.Limits.OpenConnections < MinOpenConnections || c.Limits.DailyBytes < 1:
 		return Grant{}, errors.New("limits are missing")
 	}
 	if _, err := uuid.Parse(c.Jti); err != nil || len(c.Jti) != len(uuid.Nil.String()) {

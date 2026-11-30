@@ -13,6 +13,7 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
+	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handofffiles"
 )
 
 func writeFiles(t *testing.T, paths ...string) {
@@ -170,4 +171,17 @@ func TestTakeRemovalReadsTheConfigAgain(t *testing.T) {
 	editConfig(t, cfg, func(c *config.Config) { c.Agents[0].Removal.SetupID = r.res.SetupID })
 	require.True(t, takeRemoval(context.Background(), cfg, removed, s, log))
 	require.NotNil(t, s.taken())
+}
+
+func TestRemovingAnAgentDeletesItsRelayGrantAndOnlyItsOwn(t *testing.T) {
+	base := t.TempDir()
+	dir := filepath.Join(base, config.UserDirName)
+	configPath := filepath.Join(dir, "engine.json")
+	state := filepath.Join(base, "state")
+	own := filepath.Join(state, "bot"+handofffiles.GrantFileSuffix)
+	other := filepath.Join(state, "other"+handofffiles.GrantFileSuffix)
+	writeFiles(t, configPath, own, other)
+	_ = removeEngineFilesIn(config.Config{StateDir: state}, configPath, "bot", configPath)
+	requireGone(t, own)
+	requireThere(t, other)
 }

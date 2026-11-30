@@ -34,6 +34,9 @@ func NewSwitchablePool(ctx context.Context, url string, maxConns int32, relay pg
 		return nil, nil, errors.New("the agent's credential is not a valid Postgres URL")
 	}
 	cfg.MaxConns = maxConns
+	// On the relay path the pool is the grant's open-connection limit and
+	// retires connections before the relay does; a direct pool keeps maxConns.
+	pgdial.ApplyRelayPool(ctx, cfg, relay)
 	cfg.ConnConfig.MaxProtocolMessageBodyLen = maxMessageBytes
 	cfg.ConnConfig.RuntimeParams["application_name"] = "basalt-engine"
 	pw := &Password{}

@@ -11,6 +11,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `basalt init --remote` and the engine tell a web-only network (a bot computer that reaches the web but answers every name with an address in `198.18.0.0/15`, so no database is reachable) from a refused address. A connect-only setup code made there carries `network: WEB_ONLY`, covered by its fingerprint, and a preview probe on such a network reports the reach reason `WEB_ONLY_NETWORK` instead of `ADDRESS_REFUSED`.
 - The engine keeps the database relay grant that comes with a web-only setup in `<agent>.relay-grant.json` in its state directory, one per agent (`0600`, never logged), sends its database connections through the relay only for the host and port the grant names, and renews the grant at half its life (the connect service has no renewal call yet, so for now a grant runs out after its day). `status` reports `relay` (state, region, when the grant runs out) and the problems `RELAY_GRANT_REVOKED`, `RELAY_PLAN_LIMIT` and `RELAY_BYTE_LIMIT`. `relayUrl` in `engine.json` points the engine at a relay on a loopback address, for development and tests only. The hosted relay is not live yet.
 
+### Fixed
+
+- The engine survives a laptop's sleep and a paused bot computer on every database connection: the pool checks an idle connection with a ping that waits at most 5 seconds, so a connection that died in sleep is replaced within seconds instead of when TCP gives up, and an agent's read whose connection was lost before any row arrived runs once more on a fresh connection. A write is never run again.
+
 ## [0.1.0-alpha] - 2026-11-29
 
 The first release of the 0.1 line, for macOS and Linux (amd64 and arm64). Setup moves from the terminal to a page: the agent runs `basalt init` and the person finishes on the page it links. The CLI only starts things. Expect bugs and breaking changes between alpha releases, and read "Breaking for alpha installs" before you upgrade.

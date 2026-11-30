@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -132,7 +133,16 @@ func Connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
 	return pgx.ConnectConfig(ctx, cfg)
 }
 
-// PoolConfig parses dsn for a pool and applies DefaultMode. Its
+// PingTimeout bounds the check a pool makes on a connection that sat idle
+// before handing it out. pgx pings a pooled connection idle for at least a
+// second and discards it when the ping fails, but waits for that ping with
+// no limit of its own. A connection that died while the machine slept or
+// was paused (a laptop, a bot's computer) can leave that ping waiting until
+// TCP gives up, which takes minutes; with the bound the pool discards it
+// and opens a fresh one.
+const PingTimeout = 5 * time.Second
+
+// PoolConfig parses dsn for a pool and applies DefaultMode and PingTimeout. Its
 // BeforeConnect trusts, on each new connection's copy of the config, the
 // roots of the profile that matches each host as Trust gives them then. A
 // caller that sets its own BeforeConnect calls the one it replaces first.
@@ -154,6 +164,7 @@ func poolConfig(dsn string, trust func() *trustprofile.Set, relay RelaySource) (
 		return nil, err
 	}
 	apply(dsn, cfg.ConnConfig)
+	cfg.PingTimeout = PingTimeout
 	cfg.BeforeConnect = func(ctx context.Context, cc *pgx.ConnConfig) error {
 		return route(ctx, &cc.Config, trust(), relay)
 	}

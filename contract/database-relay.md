@@ -2,7 +2,7 @@
 
 Planned. A bot's computer that reaches the web but not a database (its network answers every host with a fake address and carries only HTTPS) cannot run the engine's direct Postgres connection. For that case only, the engine sends the person's Postgres connection through the **database relay**, a hosted service. The relay carries bytes and cannot read or change them: the engine's TLS session to the database runs inside the tunnel, end to end, with a verified certificate. This section is everything the engine sends to the relay and checks about it. The relay's internals (hosting, storage, the numbers it applies beyond the limits below) are not part of the contract, and neither is how the connect service signs a grant.
 
-The relay is a feature of the paid BasaltVault service and needs an account. It is not the [Vault channel](vault-channel.md#vault-channel): that one pairs a portal page with the engine, this one carries the engine's database connection. They share the engine's signing key and nothing else.
+The relay is a feature of the paid BasaltVault service and needs an account. It is not the [page relay channel](vault-channel.md#vault-channel): that one pairs a portal page with the engine, this one carries the engine's database connection. They share the engine's signing key and nothing else.
 
 ### When the engine uses the relay
 
@@ -78,7 +78,7 @@ One database belongs to exactly one region, so a grant's limits stay inside one 
 
 ### Close codes
 
-WebSocket close codes with the name as the close reason, sent by the relay. They are outside the [Vault channel's](vault-channel.md#close-codes) registry. A code only decides what the engine tells the person; nothing else trusts it.
+WebSocket close codes with the name as the close reason, sent by the relay. They are outside the [page relay channel's](vault-channel.md#close-codes) registry. A code only decides what the engine tells the person; nothing else trusts it.
 
 | Code | Name | When | What the engine tells the person |
 |---|---|---|---|
@@ -115,7 +115,7 @@ The relay cannot tell a failed login from a good one, because the login happens 
 
 ### Through the pool
 
-Every connection the engine makes goes through one dial hook. On the relay path a pooled connection idle for more than 30 seconds is checked before it is handed out and discarded when the check fails, since a bot's computer is paused while idle and every relay connection is dead when it resumes. A read that fails with a connection error before any result arrives is retried once on a fresh connection; a write is never retried. On resume, when the grant is past half its life, the engine renews it before dialing.
+Every connection the engine makes goes through one dial hook. A laptop that sleeps and a bot's computer that is paused while idle both wake with every open connection dead, through the relay or straight to Postgres, so on every path: a pooled connection idle for a second or more is checked with a ping before it is handed out and discarded when the ping fails, and the ping waits at most 5 seconds, so a connection that died in sleep is replaced within that bound instead of when TCP gives up. An agent's read (`query`) that fails because its connection was lost before any row of it arrived is run once more, in a new read-only transaction on another connection; a write, and anything else that runs in a write's transaction, is never run again: the error is returned and the agent decides. The rerun reads the guard's lookup of guarded tables again, and those rows count toward the call's result budget once per run. The engine's own reads rely on the ping alone. On resume, when the grant is past half its life, the engine renews it before dialing.
 
 ### What the relay sees
 

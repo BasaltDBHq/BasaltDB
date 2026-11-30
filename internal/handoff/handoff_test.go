@@ -824,7 +824,7 @@ func TestSavedConnStringVerifiesSupabaseHost(t *testing.T) {
 	require.Equal(t, ReasonTLSNotVerified, reasonOf(login("db.otherprojectref000000.supabase.co")))
 
 	// In production the engine opens it with Supabase's real root.
-	pool, err := pgdial.PoolConfig(ConnString(a, fixtureRole, "pw", false))
+	pool, err := pgdial.PoolConfig(ConnString(a, fixtureRole, "pw", false), nil)
 	require.NoError(t, err)
 	cc := pool.ConnConfig.Copy()
 	require.NoError(t, pool.BeforeConnect(context.Background(), cc))

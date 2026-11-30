@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"sync/atomic"
+	"strings"
 	"time"
 
 	"github.com/coder/websocket"
@@ -69,31 +69,13 @@ func (r *Relay) parsed() (*Relay, error) {
 	return &p, nil
 }
 
-// relaySource gives the relay for each new connection the engine opens
-// (its pools and ConnectEngine), by the connection's host and port; nil,
-// or a source that returns nil, is no relay.
-var relaySource atomic.Pointer[func(ctx context.Context, host string, port int) *Relay]
-
-// SetRelay makes every connection the engine opens from now on (its pools
-// and ConnectEngine) ask src, once per connection, with the connection's
-// context, host and port, for the relay whose grant names them: src
-// returns nil when no grant does, and the connection is direct. A relay
-// src returns goes through the relay or fails. nil src removes the relay.
-// Only the engine calls it: the CLI's connections are always direct.
-func SetRelay(src func(ctx context.Context, host string, port int) *Relay) {
-	if src == nil {
-		relaySource.Store(nil)
-		return
-	}
-	relaySource.Store(&src)
-}
-
-func currentRelay(ctx context.Context, host string, port int) *Relay {
-	if src := relaySource.Load(); src != nil {
-		return (*src)(ctx, host, port)
-	}
-	return nil
-}
+// RelaySource is one agent's relay: the relay with that agent's own grant
+// for a new connection, or nil when the agent has none (the connection is
+// then direct). It is asked once per connection, with the connection's
+// context. A connection the grant does not name is direct too: one agent's
+// grant never carries another agent's connections, since each source holds
+// only its own agent's grant.
+type RelaySource func(ctx context.Context) *Relay
 
 // Why a connection the grant names does not go through the relay. Each is
 // refused: the engine never connects directly instead, and never sends a
@@ -289,9 +271,14 @@ func (r *Relay) endpoint() (endpoint, host string, err error) {
 	return r.url, u.Hostname(), nil
 }
 
+// loopback reports whether host is one of the loopback hosts relayUrl may
+// name: 127.0.0.1, ::1 or localhost, as config.CheckRelayURL accepts.
 func loopback(host string) bool {
-	ip := net.ParseIP(host)
-	return host == "localhost" || (ip != nil && ip.IsLoopback())
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	}
+	return false
 }
 
 // open runs the exchange before READY. A message out of place, a field the

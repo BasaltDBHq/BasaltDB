@@ -10,6 +10,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
@@ -18,35 +19,64 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 )
 
-// The engine's relay source gives no relay without a grant, and for each
-// connection the grant of the agent whose database it dials: a second
-// agent on the relay does not replace the first one's grant.
-func TestRelaySource(t *testing.T) {
+// Each agent's connections use only its own grant. Two agents on the same
+// database host and port (two roles on one Supabase project): the one with
+// no grant goes direct and never presents the other's grant or counts
+// against its connections, and dropping one agent's grant leaves the
+// other's.
+func TestAgentRelayUsesOnlyTheAgentsOwnGrant(t *testing.T) {
 	t.Parallel()
 	keys, err := channel.GenerateEngineKeys(time.Now)
 	require.NoError(t, err)
 	dir := t.TempDir()
-	set := handoff.NewRelayGrantSet([]string{"bot", "other_bot"}, func(agent string) *handoff.RelayGrants {
+	env := agentEnv{keys: keys, cfg: config.Config{}}
+	env.grants = handoff.NewRelayGrantSet([]string{"bot", "other_bot"}, func(agent string) *handoff.RelayGrants {
 		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
 			File: handofffiles.GrantFile{Dir: dir, Agent: agent}, EngineID: keys.EngineID(), Now: time.Now, Log: slog.New(slog.DiscardHandler),
 		})
 	})
-	src := relaySource(set, keys, "")
-	require.Nil(t, src(context.Background(), relayCaseHost, relayCasePort))
+	addr := setupcode.Address{Host: relayCaseHost, Port: relayCasePort}
+	ctx := context.Background()
+	require.Nil(t, env.agentRelay("bot")(ctx), "no grant: direct")
 
-	const otherHost = "db.abcdefghijklmnopqrst.supabase.co"
 	first := relaygranttest.Token(t, relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort))
-	second := relaygranttest.Token(t, relaygranttest.For(keys.EngineID(), otherHost, 5432))
-	require.NoError(t, set.Agent("bot").Adopt(first, setupcode.Address{Host: relayCaseHost, Port: relayCasePort}))
-	require.NoError(t, set.Agent("other_bot").Adopt(second, setupcode.Address{Host: otherHost, Port: 5432}))
-
-	r := src(context.Background(), relayCaseHost, relayCasePort)
+	require.NoError(t, env.grants.Agent("bot").Adopt(first, addr))
+	r := env.agentRelay("bot")(ctx)
 	require.NotNil(t, r)
 	require.Equal(t, first, r.Token)
 	require.NotNil(t, r.Observe)
-	require.Equal(t, second, src(context.Background(), otherHost, 5432).Token)
-	require.Nil(t, src(context.Background(), relayCaseHost, 5432), "no grant names that port: direct")
-	require.Nil(t, set.Agent("missing"))
+	require.Nil(t, env.agentRelay("other_bot")(ctx), "the other agent on the same host and port goes direct")
+
+	second := relaygranttest.Token(t, relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort))
+	require.NoError(t, env.grants.Agent("other_bot").Adopt(second, addr))
+	require.Equal(t, second, env.agentRelay("other_bot")(ctx).Token)
+	require.NoError(t, env.grants.Agent("other_bot").DropFor(addr))
+	require.Nil(t, env.agentRelay("other_bot")(ctx), "its grant dropped: direct, not the first agent's")
+	require.Equal(t, first, env.agentRelay("bot")(ctx).Token, "the first agent keeps its own")
+
+	// A dial of one agent is seen in its own status only.
+	env.agentRelay("bot")(ctx).Observe(&pgdial.RelayClosedError{Code: 4103})
+	require.Equal(t, handoff.RelayUnreachable, env.grants.Agent("bot").For(relayCaseHost, relayCasePort).Status().State)
+	require.Nil(t, env.grants.Agent("other_bot").For(relayCaseHost, relayCasePort).Status())
+
+	require.Nil(t, env.agentRelay("missing"), "an agent the set does not hold: direct")
+	require.Nil(t, agentEnv{}.agentRelay("bot"), "no grants: direct")
+}
+
+// A reload builds the grants again from engine.json as it is then, so an
+// agent added since the start (a new connect-only agent) has its own.
+func TestOpenRelayGrantsCoversEveryAgent(t *testing.T) {
+	t.Parallel()
+	keys, err := channel.GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	log := slog.New(slog.DiscardHandler)
+	set := openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, false, log)
+	require.NotNil(t, set.Agent("bot"))
+	require.Nil(t, set.Agent("new_bot"))
+	set = openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}, {Name: "new_bot"}}}, t.TempDir(), keys, false, log)
+	require.NotNil(t, set.Agent("new_bot"))
+	require.Nil(t, openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), nil, false, log), "no key: no relay")
+	require.Nil(t, openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, true, log), "as root: no relay")
 }
 
 func TestRelayOutcome(t *testing.T) {

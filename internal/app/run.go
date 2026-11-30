@@ -669,7 +669,8 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		files.Close()
 		return agentRuntime{}, err
 	}
-	pool, password, err := postgres.NewSwitchablePool(ctx, url, agentPoolConns)
+	dbRelay := env.agentRelay(a.Name)
+	pool, password, err := postgres.NewSwitchablePool(ctx, url, agentPoolConns, dbRelay)
 	if err != nil {
 		files.Close()
 		return agentRuntime{}, err
@@ -681,7 +682,7 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		})
 	}
 	finisher := agentFinisher(env.configPath, a.Name, a.Store.CredentialFile, files,
-		targetOf(pool.Config().ConnConfig), password, pool.Reset, log)
+		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, log)
 	// Every read a tool call makes on the agent's connection is charged to
 	// the call's result budget (CONTRACT.md, QUERY_TIMEOUT SIZE_LIMIT, one
 	// budget per call). Reads outside a call (upkeep, the person's socket)

@@ -310,7 +310,7 @@ func relayDSN(host string, port int, params string) string {
 // connect opens one pool connection to dsn with r and the fixture's trust.
 func (f relayFixture) connect(t *testing.T, dsn string, r *Relay) error {
 	t.Helper()
-	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, func(context.Context, string, int) *Relay { return r })
+	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, func(context.Context) *Relay { return r })
 	require.NoError(t, err)
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
@@ -520,7 +520,7 @@ func TestRelayGrantForAnotherAddressIsNotUsed(t *testing.T) {
 		"another host": f.relay(t, "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", 5432, "ws://127.0.0.1:1/"),
 		"no relay":     nil,
 	} {
-		cfg, err := poolConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full"), func() *trustprofile.Set { return f.set }, func(context.Context, string, int) *Relay { return r })
+		cfg, err := poolConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full"), func() *trustprofile.Set { return f.set }, func(context.Context) *Relay { return r })
 		require.NoError(t, err)
 		cc := cfg.ConnConfig.Copy()
 		require.NoError(t, cfg.BeforeConnect(context.Background(), cc), name)
@@ -738,7 +738,7 @@ func TestConnectEngineGoesThroughTheRelay(t *testing.T) {
 	r.Observe = func(err error) { observed = append(observed, err) }
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err := connectEngine(ctx, relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context, string, int) *Relay { return r })
+	_, err := connectEngine(ctx, relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r })
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
 	require.Equal(t, "28P01", pgErr.Code)
@@ -800,7 +800,7 @@ func TestRelayConnectTimesOutAfterReady(t *testing.T) {
 	r := f.relay(t, relayPooler, 6543, url)
 	r.connectTimeout = 300 * time.Millisecond
 	start := time.Now()
-	_, err := connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context, string, int) *Relay { return r })
+	_, err := connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r })
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 5*time.Second)
 }

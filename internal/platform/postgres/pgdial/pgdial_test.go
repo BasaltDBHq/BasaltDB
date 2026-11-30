@@ -33,7 +33,7 @@ func TestDefaultModeUnlessTheStringSetsOne(t *testing.T) {
 		require.NoError(t, err, dsn)
 		require.Equal(t, want, cfg.DefaultQueryExecMode, dsn)
 
-		pool, err := pgdial.PoolConfig(dsn)
+		pool, err := pgdial.PoolConfig(dsn, nil)
 		require.NoError(t, err, dsn)
 		require.Equal(t, want, pool.ConnConfig.DefaultQueryExecMode, dsn)
 	}
@@ -85,7 +85,7 @@ func TestBuiltInRootsForTheirHosts(t *testing.T) {
 		require.NoError(t, err, dsn)
 		require.True(t, trusts(cfg.TLSConfig.RootCAs, profile), dsn)
 		require.False(t, trusts(cfg.TLSConfig.RootCAs, other), dsn)
-		pool, err := pgdial.PoolConfig(dsn)
+		pool, err := pgdial.PoolConfig(dsn, nil)
 		require.NoError(t, err, dsn)
 		require.Nil(t, pool.ConnConfig.TLSConfig.RootCAs, "the pool's own config stays as parsed")
 		tc := poolTLS(t, pool)
@@ -95,7 +95,7 @@ func TestBuiltInRootsForTheirHosts(t *testing.T) {
 	cfg, err := pgdial.ConnConfig("postgres://u:p@db.example.com:5432/postgres?sslmode=verify-full")
 	require.NoError(t, err)
 	require.Nil(t, cfg.TLSConfig.RootCAs)
-	pool, err := pgdial.PoolConfig("postgres://u:p@db.example.com:5432/postgres?sslmode=verify-full")
+	pool, err := pgdial.PoolConfig("postgres://u:p@db.example.com:5432/postgres?sslmode=verify-full", nil)
 	require.NoError(t, err)
 	require.Nil(t, poolTLS(t, pool).RootCAs)
 }
@@ -153,7 +153,7 @@ func TestPoolPicksUpANewProfile(t *testing.T) {
 	pgdial.SetTrust(set.Load)
 	t.Cleanup(func() { pgdial.SetTrust(nil) })
 
-	cfg, err := pgdial.PoolConfig("postgres://u:p@" + host + ":5432/postgres?sslmode=verify-full")
+	cfg, err := pgdial.PoolConfig("postgres://u:p@"+host+":5432/postgres?sslmode=verify-full", nil)
 	require.NoError(t, err)
 	cfg.ConnConfig.LookupFunc = func(context.Context, string) ([]string, error) { return []string{"127.0.0.1"}, nil }
 	cfg.ConnConfig.DialFunc = trustprofiletest.Serve(t, cert)

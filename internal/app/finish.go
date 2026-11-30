@@ -25,13 +25,13 @@ func (c agentConn) SetupRecorded(ctx context.Context, id uuid.UUID) (bool, error
 func (c agentConn) Close(ctx context.Context) error { return c.conn.Close(ctx) }
 
 // connectAgent logs in with dsn for the setup finisher, through the
-// database relay when the engine's grant names its host and port, as the
-// agent's pool does (pgdial.ConnectEngine). A login the
+// database relay with the agent's own relay when its grant names the
+// host and port, as the agent's pool does (pgdial.ConnectEngine). A login the
 // database refuses keeps its Postgres error, which setup.LoginRefused
 // reads; any other is the store's mapped error, as the agent service reads
 // them (postgres.MapError).
-func connectAgent(ctx context.Context, dsn string) (handoff.AgentLogin, error) {
-	conn, err := pgdial.ConnectEngine(ctx, dsn)
+func connectAgent(ctx context.Context, dsn string, relay pgdial.RelaySource) (handoff.AgentLogin, error) {
+	conn, err := pgdial.ConnectEngine(ctx, dsn, relay)
 	switch {
 	case setup.LoginRefused(pgErrors{}, err):
 		return nil, err
@@ -46,12 +46,15 @@ func connectAgent(ctx context.Context, dsn string) (handoff.AgentLogin, error) {
 // the Postgres adapter and reading a refused login's server message with
 // it.
 func agentFinisher(configPath, agent, credFile string, files handoff.FinishFiles, login handoff.LoginTarget,
-	password interface{ Set(string) }, reset func(), log *slog.Logger,
+	password interface{ Set(string) }, reset func(), relay pgdial.RelaySource, log *slog.Logger,
 ) *handoff.Finisher {
 	return &handoff.Finisher{
 		ConfigPath: configPath, Agent: agent, CredFile: credFile, Files: files,
 		Login: login, Parse: parseLogin, Password: password, Reset: reset,
-		Connect: connectAgent, Errors: pgErrors{}, Log: log,
+		Connect: func(ctx context.Context, dsn string) (handoff.AgentLogin, error) {
+			return connectAgent(ctx, dsn, relay)
+		},
+		Errors: pgErrors{}, Log: log,
 	}
 }
 

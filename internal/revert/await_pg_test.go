@@ -47,7 +47,7 @@ func TestRequestRevertWaitCancelled(t *testing.T) {
 
 	// The revert use case as the engine runs its wait: the agent's store,
 	// and the delivery's poll loop.
-	pool, _, err := postgres.NewSwitchablePool(ctx, a.URL, 2)
+	pool, _, err := postgres.NewSwitchablePool(ctx, a.URL, 2, nil)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	finds := &countedFinds{Store: postgres.NewStore(resultsize.Pool(pool), action.DefaultLimits(), time.Now)}

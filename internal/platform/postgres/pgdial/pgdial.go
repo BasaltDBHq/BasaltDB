@@ -136,15 +136,19 @@ func Connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
 // BeforeConnect trusts, on each new connection's copy of the config, the
 // roots of the profile that matches each host as Trust gives them then. A
 // caller that sets its own BeforeConnect calls the one it replaces first.
-func PoolConfig(dsn string) (*pgxpool.Config, error) {
-	return poolConfig(dsn, Trust, currentRelay)
+//
+// relay is one agent's database relay on the engine: a new connection to
+// the host and port its grant names goes through the relay, on its
+// stricter rules, or fails. nil relay (the CLI, tests) is always direct.
+func PoolConfig(dsn string, relay RelaySource) (*pgxpool.Config, error) {
+	return poolConfig(dsn, Trust, relay)
 }
 
 // poolConfig is PoolConfig with the trust profiles and the database relay
 // read from trust and relay on each new connection. A connection to the
 // host and port the relay's grant names goes through the relay, on its
 // stricter rules, or fails; every other connection is direct.
-func poolConfig(dsn string, trust func() *trustprofile.Set, relay func(context.Context, string, int) *Relay) (*pgxpool.Config, error) {
+func poolConfig(dsn string, trust func() *trustprofile.Set, relay RelaySource) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
@@ -157,11 +161,15 @@ func poolConfig(dsn string, trust func() *trustprofile.Set, relay func(context.C
 }
 
 // route makes cfg, a new connection's config, go through the relay that
-// relay gives for cfg's host and port when its grant names them, on the relay's stricter
+// relay gives (one agent's) when its grant names cfg's host and port, on the relay's stricter
 // rules or not at all; any other connection is direct and trusts set's
 // profiles.
-func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay func(context.Context, string, int) *Relay) error {
-	if r := relay(ctx, cfg.Host, int(cfg.Port)); r != nil {
+func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay RelaySource) error {
+	if relay == nil {
+		trustConfig(cfg, set)
+		return nil
+	}
+	if r := relay(ctx); r != nil {
 		p, err := r.parsed()
 		if err != nil {
 			return err
@@ -174,16 +182,17 @@ func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay
 	return nil
 }
 
-// ConnectEngine is Connect for a connection the engine opens on the
+// ConnectEngine is Connect for a connection the engine opens on an
 // agent's own credential outside its pool: it goes through the database
-// relay as the pool's do (SetRelay). Never use it for a probe with a wrong
-// password: through the relay, a host may ban the address the relay uses.
-func ConnectEngine(ctx context.Context, dsn string) (*pgx.Conn, error) {
-	return connectEngine(ctx, dsn, Trust(), currentRelay)
+// relay with that agent's relay, as the agent's pool does (PoolConfig);
+// nil relay is Connect. Never use it for a probe with a wrong password:
+// through the relay, a host may ban the address the relay uses.
+func ConnectEngine(ctx context.Context, dsn string, relay RelaySource) (*pgx.Conn, error) {
+	return connectEngine(ctx, dsn, Trust(), relay)
 }
 
 // connectEngine is ConnectEngine with set's profiles and relay's relay.
-func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay func(context.Context, string, int) *Relay) (*pgx.Conn, error) {
+func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay RelaySource) (*pgx.Conn, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err

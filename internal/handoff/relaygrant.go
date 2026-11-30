@@ -514,7 +514,9 @@ func byteSize(n int64) string {
 	return strconv.FormatInt(n, 10) + " bytes"
 }
 
-// RelayGrantSet is the engine's relay grants, one per agent.
+// RelayGrantSet is the engine's relay grants, one per agent. Nothing
+// looks a grant up across agents: each agent's connections use only its
+// own (Agent).
 type RelayGrantSet struct {
 	agents []string
 	grants map[string]*RelayGrants
@@ -540,20 +542,6 @@ func (s *RelayGrantSet) Agent(agent string) *RelayGrants {
 		return nil
 	}
 	return s.grants[agent]
-}
-
-// For is the grants whose stored grant names host and port, nil when none
-// does: a connection to that database goes through the relay with it.
-func (s *RelayGrantSet) For(host string, port int) *RelayGrants {
-	if s == nil {
-		return nil
-	}
-	for _, a := range s.agents {
-		if g := s.grants[a]; g.Matches(host, port) {
-			return g
-		}
-	}
-	return nil
 }
 
 // Run renews every agent's grant until ctx ends.

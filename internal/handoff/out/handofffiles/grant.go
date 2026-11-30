@@ -31,7 +31,8 @@ type grantJSON struct {
 
 func (f GrantFile) path() string { return filepath.Join(f.Dir, f.Agent+GrantFileSuffix) }
 
-// Load is the stored grant, "" when there is no file.
+// Load is the stored grant, "" when there is no file. Only a file this
+// process's user owns is read; a root engine never opens grants.
 func (f GrantFile) Load() (string, error) {
 	raw, _, err := config.ReadOwnCredentialLimit(f.path(), grantMaxBytes)
 	switch {

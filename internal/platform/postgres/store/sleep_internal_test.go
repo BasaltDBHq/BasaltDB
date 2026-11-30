@@ -20,8 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/budget"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgstatement"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
 )
 
 // fakeAction is what the fake server does with one statement.
@@ -42,6 +44,8 @@ const (
 // sleep: its client waits until a timeout ends the wait.
 type fakePG struct {
 	plan func(conn int, sql string) fakeAction
+	// rows is how many rows the agent's statement returns; 0 is one.
+	rows int
 
 	mu      sync.Mutex
 	dials   int
@@ -213,6 +217,9 @@ func (s *fakeSession) statement(sql string, simple bool) bool {
 			s.be.Send(desc)
 		}
 		s.be.Send(row)
+		for i := 1; i < s.f.rows && lower == agentRead; i++ {
+			s.be.Send(row)
+		}
 		if act == fakeRowsDrop {
 			_ = s.be.Flush()
 			return false
@@ -380,6 +387,33 @@ func TestReadRetriesOnceWhenTheConnectionIsLostAtThePinOrTheTimeout(t *testing.T
 		require.Equal(t, 1, f.count(agentRead), at)
 		require.Equal(t, 2, f.countContaining(at), at)
 	}
+}
+
+// The rows of a read are charged to the call's budget once each, through
+// the transaction that notes them: a read that costs more than half of the
+// budget and less than all of it succeeds, and one just over it is stopped
+// (SIZE_LIMIT).
+func TestReadChargesEachRowOnce(t *testing.T) {
+	t.Parallel()
+	const rows = 2
+	desc, row := result(agentRead)
+	fds := make([]pgconn.FieldDescription, 0, len(desc.Fields))
+	for _, fd := range desc.Fields {
+		fds = append(fds, pgconn.FieldDescription{Name: string(fd.Name), DataTypeOID: fd.DataTypeOID})
+	}
+	cost := int64(resultsize.RowCost(fds, row.Values))
+	f := newFakePG(nil)
+	f.rows = rows
+	r := NewReader(resultsize.Budgeted(f.pool(t)), action.DefaultLimits(), time.Now)
+
+	ctx := budget.WithMax(context.Background(), rows*cost+rows*cost/2)
+	res, err := r.Read(ctx, agentRead, nil, action.Statement{})
+	require.NoError(t, err)
+	require.Len(t, res.Rows, rows)
+
+	ctx = budget.WithMax(context.Background(), rows*cost-1)
+	_, err = r.Read(ctx, agentRead, nil, action.Statement{})
+	require.ErrorIs(t, err, budget.ErrSizeLimit)
 }
 
 // A read runs again once at most: lost twice, it returns the error.

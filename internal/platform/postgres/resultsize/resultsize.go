@@ -54,9 +54,10 @@ func RowCost(fds []pgconn.FieldDescription, raw [][]byte) int {
 // Rows charges each row of rows to ctx's budget as it is read. Past the
 // budget Next returns false, Err returns ErrSizeLimit, and cancel (the
 // query's context) stops the statement instead of draining it. Rows already
-// charging are returned as they are, so a row is never charged twice.
+// charging, themselves or under a wrapper that unwraps to them (Unwrap()
+// pgx.Rows), are returned as they are, so a row is never charged twice.
 func Rows(ctx context.Context, rows pgx.Rows, cancel context.CancelFunc) pgx.Rows {
-	if _, ok := rows.(*budgetRows); ok {
+	if charging(rows) {
 		return rows
 	}
 	b := budget.From(ctx)
@@ -64,6 +65,20 @@ func Rows(ctx context.Context, rows pgx.Rows, cancel context.CancelFunc) pgx.Row
 		return rows
 	}
 	return &budgetRows{Rows: rows, budget: b, cancel: cancel}
+}
+
+// charging reports whether rows, or rows they wrap, are budgetRows.
+func charging(rows pgx.Rows) bool {
+	for {
+		if _, ok := rows.(*budgetRows); ok {
+			return true
+		}
+		w, ok := rows.(interface{ Unwrap() pgx.Rows })
+		if !ok {
+			return false
+		}
+		rows = w.Unwrap() //nolint:sqlclosecheck // only looked at: the caller closes the rows it handed in
+	}
 }
 
 type budgetRows struct {

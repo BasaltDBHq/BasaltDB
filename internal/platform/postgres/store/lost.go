@@ -80,6 +80,10 @@ type seenRows struct {
 	seen *bool
 }
 
+// Unwrap is the rows seenRows notes, so resultsize.Rows sees rows that
+// already charge the call's budget and does not charge them again.
+func (r seenRows) Unwrap() pgx.Rows { return r.Rows }
+
 func (r seenRows) Next() bool {
 	if !r.Rows.Next() {
 		return false

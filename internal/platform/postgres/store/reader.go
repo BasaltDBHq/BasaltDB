@@ -82,14 +82,18 @@ func (r *Reader) readRaw(ctx context.Context, sql string, params []any, stmt act
 
 // readOnce runs the read once, in its own read-only transaction. retry is
 // true when it failed because its connection was lost before any row of
-// any of its statements arrived (connectionLost): a connection that died
+// the agent's statement arrived (connectionLost): a connection that died
 // while the machine slept or was paused. Only then does readRaw run it
 // once more, on another connection of the pool (the lost one is closed and
 // never handed out again). The transaction is read-only and the agent's
 // statement can call only side-effect-free functions, so running it again
-// changes nothing; no row was charged to the call's budget either. A write
-// is never run again: it does not come here.
+// changes nothing. A write is never run again: it does not come here.
+//
+// The deferred check sets retry for every return; the returns below leave
+// it false.
 func (r *Reader) readOnce(ctx context.Context, sql string, params []any, stmt action.Statement) (res action.ReadResult, retry bool, err error) {
+	// A statement without row sources (an aggregate, or one this store did
+	// not check) reads without versions.
 	sources, _ := stmt.Handle.([]pgstatement.RowSource)
 	var seen bool
 	defer func() {
@@ -97,29 +101,39 @@ func (r *Reader) readOnce(ctx context.Context, sql string, params []any, stmt ac
 	}()
 	begun, err := r.pool.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 	if err != nil {
-		return action.ReadResult{}, false, err
+		return action.ReadResult{}, retry, err
 	}
+	// The agent's statements run on tx, which notes their first row. The
+	// guarded-table lookup runs on begun: its rows are the engine's own
+	// catalog rows, and reading them again on a retry is harmless.
 	tx := seenTx{Tx: begun, seen: &seen}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-	if err = setTimeout(ctx, tx, r.limits); err != nil {
-		return action.ReadResult{}, false, err
+	// A read-only transaction has nothing to commit; rollback ends it.
+	defer func() { _ = begun.Rollback(context.WithoutCancel(ctx)) }()
+	if err = setTimeout(ctx, begun, r.limits); err != nil {
+		return action.ReadResult{}, retry, err
 	}
 
-	res, ok, err := r.readVersioned(ctx, tx, sql, params, sources)
+	res, ok, err := r.readVersioned(ctx, tx, begun, sql, params, sources)
 	if err != nil {
-		return action.ReadResult{}, false, err
+		return action.ReadResult{}, retry, err
 	}
 	if !ok {
 		res.Columns, res.Rows, _, err = runText(ctx, tx, sql, params, r.limits.ReadRowLimit, 0)
 		if err != nil {
-			return action.ReadResult{}, false, err
+			return action.ReadResult{}, retry, err
 		}
 	}
-	return res, false, nil
+	return res, retry, nil
 }
 
-func (r *Reader) readVersioned(ctx context.Context, tx pgx.Tx, sql string, params []any, sources []pgstatement.RowSource) (action.ReadResult, bool, error) {
-	versioned, oids, err := guardedSources(ctx, tx, sources)
+// readVersioned runs the statement with version columns under a savepoint
+// of tx, after looking up its guarded sources on catalog (the same
+// transaction, its rows not noted as the agent's).
+// ok is false when no source is a guarded table, or the rewritten
+// statement failed to plan (a class 42 error) and was rolled back: the
+// caller then runs the original.
+func (r *Reader) readVersioned(ctx context.Context, tx, catalog pgx.Tx, sql string, params []any, sources []pgstatement.RowSource) (action.ReadResult, bool, error) {
+	versioned, oids, err := guardedSources(ctx, catalog, sources)
 	if err != nil || len(versioned) == 0 {
 		return action.ReadResult{}, false, err
 	}

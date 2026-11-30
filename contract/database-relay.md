@@ -2,7 +2,7 @@
 
 Planned. A bot's computer that reaches the web but not a database (its network answers every host with a fake address and carries only HTTPS) cannot run the engine's direct Postgres connection. For that case only, the engine sends the person's Postgres connection through the **database relay**, a hosted service. The relay carries bytes and cannot read or change them: the engine's TLS session to the database runs inside the tunnel, end to end, with a verified certificate. This section is everything the engine sends to the relay and checks about it. The relay's internals (hosting, storage, the numbers it applies beyond the limits below) are not part of the contract, and neither is how the connect service signs a grant.
 
-The relay is a feature of the paid BasaltVault service and needs an account. It is not the [Vault channel](vault-channel.md#vault-channel): that one pairs a portal page with the engine, this one carries the engine's database connection. They share the engine's signing key and nothing else.
+The relay is a feature of the paid BasaltVault service and needs an account. It is not the [page relay channel](vault-channel.md#vault-channel): that one pairs a portal page with the engine, this one carries the engine's database connection. They share the engine's signing key and nothing else.
 
 ### When the engine uses the relay
 
@@ -78,7 +78,7 @@ One database belongs to exactly one region, so a grant's limits stay inside one 
 
 ### Close codes
 
-WebSocket close codes with the name as the close reason, sent by the relay. They are outside the [Vault channel's](vault-channel.md#close-codes) registry. A code only decides what the engine tells the person; nothing else trusts it.
+WebSocket close codes with the name as the close reason, sent by the relay. They are outside the [page relay channel's](vault-channel.md#close-codes) registry. A code only decides what the engine tells the person; nothing else trusts it.
 
 | Code | Name | When | What the engine tells the person |
 |---|---|---|---|

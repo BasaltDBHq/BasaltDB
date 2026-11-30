@@ -21,6 +21,7 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgstatement"
 )
 
 // fakeAction is what the fake server does with one statement.
@@ -111,6 +112,20 @@ func (f *fakePG) count(prefix string) int {
 	return n
 }
 
+// countContaining is how many times a statement containing part reached
+// the server.
+func (f *fakePG) countContaining(part string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for sql, c := range f.counted {
+		if strings.Contains(sql, part) {
+			n += c
+		}
+	}
+	return n
+}
+
 func (f *fakePG) serve(n int, c net.Conn) {
 	defer c.Close()
 	be := pgproto3.NewBackend(c, c)
@@ -163,7 +178,8 @@ func (s *fakeSession) handle(msg pgproto3.FrontendMessage) bool {
 		s.be.Send(&pgproto3.BindComplete{})
 	case *pgproto3.Describe:
 		if isSelect(s.sql) {
-			s.be.Send(oneColumn())
+			desc, _ := result(s.sql)
+			s.be.Send(desc)
 			break
 		}
 		s.be.Send(&pgproto3.NoData{})
@@ -192,10 +208,11 @@ func (s *fakeSession) statement(sql string, simple bool) bool {
 	case lower == "" || strings.HasPrefix(lower, "--"):
 		s.be.Send(&pgproto3.EmptyQueryResponse{})
 	case isSelect(lower):
+		desc, row := result(lower)
 		if simple {
-			s.be.Send(oneColumn())
+			s.be.Send(desc)
 		}
-		s.be.Send(&pgproto3.DataRow{Values: [][]byte{[]byte("1")}})
+		s.be.Send(row)
 		if act == fakeRowsDrop {
 			_ = s.be.Flush()
 			return false
@@ -205,7 +222,7 @@ func (s *fakeSession) statement(sql string, simple bool) bool {
 		s.be.Send(&pgproto3.CommandComplete{CommandTag: []byte(strings.ToUpper(strings.Fields(lower)[0]))})
 	}
 	switch {
-	case strings.HasPrefix(lower, "begin"):
+	case strings.HasPrefix(lower, "begin"), strings.HasPrefix(lower, "rollback to"):
 		s.status = 'T'
 	case strings.HasPrefix(lower, "commit"), strings.HasPrefix(lower, "rollback"):
 		s.status = 'I'
@@ -220,11 +237,38 @@ func isSelect(sql string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(sql)), "select")
 }
 
-func oneColumn() *pgproto3.RowDescription {
-	const int4OID, int4Size = 23, 4
-	return &pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{{
-		Name: []byte("n"), DataTypeOID: int4OID, DataTypeSize: int4Size, TypeModifier: -1,
-	}}}
+// result is a SELECT's description and its one row. The guard's lookup of
+// guarded tables finds public.leads; the agent's statement rewritten with
+// version columns (it reads xmin) returns them after its own column; any
+// other SELECT returns one int4.
+func result(sql string) (*pgproto3.RowDescription, *pgproto3.DataRow) {
+	const (
+		int4OID, int4Size = 23, 4
+		textOID, oidOID   = 25, 26
+		textArrayOID      = 1009
+		jsonOID           = 114
+		leadsOID          = "16384"
+	)
+	field := func(name string, oid uint32, size int16) pgproto3.FieldDescription {
+		return pgproto3.FieldDescription{Name: []byte(name), DataTypeOID: oid, DataTypeSize: size, TypeModifier: -1}
+	}
+	sql = strings.ToLower(sql)
+	switch {
+	case strings.Contains(sql, "agent_guarded_tables"):
+		desc := &pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{
+			field("name", textOID, -1), field("table_name", textOID, -1),
+			field("table_oid", oidOID, int4Size), field("pk_cols", textArrayOID, -1),
+		}}
+		return desc, &pgproto3.DataRow{Values: [][]byte{
+			[]byte(`"public"."leads"`), []byte("public.leads"), []byte(leadsOID), []byte("{id}"),
+		}}
+	case strings.Contains(sql, "xmin"):
+		return &pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{
+			field("n", int4OID, int4Size), field("key", jsonOID, -1), field("version", textOID, -1),
+		}}, &pgproto3.DataRow{Values: [][]byte{[]byte("1"), []byte(`{"id":1}`), []byte("777")}}
+	}
+	return &pgproto3.RowDescription{Fields: []pgproto3.FieldDescription{field("n", int4OID, int4Size)}},
+		&pgproto3.DataRow{Values: [][]byte{[]byte("1")}}
 }
 
 // agentRead is the agent's statement in these tests: the fake server tells
@@ -293,6 +337,49 @@ func TestReadRetriesOnceWhenTheConnectionIsLostAtBegin(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, 1, f.count(agentRead))
 	require.GreaterOrEqual(t, f.dialCount(), 2)
+}
+
+// A read of a guarded table looks its table up first: those are the
+// engine's own catalog rows, not the agent's, so a connection lost after the
+// lookup and before the agent's statement returned a row still runs the
+// read once more.
+func TestReadOfAGuardedTableRetriesWhenLostAfterTheLookup(t *testing.T) {
+	t.Parallel()
+	f := newFakePG(func(conn int, sql string) fakeAction {
+		if conn == 1 && strings.Contains(sql, "xmin") {
+			return fakeDrop
+		}
+		return fakeAnswer
+	})
+	r := NewReader(f.pool(t), action.DefaultLimits(), time.Now)
+	stmt := action.Statement{Handle: []pgstatement.RowSource{{Schema: "public", Name: "leads"}}}
+
+	res, err := r.Read(context.Background(), agentRead, nil, stmt)
+	require.NoError(t, err)
+	require.Equal(t, []map[string]any{{"n": json.Number("1")}}, res.Rows)
+	require.Len(t, res.Versions, 1, "read with versions on the second run")
+	require.Equal(t, 2, f.count("select n.name"), "the lookup ran on each run")
+	require.Equal(t, 2, f.countContaining("xmin"), "the agent's statement ran once more")
+}
+
+// Lost at the session pin or at the statement timeout, before the agent's
+// statement was sent, the read runs once more too.
+func TestReadRetriesOnceWhenTheConnectionIsLostAtThePinOrTheTimeout(t *testing.T) {
+	t.Parallel()
+	for _, at := range []string{"timezone", "statement_timeout"} {
+		f := newFakePG(func(conn int, sql string) fakeAction {
+			if conn == 1 && strings.Contains(sql, at) {
+				return fakeDrop
+			}
+			return fakeAnswer
+		})
+		r := NewReader(f.pool(t), action.DefaultLimits(), time.Now)
+
+		_, err := r.Read(context.Background(), agentRead, nil, action.Statement{})
+		require.NoError(t, err, at)
+		require.Equal(t, 1, f.count(agentRead), at)
+		require.Equal(t, 2, f.countContaining(at), at)
+	}
 }
 
 // A read runs again once at most: lost twice, it returns the error.

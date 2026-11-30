@@ -279,6 +279,11 @@ type Setup struct {
 	// pin only when its own reading matches (CONTRACT.md, A changed
 	// certificate on persona 2). Kept past expiry for the collect window.
 	CertificateChanged bool `json:"certificateChanged,omitempty"`
+	// Network is WEB_ONLY for a connect-only code made on a web-only
+	// network (CONTRACT.md, Setup, Web-only networks): the engine may use
+	// the database relay for it, with a grant and only while its own check
+	// still finds a web-only network.
+	Network string `json:"network,omitempty" validate:"omitempty,eq=WEB_ONLY"`
 }
 
 // ConnectOnly reports whether s is a connect-only setup: its engine

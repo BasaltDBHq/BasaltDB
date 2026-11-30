@@ -55,7 +55,7 @@ var (
 // later than the setupId's time plus 10 minutes). Failing one is INVALID.
 // None of these depend on the clock.
 func (p Payload) Validate() error {
-	checks := []func() error{p.validateHeader, p.validateTarget, p.validateGuard, p.validateAgent, p.validateExpiry, p.validateEngine, p.validateConnectOnly, p.validateTrustPin}
+	checks := []func() error{p.validateHeader, p.validateTarget, p.validateGuard, p.validateAgent, p.validateExpiry, p.validateEngine, p.validateConnectOnly, p.validateTrustPin, p.validateNetwork}
 	for _, c := range checks {
 		if err := c(); err != nil {
 			return err
@@ -225,6 +225,19 @@ func (p Payload) validateTrustPin() error {
 		return invalid("an install carries no trustPin")
 	case !trustPinPattern.MatchString(p.TrustPin):
 		return invalid("trustPin is not a SHA-256 in lowercase hex")
+	}
+	return nil
+}
+
+// validateNetwork checks network: WEB_ONLY, in a code without target only.
+func (p Payload) validateNetwork() error {
+	switch {
+	case p.Network == "":
+		return nil
+	case !p.ConnectOnly():
+		return invalid("network is only in a code without target")
+	case p.Network != NetworkWebOnly:
+		return invalid("network is not WEB_ONLY")
 	}
 	return nil
 }

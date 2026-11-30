@@ -270,6 +270,11 @@ func (e remoteEnv) FetchChain() func(ctx context.Context, host string, port int)
 	return e.c.FetchChain
 }
 
+// WebOnlyNetwork is the IO's check, false when it has none.
+func (e remoteEnv) WebOnlyNetwork(ctx context.Context) bool {
+	return e.c.WebOnly != nil && e.c.WebOnly(ctx)
+}
+
 // MkdirStateDir makes the engine's state directory with the engine's mode.
 func (e remoteEnv) MkdirStateDir(path string) error { return os.MkdirAll(path, engine.StateDirMode) }
 

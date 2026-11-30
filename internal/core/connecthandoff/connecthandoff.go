@@ -75,6 +75,11 @@ type Collected struct {
 	// no trust by itself: Prober.Approve checks it against the chain the
 	// engine reads.
 	TrustRoot string
+	// RelayGrant is the database relay's grant that came with a SET_UP
+	// address, or "": the connect service hands one only for a setup code
+	// marked WEB_ONLY whose approval showed the relay's disclosure. The
+	// engine ignores it unless PathChooser finds the network still web-only.
+	RelayGrant string
 }
 
 // SetUp reports whether the address is the setup's own: only then may the

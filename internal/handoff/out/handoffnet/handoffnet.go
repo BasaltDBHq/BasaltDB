@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/x509"
 	"net"
+	"net/http"
 	"net/netip"
 	"strconv"
+	"time"
 
 	"github.com/basaltdbhq/basaltdb/pkg/trustpin"
 )
@@ -30,4 +32,25 @@ func dialTo(dial trustpin.Dial, ip netip.Addr, port int) trustpin.Dial {
 		var d net.Dialer
 		return d.DialContext(ctx, network, to)
 	}
+}
+
+// httpsTimeout bounds the HTTPS request of one web-only check.
+const httpsTimeout = 10 * time.Second
+
+// HTTPSHead is handoff.WebOnly's HTTPS reach over the system's network: any HTTP answer
+// counts, the relay's own status does not matter.
+func HTTPSHead(ctx context.Context, host string) bool {
+	ctx, cancel := context.WithTimeout(ctx, httpsTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+host+"/", http.NoBody)
+	if err != nil {
+		return false
+	}
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	_ = resp.Body.Close()
+	return true
 }

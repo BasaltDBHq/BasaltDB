@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handoffnet"
 	"github.com/basaltdbhq/basaltdb/internal/lib/certroots"
 	"github.com/basaltdbhq/basaltdb/internal/lib/sysdns"
@@ -15,6 +16,9 @@ import (
 func wireHandoff(o handoffOptions) handoffOptions {
 	if o.Prober.Resolver == nil {
 		o.Prober.Resolver = sysdns.Resolver{}
+	}
+	if o.Prober.WebOnly == nil {
+		o.Prober.WebOnly = &handoff.WebOnly{Resolver: o.Prober.Resolver, HTTPS: handoffnet.HTTPSHead}
 	}
 	if o.Prober.ReadChain == nil {
 		o.Prober.ReadChain = handoffnet.ReadChain

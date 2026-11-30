@@ -53,6 +53,10 @@ const (
 	// ReasonAddressRefused: the host resolves to an address the engine
 	// never connects to.
 	ReasonAddressRefused = "ADDRESS_REFUSED"
+	// ReasonWebOnlyNetwork: the network answers every name with an address
+	// in 198.18.0.0/15 and carries only HTTPS (WebOnly), so the direct
+	// connection cannot work; it is not a refused address.
+	ReasonWebOnlyNetwork = "WEB_ONLY_NETWORK"
 	// ReasonNoRoute: no address of the server accepted a connection (a
 	// host that does not resolve counts as this too).
 	ReasonNoRoute = "NO_ROUTE"
@@ -127,6 +131,9 @@ type Prober struct {
 	// Resolver resolves the host once; internal/app gives
 	// sysdns.Resolver. It is required to resolve.
 	Resolver Resolver
+	// WebOnly tells a web-only network from a refused address; nil never
+	// reports WEB_ONLY_NETWORK. internal/app gives the system's.
+	WebOnly *WebOnly
 	// Dial opens the TCP connection to the checked address; nil dials it.
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
 	// ReadChain reads the chain host presents at ip and port with the TLS
@@ -288,6 +295,9 @@ func (p Prober) Resolve(ctx context.Context, a setupcode.Address) (netip.Addr, e
 	ip, err := Pick(ctx, p.Resolver, a.Host)
 	switch {
 	case errors.Is(err, setupcode.ErrAddressInvalid):
+		if p.WebOnly != nil && p.WebOnly.Check(ctx, a.Host) {
+			return netip.Addr{}, &ReachError{Reason: ReasonWebOnlyNetwork}
+		}
 		return netip.Addr{}, &ReachError{Reason: ReasonAddressRefused}
 	case err != nil:
 		return netip.Addr{}, &ReachError{Reason: ReasonNoRoute}

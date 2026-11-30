@@ -87,6 +87,7 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 		Agent: a.Name, Setup: *a.Setup, Collector: collector, Prober: env.handoff.Prober,
 		Files:   handofffiles.SetupFiles{ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Pins: trustPins{}},
 		Changed: reload, Log: log.With("component", "connect"), Now: env.handoff.now(), Cache: cache,
+		Path: pathChooser(env.handoff),
 	})
 	if err != nil {
 		return agentRuntime{}, fmt.Errorf("agent %s: %w", a.Name, err)
@@ -128,4 +129,14 @@ func newRepin(env agentEnv, a config.Agent, cc *pgx.ConnConfig, log *slog.Logger
 	}
 	log.Info("the agent's pinned database presents another certificate; collecting the one trusted on the connect page", "setupId", a.Setup.SetupID)
 	return r.Run
+}
+
+// pathChooser is the choice between the direct path and the relay, which
+// repeats the web-only check on this machine; always direct when the prober
+// has no such check.
+func pathChooser(o handoffOptions) *handoff.PathChooser {
+	if o.Prober.WebOnly == nil {
+		return nil
+	}
+	return &handoff.PathChooser{Check: o.Prober.WebOnly.Check, Now: o.now()}
 }

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -252,6 +253,27 @@ func TestInitRemoteConnectOnlyOverTheBudget(t *testing.T) {
 
 // Not as root, the path a bot's engine user takes: init makes the engine's
 // key itself and writes .secret by path.
+// On a web-only network the connect-only code carries network WEB_ONLY, and
+// its fingerprint covers it; on a normal network the code has none.
+func TestInitRemoteConnectOnlyWebOnly(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("/tmp", "bt")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	e := remoteEnv{host: newFakeHost(t), login: refusedLogin, probe: noNetworkProbe, noNetwork: true}
+	normal := remoteWith(t, e, filepath.Join(dir, "a.json"), connectOnlyArgs...)
+	require.Empty(t, normal.payload.Network)
+
+	e.webOnly = func(context.Context) bool { return true }
+	web := remoteWith(t, e, filepath.Join(dir, "b.json"), connectOnlyArgs...)
+	require.Equal(t, setupcode.NetworkWebOnly, web.payload.Network)
+	require.Equal(t, web.payload.Fingerprint(), web.res.Fingerprint)
+	plain := web.payload
+	plain.Network = ""
+	require.NotEqual(t, plain.Fingerprint(), web.res.Fingerprint, "the fingerprint covers network")
+	require.Equal(t, setupcode.NetworkWebOnly, web.cfg.Agents[0].Setup.Network)
+}
+
 func TestInitRemoteConnectOnlyNotAsRoot(t *testing.T) {
 	t.Parallel()
 	// Not as root the sockets sit next to the config: a short directory,

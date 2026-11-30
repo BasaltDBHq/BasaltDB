@@ -148,7 +148,7 @@ func CheckBuildVersion(version string) error {
 func NewSetup(p setupcode.Payload, code string) config.Setup {
 	return config.Setup{
 		SetupID: p.SetupID, Kind: string(p.Kind), GuardVersion: p.Guard.To,
-		ExpiresAt: p.ExpiresAt, Code: code, Fingerprint: p.Fingerprint(), AwaitingAddress: p.ConnectOnly(),
+		ExpiresAt: p.ExpiresAt, Code: code, Fingerprint: p.Fingerprint(), AwaitingAddress: p.ConnectOnly(), Network: p.Network,
 	}
 }
 

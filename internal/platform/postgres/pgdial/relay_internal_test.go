@@ -804,3 +804,54 @@ func TestRelayConnectTimesOutAfterReady(t *testing.T) {
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 5*time.Second)
 }
+
+func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
+	f := newRelayFixture(t)
+	host := "db.abcdefghijklmnopqrst.supabase.co"
+	token := func(limit, port int) string {
+		c := relaygranttest.For(f.keys.EngineID(), host, port)
+		c.Limits.OpenConnections = limit
+		return relaygranttest.Token(t, c)
+	}
+	source := func(tok string) RelaySource {
+		return func(context.Context) *Relay { return NewRelay(tok, f.keys, "") }
+	}
+	pool := func(t *testing.T, dsn string) *pgxpool.Config {
+		cfg, err := PoolConfig(dsn, nil)
+		require.NoError(t, err)
+		cfg.MaxConns = 4
+		return cfg
+	}
+	dsn := relayDSN(host, 5432, "sslmode=verify-full")
+
+	t.Run("the grant's limit is the pool size, below or above the caller's", func(t *testing.T) {
+		for _, limit := range []int{3, 10} {
+			cfg := pool(t, dsn)
+			require.True(t, ApplyRelayPool(context.Background(), cfg, source(token(limit, 5432))))
+			require.EqualValues(t, limit, cfg.MaxConns)
+		}
+	})
+	t.Run("connections are retired before the relay's 30 minutes and 10 idle minutes", func(t *testing.T) {
+		cfg := pool(t, dsn)
+		require.True(t, ApplyRelayPool(context.Background(), cfg, source(token(3, 5432))))
+		require.Equal(t, 25*time.Minute, cfg.MaxConnLifetime)
+		require.Less(t, cfg.MaxConnLifetime+cfg.MaxConnLifetimeJitter, 30*time.Minute)
+		require.Equal(t, 5*time.Minute, cfg.MaxConnIdleTime)
+	})
+	t.Run("a direct pool keeps its settings", func(t *testing.T) {
+		base := pool(t, dsn)
+		for name, src := range map[string]RelaySource{
+			"no relay":            nil,
+			"no grant":            func(context.Context) *Relay { return nil },
+			"another database":    source(token(3, 6543)),
+			"a token not a grant": source("nope"),
+		} {
+			cfg := pool(t, dsn)
+			require.False(t, ApplyRelayPool(context.Background(), cfg, src), name)
+			require.EqualValues(t, 4, cfg.MaxConns, name)
+			require.Equal(t, base.MaxConnLifetime, cfg.MaxConnLifetime, name)
+			require.Equal(t, base.MaxConnLifetimeJitter, cfg.MaxConnLifetimeJitter, name)
+			require.Equal(t, base.MaxConnIdleTime, cfg.MaxConnIdleTime, name)
+		}
+	})
+}

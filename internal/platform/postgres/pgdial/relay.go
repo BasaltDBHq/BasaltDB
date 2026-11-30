@@ -16,6 +16,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
@@ -363,4 +364,46 @@ func relayError(err error) error {
 		return &RelayClosedError{Code: int(code)}
 	}
 	return err
+}
+
+// Pool settings on the relay path (CONTRACT.md, Database relay, Limits): the
+// relay closes a connection at its 30-minute lifetime and after 10 idle
+// minutes, so the pool retires its connections before either.
+const (
+	// RelayConnLifetime and RelayConnLifetimeJitter retire a connection
+	// after 25 to 27 minutes, below the relay's 30.
+	RelayConnLifetime       = 25 * time.Minute
+	RelayConnLifetimeJitter = 2 * time.Minute
+	// RelayConnIdleTime closes a connection idle for 5 minutes, below the
+	// relay's 10-minute idle timeout.
+	RelayConnIdleTime = 5 * time.Minute
+)
+
+// ApplyRelayPool fits cfg, a pool config from PoolConfig, to the relay
+// when relay's grant names cfg's host and port: at most the grant's open
+// connections, and connections retired before the relay closes them. It
+// reports whether the pool is on the relay path; any other pool (nil relay,
+// no grant, another database) is left as it is.
+func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource) bool {
+	if relay == nil {
+		return false
+	}
+	r := relay(ctx)
+	if r == nil {
+		return false
+	}
+	p, err := r.parsed()
+	if err != nil || !p.grant.Matches(cfg.ConnConfig.Host, int(cfg.ConnConfig.Port)) {
+		return false
+	}
+	if n := int32(p.grant.Limits.OpenConnections); n > 0 && n < 1<<30 {
+		cfg.MaxConns = n
+	}
+	if cfg.MinConns > cfg.MaxConns {
+		cfg.MinConns = cfg.MaxConns
+	}
+	cfg.MaxConnLifetime = RelayConnLifetime
+	cfg.MaxConnLifetimeJitter = RelayConnLifetimeJitter
+	cfg.MaxConnIdleTime = RelayConnIdleTime
+	return true
 }

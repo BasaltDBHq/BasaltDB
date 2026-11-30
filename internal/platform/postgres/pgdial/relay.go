@@ -18,6 +18,7 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
+	"github.com/basaltdbhq/basaltdb/internal/core/supabase"
 	coretrust "github.com/basaltdbhq/basaltdb/internal/core/trustprofile"
 	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
 )
@@ -29,7 +30,7 @@ import (
 // connection is direct, as before.
 type Relay struct {
 	// Token is the grant as the connect service issued it
-	// (basalt-db-relay-grant.1.<payload>.<sig>). It names the database
+	// (a compact JWS, typ basalt-db-relay-grant.v1+jwt). It names the database
 	// host: never log it.
 	Token  string
 	Signer channel.Signer
@@ -78,6 +79,9 @@ var (
 	// ErrRelayDirectTLS: the connection asks for sslnegotiation=direct;
 	// the relay expects Postgres's SSLRequest first.
 	ErrRelayDirectTLS = errors.New("pgdial: the database relay carries only sslnegotiation=postgres connections")
+	// ErrRelayGrantProtocol: the grant is for another protocol than
+	// POSTGRES, or for a port Postgres does not use through the relay.
+	ErrRelayGrantProtocol = errors.New("pgdial: the database relay grant is not for Postgres on port 5432 or 6543")
 	// ErrRelayEngine: the grant is for another engine.
 	ErrRelayEngine = errors.New("pgdial: the database relay grant is for another engine")
 )
@@ -90,6 +94,9 @@ var (
 // place of pgx's own, so the dial goes to the relay and the TLS server
 // name stays the database host.
 func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
+	if r.grant.Protocol != relaygrant.ProtocolPostgres || !slices.Contains(relayPorts, r.grant.Port) {
+		return ErrRelayGrantProtocol
+	}
 	t := cfg.TLSConfig
 	for _, fb := range cfg.Fallbacks {
 		if fb.Host != cfg.Host || fb.Port != cfg.Port {
@@ -106,12 +113,16 @@ func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 	if !ok {
 		return ErrRelayHost
 	}
+	binding, ok := relayBinding(rt.Profile, cfg.Host)
+	if !ok {
+		return ErrRelayHost
+	}
 	if r.Signer == nil || r.grant.EngineID != channel.EngineIDOf(r.Signer.PublicKeySPKI()) {
 		return ErrRelayEngine
 	}
 	t.RootCAs = rt.Roots
 	t.VerifyConnection = nil
-	cfg.ChannelBinding = rt.Binding
+	cfg.ChannelBinding = binding
 	// The relay resolves the host; the bot's own resolver may answer every
 	// name with a fake address, and pgx would dial what it answers.
 	cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
@@ -120,6 +131,37 @@ func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 	// cancels by deadline, which closes the connection instead.
 	cfg.DialFunc = r.dial
 	return nil
+}
+
+// relayPorts are the ports the relay carries for protocol POSTGRES.
+var relayPorts = []int{5432, 6543}
+
+// The channel_binding values the relay path sets.
+const (
+	// bindingRequire: the host offers SCRAM-SHA-256-PLUS, and a login
+	// without it fails.
+	bindingRequire = "require"
+	// bindingDisable: the host does not offer it, and verify-full alone
+	// guards the connection.
+	bindingDisable = "disable"
+)
+
+// relayBinding is the channel_binding for host, covered by the built-in
+// profile named profile, and false when the relay does not carry host.
+// It is chosen from the host's shape, never probed through the relay. In
+// the first version that is Supabase alone: a project's own host
+// db.<ref>.supabase.co offers channel binding, its pooler does not.
+func relayBinding(profile, host string) (string, bool) {
+	if profile != "supabase" {
+		return "", false
+	}
+	switch {
+	case supabase.DirectHost(host):
+		return bindingRequire, true
+	case supabase.PoolerHost(host):
+		return bindingDisable, true
+	}
+	return "", false
 }
 
 // The relay's text messages (relay-message.schema.json).

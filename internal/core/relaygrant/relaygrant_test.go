@@ -1,10 +1,12 @@
 package relaygrant_test
 
 import (
-	"encoding/json"
+	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
@@ -16,75 +18,95 @@ const (
 	host     = "db.abcdefghijklmnopqrst.supabase.co"
 )
 
-func TestParseReadsTheContractsFields(t *testing.T) {
+func TestParseReadsTheContractsClaims(t *testing.T) {
 	t.Parallel()
-	p := relaygranttest.For(engineID, host, 5432)
-	token := relaygranttest.Token(t, p)
-	g, err := relaygrant.Parse(token)
+	c := relaygranttest.For(engineID, host, 5432)
+	g, err := relaygrant.Parse(relaygranttest.Token(t, c))
 	require.NoError(t, err)
 	require.Equal(t, "db-relay-us.basaltvault.app", g.RelayHost)
 	require.Equal(t, engineID, g.EngineID)
+	require.Equal(t, c.Jti, g.GrantID)
+	require.Equal(t, relaygrant.ProtocolPostgres, g.Protocol)
 	require.Equal(t, host, g.Host)
 	require.Equal(t, 5432, g.Port)
-	require.Equal(t, p.GrantID, g.GrantID)
 	require.Equal(t, 3, g.Limits.OpenConnections)
-	require.Equal(t, p.ExpiresAt, g.ExpiresAt.Format("2006-01-02T15:04:05Z07:00"))
+	require.Equal(t, time.Unix(c.Exp, 0).UTC(), g.ExpiresAt)
+	require.Equal(t, time.Unix(c.Iat, 0).UTC(), g.IssuedAt)
+}
+
+// The core reads any TCP port: which ports a protocol may use is the
+// relay's and the store adapter's rule, not the grant parser's.
+func TestParseTakesAnyTCPPort(t *testing.T) {
+	t.Parallel()
+	for _, port := range []int{1, 5433, 65535} {
+		g, err := relaygrant.Parse(relaygranttest.Token(t, relaygranttest.For(engineID, host, port)))
+		require.NoError(t, err, port)
+		require.Equal(t, port, g.Port)
+	}
 }
 
 func TestParseRefusesWhatTheSchemaRefuses(t *testing.T) {
 	t.Parallel()
-	edit := func(f func(*relaygranttest.Payload)) relaygranttest.Payload {
-		p := relaygranttest.For(engineID, host, 5432)
-		f(&p)
-		return p
+	edit := func(f func(*relaygranttest.Claims)) relaygranttest.Claims {
+		c := relaygranttest.For(engineID, host, 5432)
+		f(&c)
+		return c
 	}
-	cases := map[string]relaygranttest.Payload{
-		"another format":       edit(func(p *relaygranttest.Payload) { p.Format = 2 }),
-		"a relay not compiled": edit(func(p *relaygranttest.Payload) { p.RelayHost = "relay.attacker.example" }),
-		"a look-alike relay":   edit(func(p *relaygranttest.Payload) { p.RelayHost = "db-relay-us.basaltvault.app.evil" }),
-		"a short engine id":    edit(func(p *relaygranttest.Payload) { p.EngineID = "abc" }),
-		"an uppercase host":    edit(func(p *relaygranttest.Payload) { p.Host = strings.ToUpper(host) }),
-		"no host":              edit(func(p *relaygranttest.Payload) { p.Host = "" }),
-		"port 5433":            edit(func(p *relaygranttest.Payload) { p.Port = 5433 }),
-		"no account":           edit(func(p *relaygranttest.Payload) { p.AccountID = "" }),
-		"an email account":     edit(func(p *relaygranttest.Payload) { p.AccountID = "a@b.example" }),
-		"a bad grant id":       edit(func(p *relaygranttest.Payload) { p.GrantID = "not-a-uuid" }),
-		"a bad expiry":         edit(func(p *relaygranttest.Payload) { p.ExpiresAt = "tomorrow" }),
-		"no connections":       edit(func(p *relaygranttest.Payload) { p.Limits.OpenConnections = 0 }),
+	cases := map[string]relaygranttest.Claims{
+		"an audience not compiled in": edit(func(c *relaygranttest.Claims) { c.Aud = "relay.attacker.example" }),
+		"a look-alike audience":       edit(func(c *relaygranttest.Claims) { c.Aud = "db-relay-us.basaltvault.app.evil" }),
+		"a short engine id":           edit(func(c *relaygranttest.Claims) { c.Sub = "abc" }),
+		"another protocol":            edit(func(c *relaygranttest.Claims) { c.Protocol = "MYSQL" }),
+		"a lowercase protocol":        edit(func(c *relaygranttest.Claims) { c.Protocol = "postgres" }),
+		"an uppercase host":           edit(func(c *relaygranttest.Claims) { c.Host = strings.ToUpper(host) }),
+		"no host":                     edit(func(c *relaygranttest.Claims) { c.Host = "" }),
+		"port 0":                      edit(func(c *relaygranttest.Claims) { c.Port = 0 }),
+		"port 65536":                  edit(func(c *relaygranttest.Claims) { c.Port = 65536 }),
+		"no account":                  edit(func(c *relaygranttest.Claims) { c.AccountID = "" }),
+		"an email account":            edit(func(c *relaygranttest.Claims) { c.AccountID = "a@b.example" }),
+		"a bad jti":                   edit(func(c *relaygranttest.Claims) { c.Jti = "not-a-uuid" }),
+		"no connections":              edit(func(c *relaygranttest.Claims) { c.Limits.OpenConnections = 0 }),
 	}
-	for name, p := range cases {
-		_, err := relaygrant.Parse(relaygranttest.Token(t, p))
+	for name, c := range cases {
+		_, err := relaygrant.Parse(relaygranttest.Token(t, c))
 		require.ErrorIs(t, err, relaygrant.ErrInvalid, name)
 	}
 
-	raw, err := json.Marshal(relaygranttest.For(engineID, host, 5432))
-	require.NoError(t, err)
-	var m map[string]any
-	require.NoError(t, json.Unmarshal(raw, &m))
-	m["sslmode"] = "disable"
-	extra, err := json.Marshal(m)
-	require.NoError(t, err)
-	_, err = relaygrant.Parse(relaygranttest.RawToken(t, extra))
-	require.ErrorIs(t, err, relaygrant.ErrInvalid, "an unknown field")
-	delete(m, "sslmode")
-	delete(m, "limits")
-	missing, err := json.Marshal(m)
-	require.NoError(t, err)
-	_, err = relaygrant.Parse(relaygranttest.RawToken(t, missing))
-	require.ErrorIs(t, err, relaygrant.ErrInvalid, "no limits")
-
-	good := relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432))
+	typ := map[string]any{"typ": relaygrant.TokenType}
+	claims := func(f func(jwt.MapClaims)) jwt.MapClaims {
+		m := relaygranttest.Map(t, relaygranttest.For(engineID, host, 5432))
+		f(m)
+		return m
+	}
 	for name, token := range map[string]string{
-		"another prefix":     strings.Replace(good, "grant.1.", "grant.2.", 1),
-		"no signature":       good[:strings.LastIndex(good, ".")],
-		"a short signature":  good[:len(good)-2],
-		"padding":            strings.Replace(good, ".", "=.", 2),
-		"not base64":         relaygrant.Prefix + "!!!." + good[len(good)-86:],
-		"two JSON documents": relaygranttest.RawToken(t, append(append([]byte{}, raw...), raw...)),
+		"an unknown claim":  relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["sslmode"] = "disable" })),
+		"an old format":     relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["format"] = 1 })),
+		"no limits":         relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "limits") })),
+		"no exp":            relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "exp") })),
+		"no iat":            relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "iat") })),
+		"an aud array":      relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["aud"] = []string{relaygrant.RelayHosts[0]} })),
+		"a fractional exp":  relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["exp"] = 1.5 })),
+		"no typ":            relaygranttest.Signed(t, nil, claims(func(jwt.MapClaims) {})),
+		"another typ":       relaygranttest.Signed(t, map[string]any{"typ": "JWT"}, claims(func(jwt.MapClaims) {})),
+		"an older typ":      relaygranttest.Signed(t, map[string]any{"typ": "basalt-db-relay-grant.v0+jwt"}, claims(func(jwt.MapClaims) {})),
+		"alg none":          relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "none"}, claims(func(jwt.MapClaims) {})),
+		"alg HS256":         relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "HS256"}, claims(func(jwt.MapClaims) {})),
+		"alg ES384":         relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "ES384"}, claims(func(jwt.MapClaims) {})),
+		"the old prefix":    "basalt-db-relay-grant.1." + relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432)),
+		"two segments":      strings.Join(strings.Split(relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432)), ".")[:2], "."),
+		"a short signature": shortSig(t),
+		"":                  "",
 	} {
 		_, err := relaygrant.Parse(token)
 		require.ErrorIs(t, err, relaygrant.ErrInvalid, name)
 	}
+}
+
+func shortSig(t *testing.T) string {
+	t.Helper()
+	parts := strings.Split(relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432)), ".")
+	parts[2] = base64.RawURLEncoding.EncodeToString(make([]byte, 32))
+	return strings.Join(parts, ".")
 }
 
 func TestMatchesComparesTheCanonicalHostAndThePort(t *testing.T) {

@@ -385,7 +385,7 @@ message CollectAddressResponse {
   string trust_root = 3;
   // The database relay grant (CONTRACT.md, Database relay, The grant), set
   // only for a setup code with network WEB_ONLY whose approval showed the
-  // relay disclosure: basalt-db-relay-grant.1.<payload>.<sig>. Empty
+  // relay disclosure: a JWT, typ basalt-db-relay-grant.v1+jwt. Empty
   // otherwise, and the engine then connects directly. Sensitive: its payload
   // names the person's database host.
   string relay_grant = 4 [(sensitive) = true];

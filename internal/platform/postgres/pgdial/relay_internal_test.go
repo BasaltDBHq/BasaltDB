@@ -357,7 +357,7 @@ func TestRelayConfigKeepsTheDatabaseHostAndOnlyBuiltInRoots(t *testing.T) {
 	require.NoError(t, os.WriteFile(rootFile, trusttest.PEM(other.cert), 0o600))
 	own := x509.NewCertPool()
 	own.AddCert(f.ca.cert)
-	for host, binding := range map[string]string{relayDirect: coretrust.BindingRequire, relayPooler: coretrust.BindingDisable} {
+	for host, binding := range map[string]string{relayDirect: bindingRequire, relayPooler: bindingDisable} {
 		for _, params := range []string{"sslmode=verify-full", "sslmode=verify-full&sslrootcert=" + rootFile, "sslmode=verify-full&channel_binding=disable"} {
 			cfg, err := pgconn.ParseConfig(relayDSN(host, 5432, params))
 			require.NoError(t, err)
@@ -504,7 +504,7 @@ func TestRelayIsNeverUsedOutsideItsRules(t *testing.T) {
 	foreign := other.relay(t, relayDirect, 5432, url)
 	foreign.Signer = f.keys
 	require.ErrorIs(t, f.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), foreign), ErrRelayEngine)
-	broken := &Relay{Token: "basalt-db-relay-grant.1.e30." + strings.Repeat("A", 86), Signer: f.keys, url: url}
+	broken := &Relay{Token: "eyJhbGciOiJub25lIn0.e30.", Signer: f.keys, url: url}
 	require.ErrorIs(t, f.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), broken), relaygrant.ErrInvalid, "a token that is not a grant")
 	require.Zero(t, s.get().sockets, "the relay was never dialed")
 }
@@ -689,4 +689,38 @@ func TestRelayRefusesSeveralHostsAndDirectTLS(t *testing.T) {
 	cfg, err = pgconn.ParseConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full&sslnegotiation=direct"))
 	require.NoError(t, err)
 	require.ErrorIs(t, r.relayConfig(cfg, f.set), ErrRelayDirectTLS)
+}
+
+// Channel binding on the relay path follows the host's shape under the
+// built-in Supabase profile: required on a project's own host, off on the
+// pooler. Every other host, an RDS one under its own built-in profile
+// included, is not carried.
+func TestRelayBinding(t *testing.T) {
+	t.Parallel()
+	for host, want := range map[string]string{
+		relayDirect: bindingRequire, "DB.ABCDEFGHIJKLMNOPQRST.supabase.co.": bindingRequire,
+		relayPooler: bindingDisable, "aws-0-x.pooler.supabase.co": bindingDisable,
+	} {
+		got, ok := relayBinding("supabase", host)
+		require.True(t, ok, host)
+		require.Equal(t, want, got, host)
+	}
+	for _, host := range []string{"abcdefghijklmnopqrst.supabase.co", "api.supabase.com", "db.abcdefghijklmnopqrst.supabase.co.evil.example"} {
+		_, ok := relayBinding("supabase", host)
+		require.False(t, ok, host)
+	}
+	_, ok := relayBinding("aws-rds", "mydb.abc123.us-east-1.rds.amazonaws.com")
+	require.False(t, ok, "RDS is covered by a built-in profile but not carried")
+}
+
+// The Postgres dialer takes a grant only for Postgres's relay ports: a
+// grant for another port is refused before the relay is dialed, though the
+// core reads any TCP port.
+func TestRelayRefusesAGrantForAnotherPort(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(f.ca.leaf(t, relayDirect)))
+	err := f.connect(t, relayDSN(relayDirect, 5433, "sslmode=verify-full"), f.relay(t, relayDirect, 5433, url))
+	require.ErrorIs(t, err, ErrRelayGrantProtocol)
+	require.Zero(t, s.get().sockets)
 }

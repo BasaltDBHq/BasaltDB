@@ -1762,7 +1762,7 @@ type CollectAddressResponse struct {
 	TrustRoot string `protobuf:"bytes,3,opt,name=trust_root,json=trustRoot,proto3" json:"trust_root,omitempty"`
 	// The database relay grant (CONTRACT.md, Database relay, The grant), set
 	// only for a setup code with network WEB_ONLY whose approval showed the
-	// relay disclosure: basalt-db-relay-grant.1.<payload>.<sig>. Empty
+	// relay disclosure: a JWT, typ basalt-db-relay-grant.v1+jwt. Empty
 	// otherwise, and the engine then connects directly. Sensitive: its payload
 	// names the person's database host.
 	RelayGrant    string `protobuf:"bytes,4,opt,name=relay_grant,json=relayGrant,proto3" json:"relay_grant,omitempty"`

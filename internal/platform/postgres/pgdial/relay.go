@@ -69,17 +69,18 @@ func (r *Relay) parsed() (*Relay, error) {
 	return &p, nil
 }
 
-// relaySource is the relay every runtime pool, and ConnectEngine, reads on
-// each new connection; nil, or a source that returns nil, is no relay.
-var relaySource atomic.Pointer[func(context.Context) *Relay]
+// relaySource gives the relay for each new connection the engine opens
+// (its pools and ConnectEngine), by the connection's host and port; nil,
+// or a source that returns nil, is no relay.
+var relaySource atomic.Pointer[func(ctx context.Context, host string, port int) *Relay]
 
 // SetRelay makes every connection the engine opens from now on (its pools
-// and ConnectEngine) read the relay src returns, once per connection, with
-// the connection's context: a connection to the host and port its grant
-// names then goes through the relay or fails. src may return nil (no
-// relay); nil src removes the relay. Only the engine calls it: the CLI's
-// connections are always direct.
-func SetRelay(src func(ctx context.Context) *Relay) {
+// and ConnectEngine) ask src, once per connection, with the connection's
+// context, host and port, for the relay whose grant names them: src
+// returns nil when no grant does, and the connection is direct. A relay
+// src returns goes through the relay or fails. nil src removes the relay.
+// Only the engine calls it: the CLI's connections are always direct.
+func SetRelay(src func(ctx context.Context, host string, port int) *Relay) {
 	if src == nil {
 		relaySource.Store(nil)
 		return
@@ -87,9 +88,9 @@ func SetRelay(src func(ctx context.Context) *Relay) {
 	relaySource.Store(&src)
 }
 
-func currentRelay(ctx context.Context) *Relay {
+func currentRelay(ctx context.Context, host string, port int) *Relay {
 	if src := relaySource.Load(); src != nil {
-		return (*src)(ctx)
+		return (*src)(ctx, host, port)
 	}
 	return nil
 }

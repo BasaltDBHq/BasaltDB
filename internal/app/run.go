@@ -588,9 +588,10 @@ type agentEnv struct {
 	keys handoff.Signer
 	// handoff reaches the connect service and the collected database.
 	handoff handoffOptions
-	// grants is the engine's database relay grant; nil when the engine
-	// cannot use the relay (its key file is refused, or it runs as root).
-	grants *handoff.RelayGrants
+	// grants are the agents' database relay grants, one per agent; nil
+	// when the engine cannot use the relay (its key file is refused, or it
+	// runs as root).
+	grants *handoff.RelayGrantSet
 	// reload has the engine serve its config again.
 	reload func()
 	// removal takes a removal on the connect page that an agent's collect
@@ -740,8 +741,8 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	deps.Status.ConnectBudget, deps.Status.SameUser = env.cfg.ConnectLinkBudget(), !env.cfg.Service()
 	deps.Status.StartedBy, deps.Status.Setup, deps.Status.Probe = env.startedBy, a.Setup, agentProbe{probe}
 	deps.Status.Vault, deps.Status.Portal, deps.Status.Plugins = env.vault, env.portal, env.plugins
-	if env.grants != nil {
-		deps.Status.Relay = env.grants.For(cc.Host, int(cc.Port))
+	if g := env.grants.Agent(a.Name); g != nil {
+		deps.Status.Relay = g.For(cc.Host, int(cc.Port))
 	}
 	deps.Status.CrashDirs = status.CrashDirs(env.stateDir)
 	deps.Status.Access = func(ctx context.Context) (status.CatalogAccess, error) { return agentAccess(ctx, pool) }

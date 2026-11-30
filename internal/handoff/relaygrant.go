@@ -15,9 +15,9 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 )
 
-// GrantFile keeps the engine's database relay grant, as the connect
+// GrantFile keeps one agent's database relay grant, as the connect
 // service issued it (CONTRACT.md, Database relay, The grant):
-// <stateDir>/relay-grant.json, 0600 and written atomically
+// <stateDir>/<agent>.relay-grant.json, 0600 and written atomically
 // (handofffiles.GrantFile).
 type GrantFile interface {
 	// Load is the stored token, "" when there is none.
@@ -111,8 +111,9 @@ type RelayOutcome struct {
 	Close string
 }
 
-// RelayGrants is the engine's database relay grant: stored at collect,
-// read for every connection the relay carries, renewed at half its life
+// RelayGrants is one agent's database relay grant (each agent has its own
+// database, so its own grant): stored at collect, read for every
+// connection the relay carries to that database, renewed at half its life
 // and reported in status. Its token and its host name the person's
 // database: nothing here logs them.
 type RelayGrants struct {
@@ -208,6 +209,13 @@ func (g *RelayGrants) DropFor(a setupcode.Address) error {
 	}
 	g.token, g.grant = "", relaygrant.Grant{}
 	return nil
+}
+
+// Matches reports whether the stored grant names host and port.
+func (g *RelayGrants) Matches(host string, port int) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.token != "" && g.grant.Matches(host, port)
 }
 
 // Token is the grant a new connection presents, "" when there is none.
@@ -504,6 +512,58 @@ func byteSize(n int64) string {
 		return strconv.FormatInt(n/1e6, 10) + " MB"
 	}
 	return strconv.FormatInt(n, 10) + " bytes"
+}
+
+// RelayGrantSet is the engine's relay grants, one per agent.
+type RelayGrantSet struct {
+	agents []string
+	grants map[string]*RelayGrants
+}
+
+// NewRelayGrantSet opens the grants of agents, in order, with open.
+func NewRelayGrantSet(agents []string, open func(agent string) *RelayGrants) *RelayGrantSet {
+	s := &RelayGrantSet{grants: make(map[string]*RelayGrants, len(agents))}
+	for _, a := range agents {
+		if _, ok := s.grants[a]; ok {
+			continue
+		}
+		s.agents = append(s.agents, a)
+		s.grants[a] = open(a)
+	}
+	return s
+}
+
+// Agent is agent's grants; nil for a nil set or an agent it does not
+// hold.
+func (s *RelayGrantSet) Agent(agent string) *RelayGrants {
+	if s == nil {
+		return nil
+	}
+	return s.grants[agent]
+}
+
+// For is the grants whose stored grant names host and port, nil when none
+// does: a connection to that database goes through the relay with it.
+func (s *RelayGrantSet) For(host string, port int) *RelayGrants {
+	if s == nil {
+		return nil
+	}
+	for _, a := range s.agents {
+		if g := s.grants[a]; g.Matches(host, port) {
+			return g
+		}
+	}
+	return nil
+}
+
+// Run renews every agent's grant until ctx ends.
+func (s *RelayGrantSet) Run(ctx context.Context) {
+	var wg sync.WaitGroup
+	for _, a := range s.agents {
+		g := s.grants[a]
+		wg.Go(func() { g.Run(ctx) })
+	}
+	wg.Wait()
 }
 
 // noRenewal is the renewer of a build with no renewal call.

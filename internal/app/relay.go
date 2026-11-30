@@ -13,31 +13,43 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 )
 
-// openRelayGrants reads the engine's database relay grant from its state
-// directory and routes every connection the engine opens on an agent's
-// credential through one hook (pgdial.SetRelay): a connection to the host
-// and port the grant names goes through the relay, any other directly.
-// nil, and no relay, when the engine's key file is refused or the engine
-// runs as root (it collects nothing then). The grant is renewed by Run;
-// this build has no renewal call yet, so it runs out after its day and
-// status says why.
-func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, asRoot bool, log *slog.Logger) *handoff.RelayGrants {
+// openRelayGrants reads each agent's database relay grant from the
+// engine's state directory and routes every connection the engine opens
+// on an agent's credential through one hook (pgdial.SetRelay): a
+// connection to the host and port an agent's grant names goes through the
+// relay with that grant, any other directly. nil, and no relay, when the
+// engine's key file is refused or the engine runs as root (it collects
+// nothing then). The grants are renewed by Run; this build has no renewal
+// call yet, so a grant runs out after its day and status says why.
+func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, asRoot bool, log *slog.Logger) *handoff.RelayGrantSet {
 	if keys == nil || asRoot {
 		pgdial.SetRelay(nil)
 		return nil
 	}
-	g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
-		File: handofffiles.GrantFile{Dir: stateDir}, EngineID: channel.EngineIDOf(keys.PublicKeySPKI()),
-		Now: time.Now, Log: log.With("component", "db-relay"),
+	engineID := channel.EngineIDOf(keys.PublicKeySPKI())
+	agents := make([]string, 0, len(cfg.Agents))
+	for _, a := range cfg.Agents {
+		agents = append(agents, a.Name)
+	}
+	set := handoff.NewRelayGrantSet(agents, func(agent string) *handoff.RelayGrants {
+		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
+			File: handofffiles.GrantFile{Dir: stateDir, Agent: agent}, EngineID: engineID,
+			Now: time.Now, Log: log.With("component", "db-relay", "agent", agent),
+		})
 	})
-	pgdial.SetRelay(relaySource(g, keys, cfg.RelayURL))
-	return g
+	pgdial.SetRelay(relaySource(set, keys, cfg.RelayURL))
+	return set
 }
 
-// relaySource is the relay for each new connection: the current grant,
-// renewed first when it is past half its life, or none.
-func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string) func(context.Context) *pgdial.Relay {
-	return func(ctx context.Context) *pgdial.Relay {
+// relaySource is the relay for each new connection: the grant of the agent
+// whose database the connection's host and port are, renewed first when
+// it is past half its life, or none.
+func relaySource(set *handoff.RelayGrantSet, keys channel.Signer, url string) func(context.Context, string, int) *pgdial.Relay {
+	return func(ctx context.Context, host string, port int) *pgdial.Relay {
+		g := set.For(host, port)
+		if g == nil {
+			return nil
+		}
 		token := g.Token(ctx)
 		if token == "" {
 			return nil

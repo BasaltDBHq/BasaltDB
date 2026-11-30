@@ -18,24 +18,35 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 )
 
-// The engine's relay source gives no relay without a grant, and the stored
-// grant, signed by the engine's key, once one is adopted.
+// The engine's relay source gives no relay without a grant, and for each
+// connection the grant of the agent whose database it dials: a second
+// agent on the relay does not replace the first one's grant.
 func TestRelaySource(t *testing.T) {
 	t.Parallel()
 	keys, err := channel.GenerateEngineKeys(time.Now)
 	require.NoError(t, err)
-	g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
-		File: handofffiles.GrantFile{Dir: t.TempDir()}, EngineID: keys.EngineID(), Now: time.Now, Log: slog.New(slog.DiscardHandler),
+	dir := t.TempDir()
+	set := handoff.NewRelayGrantSet([]string{"bot", "other_bot"}, func(agent string) *handoff.RelayGrants {
+		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
+			File: handofffiles.GrantFile{Dir: dir, Agent: agent}, EngineID: keys.EngineID(), Now: time.Now, Log: slog.New(slog.DiscardHandler),
+		})
 	})
-	src := relaySource(g, keys, "")
-	require.Nil(t, src(context.Background()))
+	src := relaySource(set, keys, "")
+	require.Nil(t, src(context.Background(), relayCaseHost, relayCasePort))
 
-	token := relaygranttest.Token(t, relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort))
-	require.NoError(t, g.Adopt(token, setupcode.Address{Host: relayCaseHost, Port: relayCasePort}))
-	r := src(context.Background())
+	const otherHost = "db.abcdefghijklmnopqrst.supabase.co"
+	first := relaygranttest.Token(t, relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort))
+	second := relaygranttest.Token(t, relaygranttest.For(keys.EngineID(), otherHost, 5432))
+	require.NoError(t, set.Agent("bot").Adopt(first, setupcode.Address{Host: relayCaseHost, Port: relayCasePort}))
+	require.NoError(t, set.Agent("other_bot").Adopt(second, setupcode.Address{Host: otherHost, Port: 5432}))
+
+	r := src(context.Background(), relayCaseHost, relayCasePort)
 	require.NotNil(t, r)
-	require.Equal(t, token, r.Token)
+	require.Equal(t, first, r.Token)
 	require.NotNil(t, r.Observe)
+	require.Equal(t, second, src(context.Background(), otherHost, 5432).Token)
+	require.Nil(t, src(context.Background(), relayCaseHost, 5432), "no grant names that port: direct")
+	require.Nil(t, set.Agent("missing"))
 }
 
 func TestRelayOutcome(t *testing.T) {

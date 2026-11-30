@@ -12,14 +12,14 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
-// GrantFile is the engine's database relay grant in its state directory
-// Dir (handoff.GrantFile): relay-grant.json, a 0600 file of the engine's
-// user, written atomically. It names the person's database host: it is
-// read with the credential file's rules and never logged.
-type GrantFile struct{ Dir string }
+// GrantFile is agent Agent's database relay grant in the engine's state
+// directory Dir (handoff.GrantFile): <agent>.relay-grant.json, a 0600 file
+// of the engine's user, written atomically. It names the person's database
+// host: it is read with the credential file's rules and never logged.
+type GrantFile struct{ Dir, Agent string }
 
-// GrantFileName is the grant's file in the state directory.
-const GrantFileName = "relay-grant.json"
+// GrantFileSuffix follows the agent's name in the grant's file name.
+const GrantFileSuffix = ".relay-grant.json"
 
 // grantMaxBytes bounds the file: a grant is well under 2 KiB.
 const grantMaxBytes = 8 << 10
@@ -29,7 +29,7 @@ type grantJSON struct {
 	Grant string `json:"grant"`
 }
 
-func (f GrantFile) path() string { return filepath.Join(f.Dir, GrantFileName) }
+func (f GrantFile) path() string { return filepath.Join(f.Dir, f.Agent+GrantFileSuffix) }
 
 // Load is the stored grant, "" when there is no file.
 func (f GrantFile) Load() (string, error) {

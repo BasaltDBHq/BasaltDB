@@ -29,7 +29,7 @@ import (
 var (
 	stateFiles = []string{
 		channel.KeyFileName, pii.KeyFileName, pii.DictionaryFileName, pii.StatusFileName,
-		handofffiles.ProbeCacheName, handofffiles.GrantFileName, engine.LastStopFile, "engine.log", "start.lock",
+		handofffiles.ProbeCacheName, engine.LastStopFile, "engine.log", "start.lock",
 		"update-check.json", "portal-check.json", "plugins.json",
 	}
 	socketFiles = []string{"engine.lock", "start.lock", engine.SuperviseLock}
@@ -37,7 +37,9 @@ var (
 
 // agentStateFiles and agentSocketFiles are the removed agent's own files
 // there, by its exact name: never another agent's.
-func agentStateFiles(agent string) []string  { return []string{agent + ".head.json"} }
+func agentStateFiles(agent string) []string {
+	return []string{agent + ".head.json", agent + handofffiles.GrantFileSuffix}
+}
 func agentSocketFiles(agent string) []string { return []string{agent + ".sock"} }
 
 // removeEngineFiles deletes what an agent-operated engine keeps on the

@@ -87,7 +87,7 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 		Agent: a.Name, Setup: *a.Setup, Collector: collector, Prober: env.handoff.Prober,
 		Files:   handofffiles.SetupFiles{ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Pins: trustPins{}},
 		Changed: reload, Log: log.With("component", "connect"), Now: env.handoff.now(), Cache: cache,
-		Path: pathChooser(env.handoff),
+		Path: pathChooser(env.handoff), Grants: env.grants.Agent(a.Name),
 	})
 	if err != nil {
 		return agentRuntime{}, fmt.Errorf("agent %s: %w", a.Name, err)

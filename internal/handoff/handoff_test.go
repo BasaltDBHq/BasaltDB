@@ -54,8 +54,9 @@ type fakeCollector struct {
 	err     error
 	calls   int
 	reports []report
-	// trustRoot is the certificate authority the hold carries.
-	trustRoot string
+	// trustRoot is the certificate authority the hold carries, relayGrant
+	// the database relay grant.
+	trustRoot, relayGrant string
 }
 
 type report struct {
@@ -74,7 +75,7 @@ func (c *fakeCollector) Collect(_ context.Context, id, fp string) (Collected, er
 	if phase == "" {
 		phase = HoldSetUp
 	}
-	return Collected{Address: c.addr, Phase: phase, TrustRoot: c.trustRoot}, c.err
+	return Collected{Address: c.addr, Phase: phase, TrustRoot: c.trustRoot, RelayGrant: c.relayGrant}, c.err
 }
 
 func (c *fakeCollector) Report(_ context.Context, id, fp string, a setupcode.Address, r Reach) error {
@@ -823,7 +824,7 @@ func TestSavedConnStringVerifiesSupabaseHost(t *testing.T) {
 	require.Equal(t, ReasonTLSNotVerified, reasonOf(login("db.otherprojectref000000.supabase.co")))
 
 	// In production the engine opens it with Supabase's real root.
-	pool, err := pgdial.PoolConfig(ConnString(a, fixtureRole, "pw", false))
+	pool, err := pgdial.PoolConfig(ConnString(a, fixtureRole, "pw", false), nil)
 	require.NoError(t, err)
 	cc := pool.ConnConfig.Copy()
 	require.NoError(t, pool.BeforeConnect(context.Background(), cc))

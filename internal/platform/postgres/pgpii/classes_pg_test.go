@@ -58,7 +58,7 @@ func newFixture(t *testing.T) fixture {
 	d.Exec(t, fixtureSQL)
 	a := d.NewAgent(t, "bot", []string{"public.customers"},
 		[]string{"public.nokey", "public.orders", "public.emails_v", "public.plain"})
-	pool, _, err := postgres.NewSwitchablePool(context.Background(), a.URL, 4)
+	pool, _, err := postgres.NewSwitchablePool(context.Background(), a.URL, 4, nil)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	return fixture{db: d, agent: a, pool: pool}
@@ -392,7 +392,7 @@ func TestFullPoolDoesNotWedgeReloads(t *testing.T) {
 	f.classify(t, time.Now())
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	pool, _, err := postgres.NewSwitchablePool(ctx, f.agent.URL, 2)
+	pool, _, err := postgres.NewSwitchablePool(ctx, f.agent.URL, 2, nil)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	dir := t.TempDir()

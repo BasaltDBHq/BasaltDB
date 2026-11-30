@@ -33,7 +33,7 @@
       "properties": {
         "type": { "const": "AUTH" },
         "version": { "const": 1 },
-        "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "ECDSA P-256 by the engine's signing key over basalt-db-relay-auth.1, the challenge, the grantId and the relay host dialed (CONTRACT.md, Database relay, The socket)." }
+        "sig": { "type": "string", "pattern": "^[A-Za-z0-9_-]{86}$", "description": "ECDSA P-256 by the engine's signing key over basalt-db-relay-auth.1, the challenge, the grant's jti and the relay host dialed (CONTRACT.md, Database relay, The socket)." }
       }
     },
     {

@@ -13,8 +13,9 @@ import (
 )
 
 // addUnreachable is the problem of a guard read that failed: the database
-// refused the credential, or cannot be reached.
-func (s statusDeps) addUnreachable(ctx context.Context, ps *guidance.Problems, err error, trust *TrustReport) {
+// refused the credential, or cannot be reached. viaRelay: the database
+// relay's problem already says why it cannot be reached.
+func (s statusDeps) addUnreachable(ctx context.Context, ps *guidance.Problems, err error, trust *TrustReport, viaRelay bool) {
 	if trustprofile.CertificateNotVerified(err) {
 		s.addCertificateNotVerified(ctx, ps, err, trust)
 		return
@@ -35,6 +36,10 @@ func (s statusDeps) addUnreachable(ctx context.Context, ps *guidance.Problems, e
 			func(b *guidance.Steps) string { return guidance.FixSteps(b, s.cmds, guidance.ReasonGuardMissing) })
 	default:
 		s.log.Error("status: read the guard", "err", err)
+		if viaRelay {
+			// The relay's own problem says why.
+			return
+		}
 		ps.Add(problemDatabaseUnreachable, "the database cannot be reached",
 			func(b *guidance.Steps) string {
 				b.AskPerson("Tell the person the database cannot be reached and ask them to check that Postgres is running.")

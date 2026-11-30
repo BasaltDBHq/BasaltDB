@@ -75,10 +75,10 @@ func ConnectRemovedBody(setupID, fingerprint, at, result, reason string) []byte 
 }
 
 // DBRelayAuthBody is what follows the basalt-db-relay-auth.1 line: the
-// challenge as the relay sent it (base64url), the grant's grantId and the
+// challenge as the relay sent it (base64url), the grant's jti and the
 // relay host the engine dialed, one per line, with nothing after the host.
-func DBRelayAuthBody(challenge, grantID, relayHost string) []byte {
-	return []byte(challenge + "\n" + grantID + "\n" + relayHost)
+func DBRelayAuthBody(challenge, jti, relayHost string) []byte {
+	return []byte(challenge + "\n" + jti + "\n" + relayHost)
 }
 
 func (c SigningContext) valid() bool {

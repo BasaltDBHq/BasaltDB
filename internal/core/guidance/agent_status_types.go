@@ -16,6 +16,15 @@ type VaultStatus struct {
 	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
+// RelayStatus is status.relay: the agent's database is reached through the
+// database relay (CONTRACT.md, Database relay). State is CONNECTED or
+// UNREACHABLE, Region US, EU or SEA, GrantExpiresAt RFC 3339 UTC.
+type RelayStatus struct {
+	State          string `json:"state"`
+	Region         string `json:"region,omitempty"`
+	GrantExpiresAt string `json:"grantExpiresAt,omitempty"`
+}
+
 // EngineRecordStatus is status.engineRecord: this engine's key as the
 // agent's database records it (CONTRACT.md, Vault channel, Engine keys).
 type EngineRecordStatus struct {
@@ -26,17 +35,20 @@ type EngineRecordStatus struct {
 
 // StatusReport is the status tool's result.
 type StatusReport struct {
-	Agent       string         `json:"agent"`
-	OperatedBy  string         `json:"operatedBy"`
-	Enforcement string         `json:"enforcement"`
-	Ready       bool           `json:"ready"`
-	Engine      EngineStatus   `json:"engine"`
-	Guard       GuardStatus    `json:"guard"`
-	Setup       SetupStatus    `json:"setup"`
-	Pages       PagesStatus    `json:"pages"`
-	Vault       *VaultStatus   `json:"vault,omitempty"`
-	Passkeys    PasskeysStatus `json:"passkeys"`
-	Ledger      *LedgerStatus  `json:"ledger,omitempty"`
+	Agent       string       `json:"agent"`
+	OperatedBy  string       `json:"operatedBy"`
+	Enforcement string       `json:"enforcement"`
+	Ready       bool         `json:"ready"`
+	Engine      EngineStatus `json:"engine"`
+	Guard       GuardStatus  `json:"guard"`
+	Setup       SetupStatus  `json:"setup"`
+	Pages       PagesStatus  `json:"pages"`
+	Vault       *VaultStatus `json:"vault,omitempty"`
+	// Relay is set only while the agent's database is reached through the
+	// database relay.
+	Relay    *RelayStatus   `json:"relay,omitempty"`
+	Passkeys PasskeysStatus `json:"passkeys"`
+	Ledger   *LedgerStatus  `json:"ledger,omitempty"`
 	// EngineRecord is the engine's own key in the agent's database; absent
 	// when the engine is down.
 	EngineRecord *EngineRecordStatus `json:"engineRecord,omitempty"`

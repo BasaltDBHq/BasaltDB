@@ -39,7 +39,7 @@ func TestWireHandoffFillsTheNetwork(t *testing.T) {
 func TestAgentFinisherReadsTheServerMessage(t *testing.T) {
 	t.Parallel()
 	f := agentFinisher("/etc/basalt/engine.json", "bot", "/etc/basalt/bot.url", nil,
-		handoff.LoginTarget{}, noPassword{}, func() {}, slog.New(slog.DiscardHandler))
+		handoff.LoginTarget{}, noPassword{}, func() {}, nil, slog.New(slog.DiscardHandler))
 	require.NotNil(t, f.Errors)
 	noTenant := fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: setup.SQLStateInternal, Message: setup.SupavisorNoTenant})
 	require.True(t, setup.LoginRefused(f.Errors, noTenant))

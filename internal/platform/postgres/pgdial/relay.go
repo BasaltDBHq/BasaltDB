@@ -11,7 +11,8 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
-	"sync/atomic"
+	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,9 +37,24 @@ type Relay struct {
 	Signer channel.Signer
 	// grant is Token parsed (parsed).
 	grant relaygrant.Grant
+	// Observe, when set, is told how each dial through the relay ended:
+	// nil once the relay answered READY, else why not (a
+	// *RelayClosedError for a close code). It is never handed the grant.
+	Observe func(error)
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
 	url string
+	// openTimeout replaces relayOpenTimeout and connectTimeout
+	// relayConnectTimeout, for tests; zero is the default.
+	openTimeout, connectTimeout time.Duration
+}
+
+// NewRelay is the relay that carries the connections token grants,
+// answering its challenge with signer. url is engine.json relayUrl ("" for
+// the grant's own relay host): a ws:// URL on a loopback address, checked
+// again on every dial.
+func NewRelay(token string, signer channel.Signer, url string) *Relay {
+	return &Relay{Token: token, Signer: signer, url: url}
 }
 
 // parsed is r with its token read. A token that is not a grant refuses
@@ -53,16 +69,13 @@ func (r *Relay) parsed() (*Relay, error) {
 	return &p, nil
 }
 
-// relaySource is the relay every runtime pool reads on each new
-// connection; nil, or a source that returns nil, is no relay.
-var relaySource atomic.Pointer[func() *Relay]
-
-func currentRelay() *Relay {
-	if src := relaySource.Load(); src != nil {
-		return (*src)()
-	}
-	return nil
-}
+// RelaySource is one agent's relay: the relay with that agent's own grant
+// for a new connection, or nil when the agent has none (the connection is
+// then direct). It is asked once per connection, with the connection's
+// context. A connection the grant does not name is direct too: one agent's
+// grant never carries another agent's connections, since each source holds
+// only its own agent's grant.
+type RelaySource func(ctx context.Context) *Relay
 
 // Why a connection the grant names does not go through the relay. Each is
 // refused: the engine never connects directly instead, and never sends a
@@ -130,6 +143,16 @@ func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 	// it (PROTOCOL), since its first bytes are not an SSLRequest. The pool
 	// cancels by deadline, which closes the connection instead.
 	cfg.DialFunc = r.dial
+	// Past READY the relay could still stall the SSLRequest, the
+	// handshake or the login; pgx bounds none of them unless the string
+	// sets connect_timeout, and a stalled connect would hold one of the
+	// grant's few connections.
+	if cfg.ConnectTimeout == 0 {
+		cfg.ConnectTimeout = relayConnectTimeout
+		if r.connectTimeout > 0 {
+			cfg.ConnectTimeout = r.connectTimeout
+		}
+	}
 	return nil
 }
 
@@ -183,7 +206,31 @@ const (
 // grant, the relay's challenge, the engine's signature, READY. The
 // returned conn carries the connection's raw bytes; pgx's own network and
 // address are not used.
-func (r *Relay) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+func (r *Relay) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := r.dialOnce(ctx, network, addr)
+	if r.Observe != nil {
+		r.Observe(err)
+	}
+	return c, err
+}
+
+// relayOpenTimeout bounds the socket's opening, from the dial to READY:
+// pgx sets no connect timeout of its own unless the connection string
+// names one, and a relay that accepts and then says nothing would hold
+// the pool's connect for good.
+const relayOpenTimeout = 15 * time.Second
+
+// relayConnectTimeout bounds a whole connect through the relay, opening,
+// TLS and login, when the connection string sets no connect_timeout.
+const relayConnectTimeout = 30 * time.Second
+
+func (r *Relay) dialOnce(ctx context.Context, _, _ string) (net.Conn, error) {
+	timeout := relayOpenTimeout
+	if r.openTimeout > 0 {
+		timeout = r.openTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	endpoint, dialed, err := r.endpoint()
 	if err != nil {
 		return nil, err
@@ -224,9 +271,14 @@ func (r *Relay) endpoint() (endpoint, host string, err error) {
 	return r.url, u.Hostname(), nil
 }
 
+// loopback reports whether host is one of the loopback hosts relayUrl may
+// name: 127.0.0.1, ::1 or localhost, as config.CheckRelayURL accepts.
 func loopback(host string) bool {
-	ip := net.ParseIP(host)
-	return host == "localhost" || (ip != nil && ip.IsLoopback())
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	}
+	return false
 }
 
 // open runs the exchange before READY. A message out of place, a field the

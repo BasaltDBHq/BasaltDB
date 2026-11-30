@@ -102,6 +102,10 @@ type Options struct {
 	// Path chooses between the direct path and the relay at collect; nil is
 	// always direct.
 	Path *PathChooser
+	// Grants stores the relay grant that came with a SET_UP address when
+	// Path picks the relay, and forgets it for that address when Path picks
+	// the direct path; nil stores nothing.
+	Grants *RelayGrants
 }
 
 // Pending is one agent's connect-only setup on the engine: the collect,
@@ -315,7 +319,7 @@ func (p *Pending) step(ctx context.Context) {
 	// The relay only for a WEB_ONLY code with a grant, while this machine's
 	// own check still finds a web-only network; else the direct path, and
 	// the grant is ignored.
-	p.o.Path.Choose(ctx, addr.Host, setup.Network == setupcode.NetworkWebOnly, got.RelayGrant != "")
+	p.relayGrant(p.o.Path.Choose(ctx, addr.Host, setup.Network == setupcode.NetworkWebOnly, got.RelayGrant != ""), setup, got)
 	ip, err := p.o.Prober.Resolve(ctx, addr)
 	var (
 		probed Probed
@@ -376,6 +380,25 @@ func (p *Pending) step(ctx context.Context) {
 	}
 	p.st.Phase, p.st.Database, p.st.Problem, p.probed, p.pin, p.preview = PhaseConfirm, &addr, "", probed, pin, previewProbe{}
 	p.o.Log.Info("the collected database passed the probe; waiting for the person to confirm it", "setupId", setup.SetupID)
+}
+
+// relayGrant stores got's relay grant when path is the relay, after the
+// engine's own checks (CONTRACT.md, Database relay, The invariant, 5); on
+// the direct path a grant stored for this address is forgotten. Neither
+// the grant nor the address is logged.
+func (p *Pending) relayGrant(path string, setup config.Setup, got Collected) {
+	if p.o.Grants == nil {
+		return
+	}
+	if path != PathRelay {
+		if err := p.o.Grants.DropFor(got.Address); err != nil {
+			p.o.Log.Warn("forget the database relay grant", "setupId", setup.SetupID, "err", err)
+		}
+		return
+	}
+	if err := p.o.Grants.Adopt(got.RelayGrant, got.Address); err != nil {
+		p.o.Log.Warn("the database relay grant is not used", "setupId", setup.SetupID, "err", err)
+	}
 }
 
 // collected handles a collect's refusal and reports whether an address
@@ -588,6 +611,12 @@ func (p *Pending) refuse(id string, db setupcode.Address) (Answer, error) {
 	}
 	if err := p.o.Files.RefuseSetup(id); err != nil {
 		return Answer{}, err
+	}
+	if p.o.Grants != nil {
+		// The relay grant names the refused database: it goes too.
+		if err := p.o.Grants.DropFor(db); err != nil {
+			p.o.Log.Warn("forget the database relay grant", "setupId", id, "err", err)
+		}
 	}
 	p.st.Phase, p.st.Database, p.st.Problem, p.probed, p.pin, p.preview = PhaseRefused, nil, "", Probed{}, Pin{}, previewProbe{}
 	p.st.Setup.AwaitingAddress, p.st.Setup.Refused = false, true

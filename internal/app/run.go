@@ -258,6 +258,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if ev.Keys != nil {
 		env.keys = ev.Keys
 	}
+	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, log)
 	env.handoff = wireHandoff(restart.Handoff)
 	env.reload = askReload
 	if restart.Removal != nil {
@@ -332,6 +333,9 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	wg.Go(func() { scanner.Run(ctx) })
 	if portal != nil {
 		wg.Go(func() { portal.Run(ctx, status.Interval) })
+	}
+	if env.grants != nil {
+		wg.Go(func() { env.grants.Run(ctx) })
 	}
 	if env.update != nil {
 		wg.Go(func() {
@@ -584,6 +588,10 @@ type agentEnv struct {
 	keys handoff.Signer
 	// handoff reaches the connect service and the collected database.
 	handoff handoffOptions
+	// grants are the agents' database relay grants, one per agent; nil
+	// when the engine cannot use the relay (its key file is refused, or it
+	// runs as root).
+	grants *handoff.RelayGrantSet
 	// reload has the engine serve its config again.
 	reload func()
 	// removal takes a removal on the connect page that an agent's collect
@@ -661,7 +669,8 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		files.Close()
 		return agentRuntime{}, err
 	}
-	pool, password, err := postgres.NewSwitchablePool(ctx, url, agentPoolConns)
+	dbRelay := env.agentRelay(a.Name)
+	pool, password, err := postgres.NewSwitchablePool(ctx, url, agentPoolConns, dbRelay)
 	if err != nil {
 		files.Close()
 		return agentRuntime{}, err
@@ -673,7 +682,7 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		})
 	}
 	finisher := agentFinisher(env.configPath, a.Name, a.Store.CredentialFile, files,
-		targetOf(pool.Config().ConnConfig), password, pool.Reset, log)
+		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, log)
 	// Every read a tool call makes on the agent's connection is charged to
 	// the call's result budget (CONTRACT.md, QUERY_TIMEOUT SIZE_LIMIT, one
 	// budget per call). Reads outside a call (upkeep, the person's socket)
@@ -733,6 +742,9 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	deps.Status.ConnectBudget, deps.Status.SameUser = env.cfg.ConnectLinkBudget(), !env.cfg.Service()
 	deps.Status.StartedBy, deps.Status.Setup, deps.Status.Probe = env.startedBy, a.Setup, agentProbe{probe}
 	deps.Status.Vault, deps.Status.Portal, deps.Status.Plugins = env.vault, env.portal, env.plugins
+	if g := env.grants.Agent(a.Name); g != nil {
+		deps.Status.Relay = g.For(cc.Host, int(cc.Port))
+	}
 	deps.Status.CrashDirs = status.CrashDirs(env.stateDir)
 	deps.Status.Access = func(ctx context.Context) (status.CatalogAccess, error) { return agentAccess(ctx, pool) }
 	deps.Status.Update, deps.Status.EngineRecord, deps.Status.Trust = agentUpdate(env.updateNotice()), readRecord, trustOf(pool)

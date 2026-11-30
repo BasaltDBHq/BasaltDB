@@ -67,7 +67,7 @@ func piiWriteService(t *testing.T, obs agent.PIIObserver) (*agent.Service, *guar
 	require.NoError(t, pgx.BeginFunc(context.Background(), d.Admin, func(tx pgx.Tx) error {
 		return guard.WriteClassification(context.Background(), tx, d.Names, guardmodel.Classification{Columns: cols, At: time.Now()})
 	}))
-	pool, _, err := postgres.NewSwitchablePool(context.Background(), a.URL, 2)
+	pool, _, err := postgres.NewSwitchablePool(context.Background(), a.URL, 2, nil)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
 	store := postgres.NewStore(resultsize.Pool(pool), action.DefaultLimits(), time.Now)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
@@ -49,12 +50,14 @@ func (env agentEnv) agentRelay(agent string) pgdial.RelaySource {
 
 // relaySource is the relay of g's agent for a new connection.
 func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string) pgdial.RelaySource {
+	reserve := reserveOf(g)
 	return func(ctx context.Context) *pgdial.Relay {
 		token := g.Token(ctx)
 		if token == "" {
 			return nil
 		}
 		r := pgdial.NewRelay(token, keys, url)
+		r.Reserve = reserve
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}
@@ -70,4 +73,14 @@ func relayOutcome(err error) handoff.RelayOutcome {
 		return handoff.RelayOutcome{Close: closed.Name()}
 	}
 	return handoff.RelayOutcome{}
+}
+
+// reserves are the agents' spare relay connections, one per agent's grants.
+var reserves sync.Map // *handoff.RelayGrants -> *pgdial.Reserve
+
+// reserveOf is the one spare relay connection of g's agent, shared by every
+// source made for it.
+func reserveOf(g *handoff.RelayGrants) *pgdial.Reserve {
+	r, _ := reserves.LoadOrStore(g, pgdial.NewReserve())
+	return r.(*pgdial.Reserve)
 }

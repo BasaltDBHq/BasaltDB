@@ -45,6 +45,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/pageserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgpii"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
 	postgres "github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
@@ -674,6 +675,11 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	if err != nil {
 		files.Close()
 		return agentRuntime{}, err
+	}
+	// On the relay path a statement never runs past the relay's idle
+	// timeout, which closes a connection with no bytes for 10 minutes.
+	if pgdial.OnRelayPath(ctx, pool.Config().ConnConfig, dbRelay) {
+		limits.StatementTimeout = min(limits.StatementTimeout, pgdial.RelayMaxStatementTimeout)
 	}
 	if env.rotated != nil {
 		env.rotated.Add(a.Name, func(pw string) {

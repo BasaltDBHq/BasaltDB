@@ -158,7 +158,7 @@ CGO_ENABLED=0 go install github.com/basaltdbhq/basaltdb/cmd/basalt@v0.0.1-alpha
 
 `@latest` will not pick an alpha tag. Pin the tag, for example `@v0.1.0-alpha`.
 
-Release binaries embed the tag via `-ldflags`. The release job also deletes the other tags on the commit in its own checkout (`scripts/release-only-tag.sh`), so the Go module version in the binary's build info (`go version -m basalt`) is the tag being built, not a sibling rc tag; `scripts/release-check-buildinfo.sh` fails the job if it is not. `go install` uses the module version from build info when ldflags did not override it.
+Release binaries embed the tag via `-ldflags`. The release job also deletes the other tags on the commit in its own checkout (`scripts/release-only-tag.sh`), so the Go module version in the binary's build info (`go version -m basalt`) is the tag being built, not a sibling rc tag; `scripts/release-check-buildinfo.sh` fails the job if it is not: on a plain `go build` before GoReleaser runs (so a wrong stamp stops the job before anything is published), and again on the built binaries in `dist/`. `go install` uses the module version from build info when ldflags did not override it.
 
 ## Other channels
 

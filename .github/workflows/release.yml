@@ -90,6 +90,14 @@ jobs:
       - name: Keep only this tag on the commit
         run: sh scripts/release-only-tag.sh "${GITHUB_REF_NAME}"
 
+      # Before GoReleaser: the stable job publishes inside GoReleaser, so a
+      # wrong stamp has to stop the job here, not after the release exists.
+      - name: A plain build embeds this tag as its module version
+        run: |
+          set -eu
+          go build -o "${RUNNER_TEMP}/basalt-check" ./cmd/basalt
+          sh scripts/release-check-buildinfo.sh "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/basalt-check"
+
       # Builds, packages, checksums and signs; publishes nothing. The publish
       # job uploads exactly these files once every e2e leg passed.
       - uses: goreleaser/goreleaser-action@v7
@@ -313,6 +321,14 @@ jobs:
       # commit carries the rc tags too: keep only the tag being built.
       - name: Keep only this tag on the commit
         run: sh scripts/release-only-tag.sh "${GITHUB_REF_NAME}"
+
+      # Before GoReleaser: the stable job publishes inside GoReleaser, so a
+      # wrong stamp has to stop the job here, not after the release exists.
+      - name: A plain build embeds this tag as its module version
+        run: |
+          set -eu
+          go build -o "${RUNNER_TEMP}/basalt-check" ./cmd/basalt
+          sh scripts/release-check-buildinfo.sh "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/basalt-check"
 
       - name: Set version
         run: |

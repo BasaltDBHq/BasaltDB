@@ -97,6 +97,8 @@ The first release of the 0.1 line, for macOS and Linux (amd64 and arm64). Setup 
 
 ### Fixed
 
+- Release binaries now embed the tag they were built from as their Go module version (`go version -m basalt`). They used to name a sibling release candidate on the same commit, which made SBOM and vulnerability scanners read the wrong version. `basalt version` was already right.
+
 - Every box that takes a database admin connection string (the setup page's, its fix screens' and the connect page's two) is hidden by default and has the eye button that shows or hides it, locked with the box while an action runs. Before, only the connect page's paste box had it.
 - Every admin connection string box has the same Check button, on for a string that parses as a Postgres URL with a user and a host. A pasted string is checked for you 400 ms after the paste; a typed one is checked when you press Check, so typing a password never sends a login attempt. A refused string is not sent again until you press Check. The setup page's and connect page's Continue buttons for the string are now Check.
 - The setup's Done screen for the sample data now says `The sample data is ready: 30 leads and 20 notes.` where it said `demo ready: leads 30, lead_notes 20`.

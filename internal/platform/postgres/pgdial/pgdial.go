@@ -179,7 +179,7 @@ func poolConfig(dsn string, trust func() *trustprofile.Set, relay RelaySource) (
 func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay RelaySource) (*Relay, error) {
 	if relay == nil {
 		trustConfig(cfg, set)
-		return nil, nil
+		return nil, nil //nolint:nilnil // a nil Relay is a direct connection
 	}
 	if r := relay(ctx); r != nil {
 		p, err := r.parsed()
@@ -187,11 +187,12 @@ func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay
 			return nil, err
 		}
 		if p.grant.Matches(cfg.Host, int(cfg.Port)) {
-			return p, p.relayConfig(cfg, set)
+			err = p.relayConfig(cfg, set)
+			return p, err
 		}
 	}
 	trustConfig(cfg, set)
-	return nil, nil
+	return nil, nil //nolint:nilnil // a nil Relay is a direct connection
 }
 
 // ConnectEngine is Connect for a connection the engine opens on an

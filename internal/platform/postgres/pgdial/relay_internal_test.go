@@ -870,7 +870,7 @@ func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
 func TestReserveKeepsSingleConnectionsToOneSlot(t *testing.T) {
 	t.Parallel()
 	var open, peak atomic.Int32
-	dial := func(context.Context, string, string) (net.Conn, error) {
+	dial := func(context.Context, string, string) (net.Conn, error) { //nolint:unparam // a pgconn.DialFunc
 		n := open.Add(1)
 		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
 		}

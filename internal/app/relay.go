@@ -82,5 +82,5 @@ var reserves sync.Map // *handoff.RelayGrants -> *pgdial.Reserve
 // source made for it.
 func reserveOf(g *handoff.RelayGrants) *pgdial.Reserve {
 	r, _ := reserves.LoadOrStore(g, pgdial.NewReserve())
-	return r.(*pgdial.Reserve)
+	return r.(*pgdial.Reserve) //nolint:errcheck,forcetypeassert // the map holds only Reserves
 }

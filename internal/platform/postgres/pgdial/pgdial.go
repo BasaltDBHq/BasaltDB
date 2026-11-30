@@ -137,13 +137,31 @@ func Connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
 // roots of the profile that matches each host as Trust gives them then. A
 // caller that sets its own BeforeConnect calls the one it replaces first.
 func PoolConfig(dsn string) (*pgxpool.Config, error) {
+	return poolConfig(dsn, Trust, currentRelay)
+}
+
+// poolConfig is PoolConfig with the trust profiles and the database relay
+// read from trust and relay on each new connection. A connection to the
+// host and port the relay's grant names goes through the relay, on its
+// stricter rules, or fails; every other connection is direct.
+func poolConfig(dsn string, trust func() *trustprofile.Set, relay func() *Relay) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
 	apply(dsn, cfg.ConnConfig)
 	cfg.BeforeConnect = func(_ context.Context, cc *pgx.ConnConfig) error {
-		trustConfig(&cc.Config, Trust())
+		set := trust()
+		if r := relay(); r != nil {
+			p, err := r.parsed()
+			if err != nil {
+				return err
+			}
+			if p.grant.Matches(cc.Host, int(cc.Port)) {
+				return p.relayConfig(&cc.Config, set)
+			}
+		}
+		trustConfig(&cc.Config, set)
 		return nil
 	}
 	return cfg, nil

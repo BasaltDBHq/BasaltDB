@@ -43,6 +43,7 @@ internal/core/channel/channeltest
 internal/core/linkcodec/linkcodectest
 internal/core/links/linkstest
 internal/core/passkey/passkeytest
+internal/core/relaygrant/relaygranttest
 internal/core/revert/reverttest
 internal/core/textrule/textruletest
 internal/platform/mcpserver/mcptest

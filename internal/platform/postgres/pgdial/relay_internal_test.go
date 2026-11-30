@@ -1,0 +1,576 @@
+package pgdial
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/stretchr/testify/require"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/channel"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
+	coretrust "github.com/basaltdbhq/basaltdb/internal/core/trustprofile"
+	"github.com/basaltdbhq/basaltdb/internal/testkit/trusttest"
+	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
+)
+
+// The engine's side of the database relay (CONTRACT.md, Database relay,
+// Tests the relay path must pass), against a relay written in the test: it
+// runs the opening exchange and then plays the database, honest or
+// hostile, on the socket's bytes. Nothing leaves the process.
+
+const (
+	relayDirect = "db.abcdefghijklmnopqrst.supabase.co"
+	relayPooler = "aws-0-eu-central-1.pooler.supabase.com"
+)
+
+// testCA is a certificate authority for the tests.
+type testCA struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+}
+
+func newCA(t *testing.T) testCA {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "relay test root"},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+	return testCA{cert: cert, key: key}
+}
+
+// leaf is a server certificate for host that ca signed.
+func (ca testCA) leaf(t *testing.T, host string) tls.Certificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	now := time.Now()
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: host}, DNSNames: []string{host},
+		NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
+	require.NoError(t, err)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+}
+
+// seen is what the relay's database side saw.
+type seen struct {
+	mu        sync.Mutex
+	sockets   int
+	authOK    bool
+	sni       string
+	tlsDone   bool
+	startup   bool
+	afterNo   int
+	pingError error
+	pinged    bool
+}
+
+func (s *seen) set(f func(*seen)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f(s)
+}
+
+func (s *seen) get() seen {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return seen{sockets: s.sockets, authOK: s.authOK, sni: s.sni, tlsDone: s.tlsDone, startup: s.startup, afterNo: s.afterNo, pingError: s.pingError, pinged: s.pinged}
+}
+
+// opening is the relay's side of the exchange before READY; it returns
+// false when it ended the socket itself.
+type opening func(ctx context.Context, ws *websocket.Conn, s *seen, spki []byte) bool
+
+// database plays the database on the socket's bytes after READY.
+type database func(c net.Conn, s *seen)
+
+// fakeRelay serves the relay socket and returns its ws:// URL for engine.
+func fakeRelay(t *testing.T, engine *channel.EngineKeys, open opening, db database) (string, *seen) {
+	t.Helper()
+	s := &seen{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ws, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = ws.CloseNow() }()
+		s.set(func(s *seen) { s.sockets++ })
+		spki, err := base64.RawURLEncoding.DecodeString(r.Header.Get(engineKeyHeader))
+		if err != nil || r.URL.Path != "/v1/engines/"+channel.EngineIDOf(spki)+"/database" {
+			_ = ws.Close(4101, "GRANT_INVALID")
+			return
+		}
+		if !open(r.Context(), ws, s, spki) {
+			return
+		}
+		if db != nil {
+			db(websocket.NetConn(r.Context(), ws, websocket.MessageBinary), s)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return "ws://" + strings.TrimPrefix(srv.URL, "http://") + "/v1/engines/" + engine.EngineID() + "/database", s
+}
+
+// honestOpening checks the grant message and the engine's signature as the
+// relay does, then sends READY.
+func honestOpening(ctx context.Context, ws *websocket.Conn, s *seen, spki []byte) bool {
+	var g struct {
+		Type    string `json:"type"`
+		Version int    `json:"version"`
+		Grant   string `json:"grant"`
+	}
+	if readText(ctx, ws, &g) != nil || g.Type != msgGrant || g.Version != 1 {
+		return false
+	}
+	grant, err := relaygrant.Parse(g.Grant)
+	if err != nil {
+		return false
+	}
+	challenge := make([]byte, challengeBytes)
+	_, _ = rand.Read(challenge)
+	ch := base64.RawURLEncoding.EncodeToString(challenge)
+	if sendText(ctx, ws, map[string]string{"type": msgChallenge, "challenge": ch}) != nil {
+		return false
+	}
+	var a struct {
+		Type    string `json:"type"`
+		Version int    `json:"version"`
+		Sig     string `json:"sig"`
+	}
+	if readText(ctx, ws, &a) != nil || a.Type != msgAuth {
+		return false
+	}
+	sig, err := base64.RawURLEncoding.DecodeString(a.Sig)
+	if err != nil {
+		return false
+	}
+	if channel.VerifyKeySignature(spki, channel.ContextDBRelayAuth, channel.DBRelayAuthBody(ch, grant.GrantID, "127.0.0.1"), sig) != nil {
+		_ = ws.Close(4101, "GRANT_INVALID")
+		return false
+	}
+	s.set(func(s *seen) { s.authOK = true })
+	return sendText(ctx, ws, map[string]string{"type": msgReady}) == nil
+}
+
+func readText(ctx context.Context, ws *websocket.Conn, v any) error {
+	_, data, err := ws.Read(ctx)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+func sendText(ctx context.Context, ws *websocket.Conn, v any) error {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return ws.Write(ctx, websocket.MessageText, data)
+}
+
+// readSSLRequest reads Postgres's 8-byte SSLRequest.
+func readSSLRequest(c net.Conn) bool {
+	var req [8]byte
+	if _, err := io.ReadFull(c, req[:]); err != nil {
+		return false
+	}
+	return binary.BigEndian.Uint32(req[4:]) == 80877103
+}
+
+// tlsDatabase answers the SSLRequest, completes TLS with cert, records the
+// server name the engine asked for and whether a startup message came, and
+// refuses the password.
+func tlsDatabase(cert tls.Certificate) database {
+	return func(c net.Conn, s *seen) {
+		defer func() { _ = c.Close() }()
+		if !readSSLRequest(c) {
+			return
+		}
+		if _, err := c.Write([]byte{'S'}); err != nil {
+			return
+		}
+		cfg := &tls.Config{MinVersion: tls.VersionTLS12, GetConfigForClient: func(hi *tls.ClientHelloInfo) (*tls.Config, error) {
+			s.set(func(s *seen) { s.sni = hi.ServerName })
+			return nil, nil
+		}, Certificates: []tls.Certificate{cert}}
+		tc := tls.Server(c, cfg)
+		if tc.Handshake() != nil {
+			return
+		}
+		s.set(func(s *seen) { s.tlsDone = true })
+		// After the handshake, any application byte is the startup message.
+		var b [1]byte
+		_ = tc.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if n, _ := tc.Read(b[:]); n == 0 {
+			return
+		}
+		s.set(func(s *seen) { s.startup = true })
+		_, _ = io.CopyN(io.Discard, tc, 7) // the rest of the length and version
+		_, _ = tc.Write(pgError("28P01", "password authentication failed"))
+	}
+}
+
+func pgError(code, msg string) []byte {
+	body := []byte("SFATAL\x00VFATAL\x00C" + code + "\x00M" + msg + "\x00\x00")
+	out := make([]byte, 5, 5+len(body))
+	out[0] = 'E'
+	binary.BigEndian.PutUint32(out[1:], uint32(len(body)+4))
+	return append(out, body...)
+}
+
+// relayFixture is an engine, its grant for host and port, and the trust
+// profiles with the Supabase built-in rooted at ca.
+type relayFixture struct {
+	keys *channel.EngineKeys
+	ca   testCA
+	set  *trustprofile.Set
+}
+
+func newRelayFixture(t *testing.T) relayFixture {
+	t.Helper()
+	keys, err := channel.GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	ca := newCA(t)
+	return relayFixture{keys: keys, ca: ca, set: trusttest.Set(t, map[string][]*x509.Certificate{"supabase": {ca.cert}})}
+}
+
+func (f relayFixture) relay(t *testing.T, host string, port int, url string) *Relay {
+	t.Helper()
+	r, err := (&Relay{Token: relaygranttest.Token(t, relaygranttest.For(f.keys.EngineID(), host, port)), Signer: f.keys, url: url}).parsed()
+	require.NoError(t, err)
+	return r
+}
+
+func relayDSN(host string, port int, params string) string {
+	return "postgres://agent:secret@" + net.JoinHostPort(host, strconv.Itoa(port)) + "/postgres?" + params
+}
+
+// connect opens one pool connection to dsn with r and the fixture's trust.
+func (f relayFixture) connect(t *testing.T, dsn string, r *Relay) error {
+	t.Helper()
+	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, func() *Relay { return r })
+	require.NoError(t, err)
+	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
+	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
+	require.NoError(t, err)
+	defer pool.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return pool.Ping(ctx)
+}
+
+// An honest relay: the engine signs the challenge for the grant and the
+// relay it dialed, runs TLS inside the socket, verifies the database's
+// certificate against the built-in profile and asks for the database host
+// by name, not the relay's. The fake database refuses the password, which
+// the engine can only read after a verified handshake.
+func TestRelayCarriesVerifiedTLSNamedForTheDatabaseHost(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		host string
+		port int
+	}{{relayDirect, 5432}, {relayPooler, 6543}} {
+		f := newRelayFixture(t)
+		url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(f.ca.leaf(t, tc.host)))
+		err := f.connect(t, relayDSN(tc.host, tc.port, "sslmode=verify-full"), f.relay(t, tc.host, tc.port, url))
+		var pgErr *pgconn.PgError
+		require.ErrorAs(t, err, &pgErr, tc.host)
+		require.Equal(t, "28P01", pgErr.Code)
+		got := s.get()
+		require.True(t, got.authOK, "the relay checked the engine's signature")
+		require.Equal(t, tc.host, got.sni, "the TLS server name is the database host, not the relay's")
+		require.True(t, got.startup)
+	}
+}
+
+// The relay path's TLS config: the database host's name, the built-in
+// profile's own roots (a root the string names is dropped), and channel
+// binding from the host's shape. Pinned so a pgx upgrade cannot move the
+// server name to the dialed address.
+func TestRelayConfigKeepsTheDatabaseHostAndOnlyBuiltInRoots(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	other := newCA(t)
+	rootFile := filepath.Join(t.TempDir(), "root.crt")
+	require.NoError(t, os.WriteFile(rootFile, trusttest.PEM(other.cert), 0o600))
+	own := x509.NewCertPool()
+	own.AddCert(f.ca.cert)
+	for host, binding := range map[string]string{relayDirect: coretrust.BindingRequire, relayPooler: coretrust.BindingDisable} {
+		for _, params := range []string{"sslmode=verify-full", "sslmode=verify-full&sslrootcert=" + rootFile, "sslmode=verify-full&channel_binding=disable"} {
+			cfg, err := pgconn.ParseConfig(relayDSN(host, 5432, params))
+			require.NoError(t, err)
+			require.NoError(t, f.relay(t, host, 5432, "").relayConfig(cfg, f.set), params)
+			require.Equal(t, host, cfg.TLSConfig.ServerName)
+			require.False(t, cfg.TLSConfig.InsecureSkipVerify)
+			require.True(t, cfg.TLSConfig.RootCAs.Equal(own), "the profile's roots alone: %s", params)
+			require.Equal(t, binding, cfg.ChannelBinding, params)
+			addrs, err := cfg.LookupFunc(context.Background(), host)
+			require.NoError(t, err)
+			require.Equal(t, []string{host}, addrs, "no lookup on the bot's resolver")
+		}
+	}
+}
+
+// A hostile relay with its own certificate for the database host, signed
+// by a root the engine lacks: refused, and no byte after the handshake
+// reaches it. One with a certificate from the trusted root for another
+// host, or one that forwards to another server with a valid certificate
+// for that server's own name: refused on the host name.
+func TestRelayRefusesACertificateTheBuiltInProfileDoesNotVerify(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	for name, cert := range map[string]tls.Certificate{
+		"its own root":        newCA(t).leaf(t, relayDirect),
+		"another host":        f.ca.leaf(t, "db.zzzzzzzzzzzzzzzzzzzz.supabase.co"),
+		"another server name": f.ca.leaf(t, "relay.attacker.example"),
+	} {
+		url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(cert))
+		err := f.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), f.relay(t, relayDirect, 5432, url))
+		require.Error(t, err, name)
+		require.True(t, CertificateNotVerified(err), "%s: %v", name, err)
+		got := s.get()
+		require.False(t, got.tlsDone, name)
+		require.False(t, got.startup, "%s: no startup message, no password", name)
+	}
+}
+
+// A hostile relay that answers N to the SSLRequest: the engine stops, and
+// sends nothing after it in plain text.
+func TestRelayRefusesAPlainTextAnswer(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	url, s := fakeRelay(t, f.keys, honestOpening, func(c net.Conn, s *seen) {
+		defer func() { _ = c.Close() }()
+		if !readSSLRequest(c) {
+			return
+		}
+		if _, err := c.Write([]byte{'N'}); err != nil {
+			return
+		}
+		_ = c.SetReadDeadline(time.Now().Add(2 * time.Second))
+		n, _ := io.Copy(io.Discard, c)
+		s.set(func(s *seen) { s.afterNo = int(n) })
+	})
+	err := f.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), f.relay(t, relayDirect, 5432, url))
+	require.Error(t, err)
+	require.Eventually(t, func() bool { return s.get().sockets == 1 }, 5*time.Second, 10*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+	require.Zero(t, s.get().afterNo, "no startup message in plain text")
+}
+
+// A hostile relay that offers a root, a pin or a lower sslmode, in its
+// challenge or its close reason: nothing it sends is read for trust. A
+// message with a field the contract does not name ends the exchange, and a
+// close keeps only its code.
+func TestRelayIgnoresTrustOfferedByTheRelay(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	offer := "sslmode=disable sslrootcert=-----BEGIN CERTIFICATE----- pin=sha256:00"
+	for name, open := range map[string]opening{
+		"in the challenge": func(ctx context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+			var g map[string]any
+			_ = readText(ctx, ws, &g)
+			_ = sendText(ctx, ws, map[string]string{"type": msgChallenge, "challenge": strings.Repeat("A", 43), "root": offer, "sslmode": "disable"})
+			_, _, _ = ws.Read(ctx)
+			return false
+		},
+		"in place of READY": func(ctx context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+			var g map[string]any
+			_ = readText(ctx, ws, &g)
+			_ = sendText(ctx, ws, map[string]string{"type": msgChallenge, "challenge": strings.Repeat("A", 43)})
+			_ = readText(ctx, ws, &g)
+			_ = sendText(ctx, ws, map[string]string{"type": "TRUST", "root": offer})
+			_, _, _ = ws.Read(ctx)
+			return false
+		},
+		"in a close reason": func(ctx context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+			var g map[string]any
+			_ = readText(ctx, ws, &g)
+			_ = ws.Close(4101, offer)
+			return false
+		},
+	} {
+		url, _ := fakeRelay(t, f.keys, open, nil)
+		r := f.relay(t, relayDirect, 5432, url)
+		_, err := r.dial(context.Background(), "tcp", "ignored:5432")
+		require.Error(t, err, name)
+		require.NotContains(t, err.Error(), "sslmode", name)
+		require.NotContains(t, err.Error(), "CERTIFICATE", name)
+	}
+	url, _ := fakeRelay(t, f.keys, func(ctx context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+		var g map[string]any
+		_ = readText(ctx, ws, &g)
+		_ = ws.Close(4105, offer)
+		return false
+	}, nil)
+	_, err := f.relay(t, relayDirect, 5432, url).dial(context.Background(), "tcp", "")
+	var closed *RelayClosedError
+	require.ErrorAs(t, err, &closed)
+	require.Equal(t, "DATABASE_UNREACHABLE", closed.Name())
+}
+
+// The relay is never dialed for a setup below verify-full, a host no
+// built-in profile covers or an operator's profile decides for, or a
+// grant for another engine: the connection fails instead, and it is not
+// made directly either.
+func TestRelayIsNeverUsedOutsideItsRules(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(f.ca.leaf(t, relayDirect)))
+	for _, mode := range []string{"sslmode=require", "sslmode=verify-ca", "sslmode=prefer", "sslmode=allow", "sslmode=disable", ""} {
+		err := f.connect(t, relayDSN(relayDirect, 5432, mode), f.relay(t, relayDirect, 5432, url))
+		require.ErrorIs(t, err, ErrRelayNotVerifyFull, mode)
+	}
+	for _, host := range []string{"db.example.com", "mydb.abc123.us-east-1.rds.amazonaws.com", "abcdefghijklmnopqrst.supabase.co"} {
+		err := f.connect(t, relayDSN(host, 5432, "sslmode=verify-full"), f.relay(t, host, 5432, url))
+		require.ErrorIs(t, err, ErrRelayHost, host)
+	}
+	pinned := f
+	pinned.set = trusttest.Set(t, map[string][]*x509.Certificate{"supabase": {f.ca.cert}},
+		trusttest.Profile(t, trustprofile.Operator, trustprofile.PinName(relayDirect), []string{"=" + relayDirect}, f.ca.cert))
+	require.ErrorIs(t, pinned.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), f.relay(t, relayDirect, 5432, url)), ErrRelayHost, "a pin")
+
+	other := newRelayFixture(t)
+	foreign := other.relay(t, relayDirect, 5432, url)
+	foreign.Signer = f.keys
+	require.ErrorIs(t, f.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), foreign), ErrRelayEngine)
+	broken := &Relay{Token: "basalt-db-relay-grant.1.e30." + strings.Repeat("A", 86), Signer: f.keys, url: url}
+	require.ErrorIs(t, f.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), broken), relaygrant.ErrInvalid, "a token that is not a grant")
+	require.Zero(t, s.get().sockets, "the relay was never dialed")
+}
+
+// A grant whose host or port differs from the connection's is not used:
+// that connection is made directly, on the direct path's rules, and the
+// relay is not dialed.
+func TestRelayGrantForAnotherAddressIsNotUsed(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	for name, r := range map[string]*Relay{
+		"another port": f.relay(t, relayDirect, 6543, "ws://127.0.0.1:1/"),
+		"another host": f.relay(t, "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", 5432, "ws://127.0.0.1:1/"),
+		"no relay":     nil,
+	} {
+		cfg, err := poolConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full"), func() *trustprofile.Set { return f.set }, func() *Relay { return r })
+		require.NoError(t, err)
+		cc := cfg.ConnConfig.Copy()
+		require.NoError(t, cfg.BeforeConnect(context.Background(), cc), name)
+		direct, _ := coretrust.Relay(relayDirect, f.set)
+		require.Equal(t, "prefer", cc.ChannelBinding, "%s: pgx's default, not the relay's", name)
+		require.False(t, cc.TLSConfig.RootCAs.Equal(direct.Roots), "%s: the direct path also trusts the system's roots", name)
+	}
+}
+
+// The socket after READY carries bytes both ways, answers the relay's pings
+// while nobody reads it (an idle pooled connection), honors deadlines, and
+// reports the relay's close code.
+func TestRelayConnCarriesBytesAndAnswersPingsWhileIdle(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	release := make(chan struct{})
+	url, s := fakeRelay(t, f.keys, func(ctx context.Context, ws *websocket.Conn, s *seen, spki []byte) bool {
+		if !honestOpening(ctx, ws, s, spki) {
+			return false
+		}
+		// Echo one message, then ping while the engine reads nothing.
+		typ, data, err := ws.Read(ctx)
+		if err != nil || typ != websocket.MessageBinary {
+			return false
+		}
+		_ = ws.Write(ctx, websocket.MessageBinary, data)
+		go func() {
+			for {
+				if _, _, err := ws.Read(ctx); err != nil {
+					return
+				}
+			}
+		}()
+		pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		err = ws.Ping(pingCtx)
+		cancel()
+		s.set(func(s *seen) { s.pingError, s.pinged = err, true })
+		<-release
+		_ = ws.Close(4103, "BYTE_LIMIT and some text")
+		return false
+	}, nil)
+	conn, err := f.relay(t, relayDirect, 5432, url).dial(context.Background(), "tcp", "")
+	require.NoError(t, err)
+	defer func() { _ = conn.Close() }()
+	_, err = conn.Write([]byte("hello"))
+	require.NoError(t, err)
+	got := make([]byte, 5)
+	_, err = io.ReadFull(conn, got)
+	require.NoError(t, err)
+	require.Equal(t, "hello", string(got))
+
+	require.Eventually(t, func() bool { return s.get().pinged }, 5*time.Second, 10*time.Millisecond)
+	require.NoError(t, s.get().pingError, "an idle connection answers the relay's ping")
+
+	require.NoError(t, conn.SetReadDeadline(time.Now().Add(50*time.Millisecond)))
+	_, err = conn.Read(got)
+	var ne net.Error
+	require.ErrorAs(t, err, &ne)
+	require.True(t, ne.Timeout())
+
+	require.NoError(t, conn.SetReadDeadline(time.Time{}))
+	close(release)
+	_, err = conn.Read(got)
+	var closed *RelayClosedError
+	require.ErrorAs(t, err, &closed)
+	require.Equal(t, "BYTE_LIMIT", closed.Name())
+	require.NotContains(t, err.Error(), "some text")
+}
+
+// A URL override is for development and tests: ws:// on a loopback address
+// only. Without one, the engine dials the grant's relay over wss://.
+func TestRelayEndpoint(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	r := f.relay(t, relayDirect, 5432, "")
+	u, host, err := r.endpoint()
+	require.NoError(t, err)
+	require.Equal(t, "wss://db-relay-us.basaltvault.app/v1/engines/"+f.keys.EngineID()+"/database", u)
+	require.Equal(t, "db-relay-us.basaltvault.app", host)
+	for _, bad := range []string{"ws://relay.example.com/x", "wss://127.0.0.1/x", "http://127.0.0.1/x", "ws://10.0.0.1/x"} {
+		r.url = bad
+		_, _, err := r.endpoint()
+		require.Error(t, err, bad)
+	}
+	r.url = "ws://[::1]:9/x"
+	_, host, err = r.endpoint()
+	require.NoError(t, err)
+	require.Equal(t, "::1", host)
+}

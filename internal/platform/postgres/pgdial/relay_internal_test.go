@@ -373,7 +373,9 @@ func TestRelayRefusesACertificateTheBuiltInProfileDoesNotVerify(t *testing.T) {
 func TestRelayRefusesAPlainTextAnswer(t *testing.T) {
 	t.Parallel()
 	f := newRelayFixture(t)
+	finished := make(chan struct{})
 	url, s := fakeRelay(t, f.keys, honestOpening, func(c net.Conn, s *seen) {
+		defer close(finished)
 		defer func() { _ = c.Close() }()
 		if !readSSLRequest(c) {
 			return
@@ -387,9 +389,15 @@ func TestRelayRefusesAPlainTextAnswer(t *testing.T) {
 	})
 	err := f.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), f.relay(t, relayDirect, 5432, url))
 	require.Error(t, err)
-	require.Eventually(t, func() bool { return s.get().sockets == 1 }, 5*time.Second, 10*time.Millisecond)
-	time.Sleep(100 * time.Millisecond)
-	require.Zero(t, s.get().afterNo, "no startup message in plain text")
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay's database side did not finish")
+	}
+	got := s.get()
+	require.Equal(t, 1, got.sockets)
+	require.True(t, got.authOK, "the socket reached READY and the SSLRequest")
+	require.Zero(t, got.afterNo, "no startup message in plain text")
 }
 
 // A hostile relay that offers a root, a pin or a lower sslmode, in its

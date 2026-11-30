@@ -41,7 +41,7 @@ func TestParseRefusesWhatTheSchemaRefuses(t *testing.T) {
 	cases := map[string]relaygranttest.Payload{
 		"another format":       edit(func(p *relaygranttest.Payload) { p.Format = 2 }),
 		"a relay not compiled": edit(func(p *relaygranttest.Payload) { p.RelayHost = "relay.attacker.example" }),
-		"the staging relay":    edit(func(p *relaygranttest.Payload) { p.RelayHost = "db-relay-us.basaltvault.app.evil" }),
+		"a look-alike relay":    edit(func(p *relaygranttest.Payload) { p.RelayHost = "db-relay-us.basaltvault.app.evil" }),
 		"a short engine id":    edit(func(p *relaygranttest.Payload) { p.EngineID = "abc" }),
 		"an uppercase host":    edit(func(p *relaygranttest.Payload) { p.Host = strings.ToUpper(host) }),
 		"no host":              edit(func(p *relaygranttest.Payload) { p.Host = "" }),

@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"sync/atomic"
@@ -72,6 +73,11 @@ var (
 	// ErrRelayHost: no built-in trust profile covers the host, or the
 	// relay does not serve it.
 	ErrRelayHost = errors.New("pgdial: the database relay carries only hosts a built-in trust profile covers")
+	// ErrRelayMultiHost: the connection string names more than one host.
+	ErrRelayMultiHost = errors.New("pgdial: the database relay carries a connection to one host only")
+	// ErrRelayDirectTLS: the connection asks for sslnegotiation=direct;
+	// the relay expects Postgres's SSLRequest first.
+	ErrRelayDirectTLS = errors.New("pgdial: the database relay carries only sslnegotiation=postgres connections")
 	// ErrRelayEngine: the grant is for another engine.
 	ErrRelayEngine = errors.New("pgdial: the database relay grant is for another engine")
 )
@@ -85,6 +91,14 @@ var (
 // name stays the database host.
 func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 	t := cfg.TLSConfig
+	for _, fb := range cfg.Fallbacks {
+		if fb.Host != cfg.Host || fb.Port != cfg.Port {
+			return ErrRelayMultiHost
+		}
+	}
+	if cfg.SSLNegotiation == "direct" {
+		return ErrRelayDirectTLS
+	}
 	if len(cfg.Fallbacks) > 0 || t == nil || t.InsecureSkipVerify || t.VerifyPeerCertificate != nil || t.ServerName != cfg.Host {
 		return ErrRelayNotVerifyFull
 	}
@@ -101,6 +115,9 @@ func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 	// The relay resolves the host; the bot's own resolver may answer every
 	// name with a fake address, and pgx would dial what it answers.
 	cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+	// pgx's CancelRequest dials through the same hook; the relay refuses
+	// it (PROTOCOL), since its first bytes are not an SSLRequest. The pool
+	// cancels by deadline, which closes the connection instead.
 	cfg.DialFunc = r.dial
 	return nil
 }
@@ -132,7 +149,7 @@ func (r *Relay) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	header := http.Header{}
 	header.Set(engineKeyHeader, base64.RawURLEncoding.EncodeToString(r.Signer.PublicKeySPKI()))
 	//nolint:bodyclose // websocket.Dial closes the response body itself.
-	ws, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPHeader: header})
+	ws, _, err := websocket.Dial(ctx, endpoint, &websocket.DialOptions{HTTPClient: noRedirects, HTTPHeader: header})
 	if err != nil {
 		return nil, fmt.Errorf("pgdial: the database relay does not answer: %w", relayError(err))
 	}
@@ -143,6 +160,11 @@ func (r *Relay) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	}
 	return newRelayConn(ws, dialed), nil
 }
+
+// noRedirects fails the upgrade on a redirect: following one would send
+// the engine's key header, and then the grant that names the database
+// host, wherever the relay pointed.
+var noRedirects = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
 // endpoint is the relay's URL and the host it names, the one the engine's
 // signature covers.
@@ -179,8 +201,10 @@ func (r *Relay) open(ctx context.Context, ws *websocket.Conn, dialed string) err
 	if err := readJSON(ctx, ws, &ch); err != nil {
 		return err
 	}
-	raw, err := base64.RawURLEncoding.Strict().DecodeString(ch.Challenge)
-	if ch.Type != msgChallenge || err != nil || len(raw) != challengeBytes {
+	if ch.Type != msgChallenge || !challengePattern.MatchString(ch.Challenge) {
+		return errRelayProtocol
+	}
+	if raw, err := base64.RawURLEncoding.Strict().DecodeString(ch.Challenge); err != nil || len(raw) != challengeBytes {
 		return errRelayProtocol
 	}
 	sig, err := r.Signer.Sign(channel.ContextDBRelayAuth, channel.DBRelayAuthBody(ch.Challenge, r.grant.GrantID, dialed))
@@ -201,6 +225,10 @@ func (r *Relay) open(ctx context.Context, ws *websocket.Conn, dialed string) err
 	}
 	return nil
 }
+
+// challengePattern is the challenge's form in relay-message.schema.json:
+// 32 bytes in base64url, nothing else, so no extra line is ever signed.
+var challengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 
 // errRelayProtocol is a relay message out of place or not in the
 // contract's form.

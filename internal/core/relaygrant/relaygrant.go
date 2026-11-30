@@ -26,7 +26,10 @@ const Prefix = "basalt-db-relay-grant.1."
 // format is the only payload format.
 const format = 1
 
-// sigChars is the connect service's signature in base64url: 64 bytes r || s.
+// sigBytes is the connect service's signature: 64 bytes r || s.
+const sigBytes = 64
+
+// sigChars is the signature in base64url.
 const sigChars = 86
 
 // RelayHosts are the relay hosts compiled into the engine, one per region.
@@ -93,7 +96,7 @@ func Parse(token string) (Grant, error) {
 	if !ok || enc == "" || len(sig) != sigChars {
 		return Grant{}, ErrInvalid
 	}
-	if _, err := base64.RawURLEncoding.Strict().DecodeString(sig); err != nil {
+	if raw, err := base64.RawURLEncoding.Strict().DecodeString(sig); err != nil || len(raw) != sigBytes {
 		return Grant{}, ErrInvalid
 	}
 	raw, err := base64.RawURLEncoding.Strict().DecodeString(enc)

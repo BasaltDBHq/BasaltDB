@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -98,6 +99,7 @@ type seen struct {
 	afterNo   int
 	pingError error
 	pinged    bool
+	password  bool
 }
 
 func (s *seen) set(f func(*seen)) {
@@ -109,7 +111,7 @@ func (s *seen) set(f func(*seen)) {
 func (s *seen) get() seen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return seen{sockets: s.sockets, authOK: s.authOK, sni: s.sni, tlsDone: s.tlsDone, startup: s.startup, afterNo: s.afterNo, pingError: s.pingError, pinged: s.pinged}
+	return seen{sockets: s.sockets, authOK: s.authOK, sni: s.sni, tlsDone: s.tlsDone, startup: s.startup, afterNo: s.afterNo, pingError: s.pingError, pinged: s.pinged, password: s.password}
 }
 
 // opening is the relay's side of the exchange before READY; it returns
@@ -216,6 +218,12 @@ func readSSLRequest(c net.Conn) bool {
 // server name the engine asked for and whether a startup message came, and
 // refuses the password.
 func tlsDatabase(cert tls.Certificate) database {
+	return tlsDatabaseAsking(cert, pgError("28P01", "password authentication failed"))
+}
+
+// tlsDatabaseAsking is tlsDatabase answering the startup message with
+// answer, then recording whether a password message ('p') came.
+func tlsDatabaseAsking(cert tls.Certificate, answer []byte) database {
 	return func(c net.Conn, s *seen) {
 		defer func() { _ = c.Close() }()
 		if !readSSLRequest(c) {
@@ -233,16 +241,34 @@ func tlsDatabase(cert tls.Certificate) database {
 			return
 		}
 		s.set(func(s *seen) { s.tlsDone = true })
-		// After the handshake, any application byte is the startup message.
-		var b [1]byte
+		// After the handshake, the first message is the startup message:
+		// a length, then the rest.
 		_ = tc.SetReadDeadline(time.Now().Add(5 * time.Second))
-		if n, _ := tc.Read(b[:]); n == 0 {
+		var n [4]byte
+		if _, err := io.ReadFull(tc, n[:]); err != nil {
 			return
 		}
 		s.set(func(s *seen) { s.startup = true })
-		_, _ = io.CopyN(io.Discard, tc, 7) // the rest of the length and version
-		_, _ = tc.Write(pgError("28P01", "password authentication failed"))
+		if _, err := io.CopyN(io.Discard, tc, int64(binary.BigEndian.Uint32(n[:]))-4); err != nil {
+			return
+		}
+		if _, err := tc.Write(answer); err != nil {
+			return
+		}
+		var typ [1]byte
+		if _, err := io.ReadFull(tc, typ[:]); err == nil && typ[0] == 'p' {
+			s.set(func(s *seen) { s.password = true })
+		}
 	}
+}
+
+// authRequest is an AuthenticationRequest message: code, then body.
+func authRequest(code uint32, body []byte) []byte {
+	out := make([]byte, 9, 9+len(body))
+	out[0] = 'R'
+	binary.BigEndian.PutUint32(out[1:], uint32(8+len(body)))
+	binary.BigEndian.PutUint32(out[5:], code)
+	return append(out, body...)
 }
 
 func pgError(code, msg string) []byte {
@@ -583,4 +609,84 @@ func TestRelayEndpoint(t *testing.T) {
 	_, host, err = r.endpoint()
 	require.NoError(t, err)
 	require.Equal(t, "::1", host)
+}
+
+// A project's own host is reached with channel binding required: a
+// database (or a relay in the middle) that offers SCRAM without -PLUS, or
+// asks for the password in clear text or as MD5, gets no password. Pinned
+// so a pgx upgrade cannot quietly fall back.
+func TestRelayDirectHostRequiresChannelBinding(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	for name, ask := range map[string][]byte{
+		"SCRAM without PLUS": authRequest(10, []byte("SCRAM-SHA-256\x00\x00")),
+		"clear text":         authRequest(3, nil),
+		"MD5":                authRequest(5, []byte{1, 2, 3, 4}),
+	} {
+		url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabaseAsking(f.ca.leaf(t, relayDirect), ask))
+		err := f.connect(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), f.relay(t, relayDirect, 5432, url))
+		require.Error(t, err, name)
+		got := s.get()
+		require.True(t, got.startup, "%s: the login started", name)
+		require.False(t, got.password, "%s: no password sent", name)
+	}
+}
+
+// A relay that answers the upgrade with a redirect is not followed: the
+// engine's key, and then the grant that names the database host, never
+// reach the redirect's target.
+func TestRelayRedirectIsNotFollowed(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	var hits atomic.Int64
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusTeapot)
+	}))
+	t.Cleanup(target.Close)
+	relay := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/v1/engines/x/database", http.StatusFound)
+	}))
+	t.Cleanup(relay.Close)
+	r := f.relay(t, relayDirect, 5432, "ws://"+strings.TrimPrefix(relay.URL, "http://")+"/v1/engines/"+f.keys.EngineID()+"/database")
+	_, err := r.dial(context.Background(), "tcp", "")
+	require.Error(t, err)
+	require.Zero(t, hits.Load(), "the redirect's target saw no request")
+}
+
+// The challenge is 43 base64url characters and nothing else: a challenge
+// with a line break or padding is refused before the engine signs it.
+func TestRelayRefusesAMalformedChallenge(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	good := strings.Repeat("A", 43)
+	for _, challenge := range []string{good + "\nGRANT", good[:21] + "\r\n" + good[21:], good + "=", good[:42], good[:42] + "B"} {
+		var signed atomic.Bool
+		url, _ := fakeRelay(t, f.keys, func(ctx context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+			var g map[string]any
+			_ = readText(ctx, ws, &g)
+			_ = sendText(ctx, ws, map[string]string{"type": msgChallenge, "challenge": challenge})
+			if _, _, err := ws.Read(ctx); err == nil {
+				signed.Store(true)
+			}
+			return false
+		}, nil)
+		_, err := f.relay(t, relayDirect, 5432, url).dial(context.Background(), "tcp", "")
+		require.ErrorIs(t, err, errRelayProtocol, "%q", challenge)
+		require.False(t, signed.Load(), "%q: no AUTH sent", challenge)
+	}
+}
+
+// A string with several hosts, or one asking for direct TLS, is refused
+// on the relay path with its own reason.
+func TestRelayRefusesSeveralHostsAndDirectTLS(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	r := f.relay(t, relayDirect, 5432, "")
+	cfg, err := pgconn.ParseConfig("host=" + relayDirect + ",db.zzzzzzzzzzzzzzzzzzzz.supabase.co port=5432 user=agent dbname=postgres sslmode=verify-full")
+	require.NoError(t, err)
+	require.ErrorIs(t, r.relayConfig(cfg, f.set), ErrRelayMultiHost)
+	cfg, err = pgconn.ParseConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full&sslnegotiation=direct"))
+	require.NoError(t, err)
+	require.ErrorIs(t, r.relayConfig(cfg, f.set), ErrRelayDirectTLS)
 }

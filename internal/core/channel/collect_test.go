@@ -85,7 +85,7 @@ func TestConnectRemovedBody(t *testing.T) {
 // The bytes the engine signs to answer the database relay's challenge
 // (CONTRACT.md, Database relay, The socket), as a fixed vector the relay
 // service checks its own verifier against: the context line, the challenge
-// (bytes 0 to 31, base64url), the grantId and the relay host, one per line,
+// (bytes 0 to 31, base64url), the grant's jti and the relay host, one per line,
 // with nothing after the host.
 func TestDBRelayAuthVector(t *testing.T) {
 	t.Parallel()

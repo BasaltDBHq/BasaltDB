@@ -127,6 +127,10 @@ type Config struct {
 	// VaultURL overrides the Vault's address for development and tests
 	// only: a ws:// URL on a loopback address. Empty is the Vault itself.
 	VaultURL string `json:"vaultUrl,omitempty"`
+	// RelayURL overrides the database relay's whole URL for development
+	// and tests only: a ws:// URL on a loopback address. Empty is the relay
+	// host the grant names.
+	RelayURL string `json:"relayUrl,omitempty"`
 	// UpdateCheck is OFF to stop the daily look at the public release list
 	// (CONTRACT.md, Update notice); ON, or empty, leaves it on. See
 	// UpdateCheckOn.
@@ -467,6 +471,9 @@ func (c Config) check() error {
 		return err
 	}
 	if err := CheckVaultURL(c.VaultURL); err != nil {
+		return err
+	}
+	if err := CheckRelayURL(c.RelayURL); err != nil {
 		return err
 	}
 	return c.checkPlugins()

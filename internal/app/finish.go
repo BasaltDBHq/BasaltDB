@@ -24,12 +24,14 @@ func (c agentConn) SetupRecorded(ctx context.Context, id uuid.UUID) (bool, error
 
 func (c agentConn) Close(ctx context.Context) error { return c.conn.Close(ctx) }
 
-// connectAgent logs in with dsn for the setup finisher. A login the
+// connectAgent logs in with dsn for the setup finisher, through the
+// database relay when the engine's grant names its host and port, as the
+// agent's pool does (pgdial.ConnectEngine). A login the
 // database refuses keeps its Postgres error, which setup.LoginRefused
 // reads; any other is the store's mapped error, as the agent service reads
 // them (postgres.MapError).
 func connectAgent(ctx context.Context, dsn string) (handoff.AgentLogin, error) {
-	conn, err := pgdial.Connect(ctx, dsn)
+	conn, err := pgdial.ConnectEngine(ctx, dsn)
 	switch {
 	case setup.LoginRefused(pgErrors{}, err):
 		return nil, err

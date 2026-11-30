@@ -29,7 +29,7 @@ import (
 var (
 	stateFiles = []string{
 		channel.KeyFileName, pii.KeyFileName, pii.DictionaryFileName, pii.StatusFileName,
-		handofffiles.ProbeCacheName, engine.LastStopFile, "engine.log", "start.lock",
+		handofffiles.ProbeCacheName, handofffiles.GrantFileName, engine.LastStopFile, "engine.log", "start.lock",
 		"update-check.json", "portal-check.json", "plugins.json",
 	}
 	socketFiles = []string{"engine.lock", "start.lock", engine.SuperviseLock}

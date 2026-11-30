@@ -310,7 +310,7 @@ func relayDSN(host string, port int, params string) string {
 // connect opens one pool connection to dsn with r and the fixture's trust.
 func (f relayFixture) connect(t *testing.T, dsn string, r *Relay) error {
 	t.Helper()
-	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, func() *Relay { return r })
+	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, func(context.Context) *Relay { return r })
 	require.NoError(t, err)
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
@@ -520,7 +520,7 @@ func TestRelayGrantForAnotherAddressIsNotUsed(t *testing.T) {
 		"another host": f.relay(t, "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", 5432, "ws://127.0.0.1:1/"),
 		"no relay":     nil,
 	} {
-		cfg, err := poolConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full"), func() *trustprofile.Set { return f.set }, func() *Relay { return r })
+		cfg, err := poolConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full"), func() *trustprofile.Set { return f.set }, func(context.Context) *Relay { return r })
 		require.NoError(t, err)
 		cc := cfg.ConnConfig.Copy()
 		require.NoError(t, cfg.BeforeConnect(context.Background(), cc), name)
@@ -723,4 +723,67 @@ func TestRelayRefusesAGrantForAnotherPort(t *testing.T) {
 	err := f.connect(t, relayDSN(relayDirect, 5433, "sslmode=verify-full"), f.relay(t, relayDirect, 5433, url))
 	require.ErrorIs(t, err, ErrRelayGrantProtocol)
 	require.Zero(t, s.get().sockets)
+}
+
+// The engine's single connections on the agent's credential (the setup
+// finisher's login, the self-removal check) go through the same hook as
+// its pools: verified TLS for the database host inside the relay, and the
+// dial's outcome reported.
+func TestConnectEngineGoesThroughTheRelay(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(f.ca.leaf(t, relayPooler)))
+	r := f.relay(t, relayPooler, 6543, url)
+	var observed []error
+	r.Observe = func(err error) { observed = append(observed, err) }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := connectEngine(ctx, relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r })
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "28P01", pgErr.Code)
+	require.True(t, s.get().authOK, "the relay checked the engine's signature")
+	require.Equal(t, relayPooler, s.get().sni)
+	require.Equal(t, []error{nil}, observed, "the dial reached READY")
+}
+
+// A relay that accepts the socket and then says nothing does not hold the
+// connect: the opening has its own timeout, whatever the caller's context.
+func TestRelayOpeningTimesOut(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	silent := func(ctx context.Context, _ *websocket.Conn, _ *seen, _ []byte) bool {
+		<-ctx.Done()
+		return false
+	}
+	url, _ := fakeRelay(t, f.keys, silent, nil)
+	r := f.relay(t, relayPooler, 6543, url)
+	r.openTimeout = 200 * time.Millisecond
+	var observed error
+	r.Observe = func(err error) { observed = err }
+	start := time.Now()
+	_, err := r.dial(context.Background(), "tcp", "")
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 5*time.Second)
+	require.Error(t, observed)
+}
+
+// A close code from the relay reaches the observer by name, so status can
+// say why: the daily byte cap here.
+func TestRelayCloseCodeIsObserved(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	capped := func(_ context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+		_ = ws.Close(4103, "BYTE_LIMIT")
+		return false
+	}
+	url, _ := fakeRelay(t, f.keys, capped, nil)
+	r := f.relay(t, relayPooler, 6543, url)
+	var observed error
+	r.Observe = func(err error) { observed = err }
+	_, err := r.dial(context.Background(), "tcp", "")
+	require.Error(t, err)
+	var closed *RelayClosedError
+	require.ErrorAs(t, observed, &closed)
+	require.Equal(t, "BYTE_LIMIT", closed.Name())
 }

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -36,9 +37,23 @@ type Relay struct {
 	Signer channel.Signer
 	// grant is Token parsed (parsed).
 	grant relaygrant.Grant
+	// Observe, when set, is told how each dial through the relay ended:
+	// nil once the relay answered READY, else why not (a
+	// *RelayClosedError for a close code). It is never handed the grant.
+	Observe func(error)
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
 	url string
+	// openTimeout replaces relayOpenTimeout, for tests; zero is it.
+	openTimeout time.Duration
+}
+
+// NewRelay is the relay that carries the connections token grants,
+// answering its challenge with signer. url is engine.json relayUrl ("" for
+// the grant's own relay host): a ws:// URL on a loopback address, checked
+// again on every dial.
+func NewRelay(token string, signer channel.Signer, url string) *Relay {
+	return &Relay{Token: token, Signer: signer, url: url}
 }
 
 // parsed is r with its token read. A token that is not a grant refuses
@@ -53,13 +68,27 @@ func (r *Relay) parsed() (*Relay, error) {
 	return &p, nil
 }
 
-// relaySource is the relay every runtime pool reads on each new
-// connection; nil, or a source that returns nil, is no relay.
-var relaySource atomic.Pointer[func() *Relay]
+// relaySource is the relay every runtime pool, and ConnectEngine, reads on
+// each new connection; nil, or a source that returns nil, is no relay.
+var relaySource atomic.Pointer[func(context.Context) *Relay]
 
-func currentRelay() *Relay {
+// SetRelay makes every connection the engine opens from now on (its pools
+// and ConnectEngine) read the relay src returns, once per connection, with
+// the connection's context: a connection to the host and port its grant
+// names then goes through the relay or fails. src may return nil (no
+// relay); nil src removes the relay. Only the engine calls it: the CLI's
+// connections are always direct.
+func SetRelay(src func(ctx context.Context) *Relay) {
+	if src == nil {
+		relaySource.Store(nil)
+		return
+	}
+	relaySource.Store(&src)
+}
+
+func currentRelay(ctx context.Context) *Relay {
 	if src := relaySource.Load(); src != nil {
-		return (*src)()
+		return (*src)(ctx)
 	}
 	return nil
 }
@@ -183,7 +212,27 @@ const (
 // grant, the relay's challenge, the engine's signature, READY. The
 // returned conn carries the connection's raw bytes; pgx's own network and
 // address are not used.
-func (r *Relay) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+func (r *Relay) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := r.dialOnce(ctx, network, addr)
+	if r.Observe != nil {
+		r.Observe(err)
+	}
+	return c, err
+}
+
+// relayOpenTimeout bounds the socket's opening, from the dial to READY:
+// pgx sets no connect timeout of its own unless the connection string
+// names one, and a relay that accepts and then says nothing would hold
+// the pool's connect for good.
+const relayOpenTimeout = 15 * time.Second
+
+func (r *Relay) dialOnce(ctx context.Context, _, _ string) (net.Conn, error) {
+	timeout := relayOpenTimeout
+	if r.openTimeout > 0 {
+		timeout = r.openTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	endpoint, dialed, err := r.endpoint()
 	if err != nil {
 		return nil, err

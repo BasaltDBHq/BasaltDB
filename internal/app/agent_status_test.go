@@ -271,6 +271,7 @@ func statusCasesFor(operatedBy string) map[string]statusCase {
 	}
 	maps.Copy(cases, trustStatusCases(operatedBy))
 	maps.Copy(cases, connectOnlyStatusCases(operatedBy))
+	maps.Copy(cases, relayStatusCases(operatedBy))
 	return cases
 }
 

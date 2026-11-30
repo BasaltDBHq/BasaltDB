@@ -72,14 +72,14 @@ func TestCollectAddressSendsTheSignedCallAndReadsTheAnswer(t *testing.T) {
 	s := &setupService{collect: func() (*connectv1.CollectAddressResponse, error) {
 		return &connectv1.CollectAddressResponse{
 			Address: &connectv1.Target{Host: "db.example.com", Port: 6543, Database: "app", SupabaseRef: "ref"},
-			Phase:   connecthandoff.HoldSetUp, TrustRoot: "root",
+			Phase:   connecthandoff.HoldSetUp, TrustRoot: "root", RelayGrant: "grant",
 		}, nil
 	}}
 	got, err := serve(t, s).CollectAddress(context.Background(), connecthandoff.CollectRequest{SetupID: "id", EnginePublicKey: "key", Time: "at", Signature: "sig"})
 	require.NoError(t, err)
 	require.Equal(t, connecthandoff.Collected{
 		Address: setupcode.Address{Host: "db.example.com", Port: 6543, Database: "app", SupabaseRef: "ref"},
-		Phase:   connecthandoff.HoldSetUp, TrustRoot: "root",
+		Phase:   connecthandoff.HoldSetUp, TrustRoot: "root", RelayGrant: "grant",
 	}, got)
 	require.True(t, got.SetUp())
 	require.Equal(t, "id", s.collected.GetSetupId())

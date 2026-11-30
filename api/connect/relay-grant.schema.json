@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://basaltvault.app/schemas/relay-grant.v1.json",
+  "title": "Database relay grant",
+  "description": "The payload of a database relay grant, basalt-db-relay-grant.1.<b64url(json)>.<sig> (CONTRACT.md, Database relay, The grant). Signed by the connect service; the relay checks the signature, the engine only reads the payload to compare it with the address it collected. Closed: an unknown key is refused. It holds no database name, user, password or email.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "relayHost", "accountId", "engineId", "host", "port", "issuedAt", "expiresAt", "grantId", "limits"],
+  "properties": {
+    "format": { "const": 1 },
+    "relayHost": {
+      "type": "string",
+      "enum": ["db-relay-us.basaltvault.app", "db-relay-eu.basaltvault.app", "db-relay-sea.basaltvault.app"],
+      "description": "The relay the engine dials: the region nearest the database, chosen by the connect service when it signs the grant."
+    },
+    "accountId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "description": "An opaque account id. Not an email address."
+    },
+    "engineId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "description": "The engine id of the engine the grant is for (CONTRACT.md, Vault channel, Engine keys)."
+    },
+    "host": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9.-]+$",
+      "description": "The database host, lowercase. Sensitive: it names the person's database."
+    },
+    "port": {
+      "type": "integer",
+      "enum": [5432, 6543]
+    },
+    "issuedAt": { "type": "string", "format": "date-time", "description": "RFC 3339 UTC, whole seconds." },
+    "expiresAt": { "type": "string", "format": "date-time", "description": "RFC 3339 UTC, whole seconds: 24 hours after issuedAt." },
+    "grantId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Keys the relay's daily byte counter and its revoke list."
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["openConnections", "dailyBytes"],
+      "properties": {
+        "openConnections": { "type": "integer", "minimum": 1, "description": "Open connections at once (3 on the free plan). The engine's pool size on the relay path." },
+        "dailyBytes": { "type": "integer", "minimum": 1, "description": "Bytes in both directions per UTC day for the account (1 GB on the free plan)." }
+      }
+    }
+  }
+}

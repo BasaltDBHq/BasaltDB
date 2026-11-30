@@ -24,13 +24,12 @@
 package connectv1
 
 import (
-	reflect "reflect"
-	sync "sync"
-	unsafe "unsafe"
-
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
 	descriptorpb "google.golang.org/protobuf/types/descriptorpb"
+	reflect "reflect"
+	sync "sync"
+	unsafe "unsafe"
 )
 
 const (
@@ -1760,7 +1759,13 @@ type CollectAddressResponse struct {
 	// for this host, 64 lowercase hex digits; empty when the server's
 	// certificate verified without it. The engine pins it only when the chain
 	// it reads itself has the same top.
-	TrustRoot     string `protobuf:"bytes,3,opt,name=trust_root,json=trustRoot,proto3" json:"trust_root,omitempty"`
+	TrustRoot string `protobuf:"bytes,3,opt,name=trust_root,json=trustRoot,proto3" json:"trust_root,omitempty"`
+	// The database relay grant (CONTRACT.md, Database relay, The grant), set
+	// only for a setup code with network WEB_ONLY whose approval showed the
+	// relay disclosure: basalt-db-relay-grant.1.<payload>.<sig>. Empty
+	// otherwise, and the engine then connects directly. Sensitive: its payload
+	// names the person's database host.
+	RelayGrant    string `protobuf:"bytes,4,opt,name=relay_grant,json=relayGrant,proto3" json:"relay_grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1816,6 +1821,13 @@ func (x *CollectAddressResponse) GetTrustRoot() string {
 	return ""
 }
 
+func (x *CollectAddressResponse) GetRelayGrant() string {
+	if x != nil {
+		return x.RelayGrant
+	}
+	return ""
+}
+
 type ReportReachRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// As in CollectAddressRequest.
@@ -1829,7 +1841,7 @@ type ReportReachRequest struct {
 	// REACHABLE or UNREACHABLE.
 	Result string `protobuf:"bytes,5,opt,name=result,proto3" json:"result,omitempty"`
 	// UNREACHABLE only: ADDRESS_REFUSED, NO_ROUTE, TLS_NOT_VERIFIED,
-	// TIMEOUT or TRUST_ROOT_MISMATCH.
+	// TIMEOUT, TRUST_ROOT_MISMATCH or WEB_ONLY_NETWORK.
 	Reason string `protobuf:"bytes,6,opt,name=reason,proto3" json:"reason,omitempty"`
 	// ECDSA P-256 over the basalt-connect-reach.1 context (CONTRACT.md,
 	// Connect, The reach check), 64 bytes r and s, base64url.
@@ -2163,7 +2175,7 @@ type Reach struct {
 	// REACHABLE or UNREACHABLE.
 	Result string `protobuf:"bytes,1,opt,name=result,proto3" json:"result,omitempty"`
 	// UNREACHABLE only: ADDRESS_REFUSED, NO_ROUTE, TLS_NOT_VERIFIED,
-	// TIMEOUT or TRUST_ROOT_MISMATCH.
+	// TIMEOUT, TRUST_ROOT_MISMATCH or WEB_ONLY_NETWORK.
 	Reason string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
 	// RFC 3339 UTC: the report's time.
 	ReportedAt    string `protobuf:"bytes,3,opt,name=reported_at,json=reportedAt,proto3" json:"reported_at,omitempty"`
@@ -3168,12 +3180,14 @@ const file_basalt_connect_v1_connect_proto_rawDesc = "" +
 	"\bsetup_id\x18\x01 \x01(\tR\asetupId\x12*\n" +
 	"\x11engine_public_key\x18\x02 \x01(\tR\x0fenginePublicKey\x12\x12\n" +
 	"\x04time\x18\x03 \x01(\tR\x04time\x12\x1c\n" +
-	"\tsignature\x18\x04 \x01(\tR\tsignature\"\x88\x01\n" +
+	"\tsignature\x18\x04 \x01(\tR\tsignature\"\xaf\x01\n" +
 	"\x16CollectAddressResponse\x129\n" +
 	"\aaddress\x18\x01 \x01(\v2\x19.basalt.connect.v1.TargetB\x04\x88\xaa\x19\x01R\aaddress\x12\x14\n" +
 	"\x05phase\x18\x02 \x01(\tR\x05phase\x12\x1d\n" +
 	"\n" +
-	"trust_root\x18\x03 \x01(\tR\ttrustRoot\"\xf8\x01\n" +
+	"trust_root\x18\x03 \x01(\tR\ttrustRoot\x12%\n" +
+	"\vrelay_grant\x18\x04 \x01(\tB\x04\x88\xaa\x19\x01R\n" +
+	"relayGrant\"\xf8\x01\n" +
 	"\x12ReportReachRequest\x12\x19\n" +
 	"\bsetup_id\x18\x01 \x01(\tR\asetupId\x12*\n" +
 	"\x11engine_public_key\x18\x02 \x01(\tR\x0fenginePublicKey\x12\x12\n" +

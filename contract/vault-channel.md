@@ -29,6 +29,7 @@ Planned (M3.5, Vault channel Phase 1a; owner decisions VC-1 to VC-42). An engine
 | `basalt-connect-collect.1\n` | Engine signing key | The audience `connect.basaltvault.app`, the `setupId`, the setup fingerprint and the time of a request for a connect-only setup's address ([The address hand-off](connect.md#the-address-hand-off)) |
 | `basalt-connect-reach.1\n` | Engine signing key | The same four lines as `basalt-connect-collect.1`, then the address the engine probed (host, port, database, Supabase ref) and its result and reason: a report of whether it can reach a connect-only setup's database ([The reach check](connect.md#the-reach-check)) |
 | `basalt-connect-removed.1\n` | Engine signing key | The same four lines as `basalt-connect-collect.1`, then the result and reason of the engine removing itself from the bot's machine after a removal on the connect page ([The removal hand-off](connect.md#the-removal-hand-off)) |
+| `basalt-db-relay-auth.1\n` | Engine signing key | Planned: the database relay's challenge, the grant id and the relay host the engine dialed ([The socket](database-relay.md#the-socket)) |
 
 ### Engine keys
 
@@ -210,6 +211,8 @@ Enforced by the engine and the page (VC-35). The Vault must carry messages up to
 ### What the Vault sees
 
 **Sees (metadata only, VC-4):** engine ids and their public keys; when each engine is connected and from which IP address; link tokens, when they are registered, used and unregistered, and their expiry; page IP addresses and user agents; how many sessions and frames, their padded sizes and timing; close codes. Padding hides one frame's exact size, not these: how many frames a message took (a large response, such as a big revert, shows as many full frames), which way each went, and the rhythm of a session. From them the Vault can usually tell that a page read an item and then posted a signature (a small request answered after Postgres's time): **that an approval, revert or plugin approval was probably signed, and when**, though not which item, rows or result. **Never sees:** link secrets, `psk`s or session keys; item ids, rows, statements, headlines, signatures, receipts, results; any database credential; any private key. (The portal's static host sees the page path, `/approvals/<id>`, `/reverts/<id>` or `/plugins/<id>`, whose id the contract already treats as not secret.)
+
+The database relay is a separate service with its own socket, grant and what it sees: [Database relay](database-relay.md#database-relay). Nothing in this section applies to it except the engine's signing key.
 
 **What the Vault must do** (tested against the Go fake Vault, VC1-4, and attacked by a hostile one, VC1-12): forward session bytes unchanged and in order; keep one engine's sessions apart from each other and from other engines'; route a token only to the engine that registered it first, and refuse another engine's registration (`LINK_CONFLICT`); drop tokens at their expiry; accept the sizes above; send fresh single-use challenges; never log session bytes. Retention (VC-24): connection metadata at most 7 days. Nothing in the engine or the page relies on any of these: each is about service and privacy, not about what gets accepted.
 

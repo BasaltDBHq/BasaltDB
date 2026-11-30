@@ -383,6 +383,12 @@ message CollectAddressResponse {
   // certificate verified without it. The engine pins it only when the chain
   // it reads itself has the same top.
   string trust_root = 3;
+  // The database relay grant (CONTRACT.md, Database relay, The grant), set
+  // only for a setup code with network WEB_ONLY whose approval showed the
+  // relay disclosure: basalt-db-relay-grant.1.<payload>.<sig>. Empty
+  // otherwise, and the engine then connects directly. Sensitive: its payload
+  // names the person's database host.
+  string relay_grant = 4 [(sensitive) = true];
 }
 
 message ReportReachRequest {
@@ -397,7 +403,7 @@ message ReportReachRequest {
   // REACHABLE or UNREACHABLE.
   string result = 5;
   // UNREACHABLE only: ADDRESS_REFUSED, NO_ROUTE, TLS_NOT_VERIFIED,
-  // TIMEOUT or TRUST_ROOT_MISMATCH.
+  // TIMEOUT, TRUST_ROOT_MISMATCH or WEB_ONLY_NETWORK.
   string reason = 6;
   // ECDSA P-256 over the basalt-connect-reach.1 context (CONTRACT.md,
   // Connect, The reach check), 64 bytes r and s, base64url.
@@ -446,7 +452,7 @@ message Reach {
   // REACHABLE or UNREACHABLE.
   string result = 1;
   // UNREACHABLE only: ADDRESS_REFUSED, NO_ROUTE, TLS_NOT_VERIFIED,
-  // TIMEOUT or TRUST_ROOT_MISMATCH.
+  // TIMEOUT, TRUST_ROOT_MISMATCH or WEB_ONLY_NETWORK.
   string reason = 2;
   // RFC 3339 UTC: the report's time.
   string reported_at = 3;

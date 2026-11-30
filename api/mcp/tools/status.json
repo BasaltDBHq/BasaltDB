@@ -180,6 +180,29 @@
           }
         }
       },
+      "relay": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["state"],
+        "description": "Planned (CONTRACT.md, Database relay). Present only when the engine reaches the database through the database relay, because the bot's machine reaches the web but not a database. Absent for a direct connection and when the engine is down. The agent says so when the person asks how the database is reached.",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": ["CONNECTED", "UNREACHABLE"],
+            "description": "CONNECTED: connections open or can be opened through the relay. UNREACHABLE: the relay does not answer, or refuses the grant; the engine retries and the problem DATABASE_UNREACHABLE says why."
+          },
+          "region": {
+            "type": "string",
+            "enum": ["US", "EU", "SEA"],
+            "description": "The relay region the grant names (db-relay-us, db-relay-eu or db-relay-sea)."
+          },
+          "grantExpiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "RFC 3339 UTC: when the current grant runs out if it is not renewed. Renewal is about every 12 hours."
+          }
+        }
+      },
       "passkeys": {
         "type": "object",
         "additionalProperties": false,

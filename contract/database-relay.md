@@ -115,7 +115,7 @@ The relay cannot tell a failed login from a good one, because the login happens 
 
 ### Through the pool
 
-Every connection the engine makes goes through one dial hook. On the relay path a pooled connection idle for more than 30 seconds is checked before it is handed out and discarded when the check fails, since a bot's computer is paused while idle and every relay connection is dead when it resumes. A read that fails with a connection error before any result arrives is retried once on a fresh connection; a write is never retried. On resume, when the grant is past half its life, the engine renews it before dialing.
+Every connection the engine makes goes through one dial hook. A laptop that sleeps and a bot's computer that is paused while idle both wake with every open connection dead, through the relay or straight to Postgres, so on every path: a pooled connection idle for a second or more is checked with a ping before it is handed out and discarded when the ping fails, and the ping waits at most 5 seconds, so a connection that died in sleep is replaced within that bound instead of when TCP gives up. A read that fails because its connection was lost before any row of it arrived is run once more, in a new read-only transaction on another connection; a write, and anything else that runs in a write's transaction, is never run again: the error is returned and the agent decides. On resume, when the grant is past half its life, the engine renews it before dialing.
 
 ### What the relay sees
 

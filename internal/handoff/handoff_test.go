@@ -431,6 +431,21 @@ func TestStepCollectsChecksAndProbes(t *testing.T) {
 	st = h.p.State()
 	require.Equal(t, ProblemUnreachable, st.Problem)
 	require.Equal(t, &db, st.Database)
+	require.Empty(t, st.UnreachableHint, "an address with no tenant has no provider's advice")
+
+	// A tenant of a known provider carries that provider's advice.
+	ref := "abcdefghijklmnopqrst"
+	tenantDB := setupcode.Address{Host: "db." + ref + ".supabase.co", Port: 5432, Database: "postgres", Tenant: ref}
+	h.col.addr = tenantDB
+	h.clock.advance(fastEvery)
+	h.p.Step(ctx)
+	st = h.p.State()
+	require.Equal(t, ProblemUnreachable, st.Problem)
+	require.Equal(t, "open the same link again and paste your Supabase project's pooler connection string (Connect, Session pooler) instead", st.UnreachableHint)
+	h.col.addr = db
+	h.clock.advance(fastEvery)
+	h.p.Step(ctx)
+	require.Empty(t, h.p.State().UnreachableHint)
 
 	h.prober.err = nil
 	h.clock.advance(fastEvery)
@@ -438,7 +453,7 @@ func TestStepCollectsChecksAndProbes(t *testing.T) {
 	st = h.p.State()
 	require.Equal(t, PhaseConfirm, st.Phase)
 	require.Equal(t, &db, st.Database)
-	require.Equal(t, []string{fixtureRole, fixtureRole}, h.prober.users, "the probe logs in as the access's role, and a refused address is never probed")
+	require.Equal(t, []string{fixtureRole, fixtureRole, fixtureRole, fixtureRole}, h.prober.users, "the probe logs in as the access's role, and a refused address is never probed")
 
 	// Once the probe passed, nothing collects: the database the person is
 	// asked about cannot change under the question.

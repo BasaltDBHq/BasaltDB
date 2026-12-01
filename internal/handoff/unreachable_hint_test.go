@@ -37,6 +37,7 @@ func unreachableProblem(t *testing.T, hint string) guidance.Problem {
 func TestUnreachableFromBotHintComesFromTheProvider(t *testing.T) {
 	t.Parallel()
 	generic := "To fix it, allow the agent's machine in your database's firewall, or run the same link again with a connection string the agent's machine can reach, then tell the agent."
+	// The tenant alone no longer triggers a hint: only its provider does.
 	none := unreachableProblem(t, "")
 	require.Contains(t, none.PersonMessage, generic)
 	require.NotContains(t, none.PersonMessage, "Supabase")

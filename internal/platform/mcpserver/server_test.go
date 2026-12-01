@@ -112,3 +112,34 @@ func TestDocsURLAnchorsTheCode(t *testing.T) {
 	require.Equal(t, "https://docs.basaltvault.app/reference/errors/#approval-required", toolresult.DocsURL("APPROVAL_REQUIRED"))
 	require.Equal(t, "https://docs.basaltvault.app/reference/errors/#internal", toolresult.DocsURL("INTERNAL"))
 }
+
+func TestInitializeNegotiatesTheProtocolVersion(t *testing.T) {
+	const latest = "2025-11-25"
+	tests := []struct {
+		name   string
+		params string
+		want   string
+	}{
+		{name: "oldest supported", params: `{"protocolVersion":"2024-11-05"}`, want: "2024-11-05"},
+		{name: "supported", params: `{"protocolVersion":"2025-03-26"}`, want: "2025-03-26"},
+		{name: "supported newer", params: `{"protocolVersion":"2025-06-18"}`, want: "2025-06-18"},
+		{name: "latest", params: `{"protocolVersion":"2025-11-25"}`, want: latest},
+		{name: "unsupported past", params: `{"protocolVersion":"1999-01-01"}`, want: latest},
+		{name: "unsupported future", params: `{"protocolVersion":"2099-01-01"}`, want: latest},
+		{name: "empty", params: `{"protocolVersion":""}`, want: latest},
+		{name: "missing", params: `{}`, want: latest},
+		{name: "no params", params: `null`, want: latest},
+		{name: "malformed type", params: `{"protocolVersion":20250618}`, want: latest},
+		{name: "malformed params", params: `"2025-06-18"`, want: latest},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"})
+			resps := serve(t, s, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":`+tt.params+`}`)
+			require.Len(t, resps, 1)
+			res, ok := resps[0].Result.(map[string]any)
+			require.True(t, ok)
+			require.Equal(t, tt.want, res["protocolVersion"])
+		})
+	}
+}

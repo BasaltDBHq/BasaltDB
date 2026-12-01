@@ -14,13 +14,17 @@ import (
 	"fmt"
 	"io"
 	"runtime/debug"
+	"slices"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/budget"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 )
 
-const defaultProtocolVersion = "2025-03-26"
+// supportedProtocolVersions are the MCP protocol versions the server speaks,
+// oldest first; the last one is its latest. 2024-11-05 stays so the older
+// clients that connect today keep their version.
+var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 
 // JSON-RPC 2.0 error codes.
 const (
@@ -271,14 +275,10 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 	var p struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
-	// A malformed initialize falls back to the default protocol version.
+	// A malformed initialize is answered with the latest supported version.
 	_ = json.Unmarshal(params, &p)
-	version := p.ProtocolVersion
-	if version == "" {
-		version = defaultProtocolVersion
-	}
 	out := map[string]any{
-		"protocolVersion": version,
+		"protocolVersion": negotiateProtocolVersion(p.ProtocolVersion),
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]string{"name": s.info.Name, "version": s.info.Version},
 	}
@@ -286,6 +286,16 @@ func (s *Server) initialize(params json.RawMessage) map[string]any {
 		out["instructions"] = s.info.Instructions
 	}
 	return out
+}
+
+// negotiateProtocolVersion answers with the client's version when the server
+// supports it and with the server's latest supported version otherwise, as the
+// MCP initialize handshake requires.
+func negotiateProtocolVersion(requested string) string {
+	if slices.Contains(supportedProtocolVersions, requested) {
+		return requested
+	}
+	return supportedProtocolVersions[len(supportedProtocolVersions)-1]
 }
 
 func (s *Server) listTools() []map[string]any {

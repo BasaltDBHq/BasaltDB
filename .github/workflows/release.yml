@@ -85,6 +85,19 @@ jobs:
 
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4, no floating v4 tag
 
+      # go build stamps the module version from the tags on HEAD, and the
+      # commit carries the rc tags too: keep only the tag being built.
+      - name: Keep only this tag on the commit
+        run: sh scripts/release-only-tag.sh "${GITHUB_REF_NAME}"
+
+      # Before GoReleaser: the stable job publishes inside GoReleaser, so a
+      # wrong stamp has to stop the job here, not after the release exists.
+      - name: A plain build embeds this tag as its module version
+        run: |
+          set -eu
+          go build -o "${RUNNER_TEMP}/basalt-check" ./cmd/basalt
+          sh scripts/release-check-buildinfo.sh "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/basalt-check"
+
       # Builds, packages, checksums and signs; publishes nothing. The publish
       # job uploads exactly these files once every e2e leg passed.
       - uses: goreleaser/goreleaser-action@v7
@@ -102,6 +115,12 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
           PUBLISH_HOMEBREW: "false"
           HOMEBREW_TAP_GITHUB_TOKEN: ""
+
+      - name: Binaries embed this tag as their module version
+        run: |
+          set -eu
+          set -- $(find dist -type f -name basalt -path 'dist/basalt_*')
+          sh scripts/release-check-buildinfo.sh "${GITHUB_REF_NAME}" "$@"
 
       # GoReleaser attaches it at publish (release.extra_files); the rc
       # publishes without GoReleaser, so it travels with the archives.
@@ -298,6 +317,19 @@ jobs:
       # GoReleaser runs cosign to sign SHA256SUMS (.goreleaser.yaml, signs).
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4, no floating v4 tag
 
+      # go build stamps the module version from the tags on HEAD, and the
+      # commit carries the rc tags too: keep only the tag being built.
+      - name: Keep only this tag on the commit
+        run: sh scripts/release-only-tag.sh "${GITHUB_REF_NAME}"
+
+      # Before GoReleaser: the stable job publishes inside GoReleaser, so a
+      # wrong stamp has to stop the job here, not after the release exists.
+      - name: A plain build embeds this tag as its module version
+        run: |
+          set -eu
+          go build -o "${RUNNER_TEMP}/basalt-check" ./cmd/basalt
+          sh scripts/release-check-buildinfo.sh "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/basalt-check"
+
       - name: Set version
         run: |
           set -euo pipefail
@@ -329,6 +361,12 @@ jobs:
           HOMEBREW_TAP_GITHUB_TOKEN: ${{ vars.PUBLISH_HOMEBREW == 'true' && secrets.HOMEBREW_TAP_GITHUB_TOKEN_BASALTDB || '' }}
           HOMEBREW_TAP_OWNER: ${{ vars.HOMEBREW_TAP_OWNER }}
           HOMEBREW_TAP_NAME: ${{ vars.HOMEBREW_TAP_NAME }}
+
+      - name: Binaries embed this tag as their module version
+        run: |
+          set -eu
+          set -- $(find dist -type f -name basalt -path 'dist/basalt_*')
+          sh scripts/release-check-buildinfo.sh "${GITHUB_REF_NAME}" "$@"
 
       - uses: actions/upload-artifact@v7
         with:

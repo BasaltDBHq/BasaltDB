@@ -642,7 +642,7 @@ func TestSetUpReusesAPassedPreviewProbe(t *testing.T) {
 	h.prober.ip = netip.MustParseAddr("8.8.4.4")
 	h.p.Step(ctx)
 	require.Equal(t, PhaseConfirm, h.p.State().Phase)
-	require.Equal(t, 2, h.prober.probes, "another IP: probed again")
+	require.Equal(t, 1, h.prober.probes, "another IP of the same host: the passed probe stands in")
 
 	h = preview(t)
 	h.col.addr = setupcode.Address{Host: "other.example.com", Port: 5432, Database: "app"}

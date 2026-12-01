@@ -40,7 +40,7 @@ func (s *Server) toolHandler(t Tool) mcp.ToolHandler {
 			args = json.RawMessage(`{}`)
 		}
 		var meta json.RawMessage
-		if len(req.Params.Meta) > 0 {
+		if req.Params.Meta != nil {
 			meta, _ = json.Marshal(req.Params.Meta) // decoded from JSON, so it encodes
 		}
 		// One result budget for every read the call makes (CONTRACT.md,

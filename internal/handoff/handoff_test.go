@@ -94,6 +94,8 @@ type fakeProber struct {
 	ip     netip.Addr
 	users  []string
 	probes int
+	// relayProbes counts the probes through the relay.
+	relayProbes int
 	// approved records every Approve; pin and approveErr are its answer.
 	approved   []string
 	pin        Pin
@@ -128,6 +130,19 @@ func (p *fakeProber) ProbeAt(_ context.Context, _ setupcode.Address, ip netip.Ad
 		return Probed{}, p.err
 	}
 	return Probed{IP: ip, ChannelBinding: true}, nil
+}
+
+// ProbeRelay answers as ProbeAt does, and counts in relayProbes: it never
+// resolves and never sends a login.
+func (p *fakeProber) ProbeRelay(_ context.Context, a setupcode.Address) (Probed, error) {
+	if err := a.Check(); err != nil {
+		return Probed{}, err
+	}
+	p.relayProbes++
+	if p.err != nil {
+		return Probed{}, p.err
+	}
+	return Probed{ChannelBinding: true}, nil
 }
 
 // fakeFiles keeps the agent's files in memory and records each use, so a

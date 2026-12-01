@@ -260,7 +260,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 		env.keys = ev.Keys
 	}
 	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, log)
-	env.reserves = &reserveSet{}
+	env.reserves = &reserveSet{dir: env.stateDir}
 	env.handoff = wireHandoff(restart.Handoff)
 	env.reload = askReload
 	if restart.Removal != nil {
@@ -684,8 +684,12 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	}
 	// On the relay path a statement never runs past the relay's idle
 	// timeout, which closes a connection with no bytes for 10 minutes.
+	// On the relay path the finisher also keeps a refused .pending
+	// credential in the state directory, so no restart sends it again.
+	var refusals handoff.PendingRefusals
 	if pgdial.OnRelayPath(ctx, pool.Config().ConnConfig, dbRelay) {
 		limits.StatementTimeout = min(limits.StatementTimeout, pgdial.RelayMaxStatementTimeout)
+		refusals = handofffiles.PendingRefusals{File: handofffiles.RefusedLoginFile{Dir: env.stateDir, Agent: a.Name}}
 	}
 	if env.rotated != nil {
 		env.rotated.Add(a.Name, func(pw string) {
@@ -694,7 +698,9 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		})
 	}
 	finisher := agentFinisher(env.configPath, a.Name, a.Store.CredentialFile, files,
-		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, log)
+		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, refusals, log)
+	// One .pending check at a time for the agent across rebuilds.
+	finisher.Check = env.reserves.pendingCheck(a.Name)
 	// Every read a tool call makes on the agent's connection is charged to
 	// the call's result budget (CONTRACT.md, QUERY_TIMEOUT SIZE_LIMIT, one
 	// budget per call). Reads outside a call (upkeep, the person's socket)

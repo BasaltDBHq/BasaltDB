@@ -83,8 +83,11 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 	if !env.asRoot {
 		cache = handoff.NewFileCache(handofffiles.ProbeCacheFile{Dir: env.stateDir})
 	}
+	// The agent's own reach probe through its relay, over its own grant.
+	prober := env.handoff.Prober
+	prober.Relay = env.relayReach(a.Name)
 	pending, err := handoff.New(handoff.Options{
-		Agent: a.Name, Setup: *a.Setup, Collector: collector, Prober: env.handoff.Prober,
+		Agent: a.Name, Setup: *a.Setup, Collector: collector, Prober: prober,
 		Files:   handofffiles.SetupFiles{ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Pins: trustPins{}},
 		Changed: reload, Log: log.With("component", "connect"), Now: env.handoff.now(), Cache: cache,
 		Path: pathChooser(env.handoff), Grants: env.grants.Agent(a.Name),

@@ -39,6 +39,11 @@ type SetupFinisher interface {
 	// logged in with over the credential file when promote is set. A config
 	// whose pending setup is no longer id is left as it is.
 	Finish(ctx context.Context, id string, promote bool) error
+	// OwnFirst reports whether the .pending credential is tried only after
+	// the engine's own credential shows the setup recorded or is refused
+	// (the database relay path, where each wrong password counts against
+	// an address every relay user shares).
+	OwnFirst() bool
 }
 
 // ProbeCache keeps Cached between processes, so a reached PREVIEW address
@@ -109,6 +114,9 @@ type AddressProber interface {
 	// the server presents to this machine.
 	Approve(ctx context.Context, a setupcode.Address, ip netip.Addr, approved string) (Pin, error)
 	ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr, user string, pin Pin) (Probed, error)
+	// ProbeRelay probes the address through the agent's database relay
+	// instead, with the TLS handshake alone and no login.
+	ProbeRelay(ctx context.Context, a setupcode.Address) (Probed, error)
 }
 
 // Files are the agent's files and its entry in engine.json, as the engine

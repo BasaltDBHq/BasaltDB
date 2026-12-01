@@ -67,6 +67,10 @@ const (
 	ProblemRelayPlanLimit = "RELAY_PLAN_LIMIT"
 	// ProblemRelayByteLimit: the account's daily byte cap is reached.
 	ProblemRelayByteLimit = "RELAY_BYTE_LIMIT"
+	// ProblemRelayDatabaseUnreachable: the relay answers but could not reach
+	// the database (close code DATABASE_UNREACHABLE): the database is down,
+	// or its host banned the relay's shared address.
+	ProblemRelayDatabaseUnreachable = "RELAY_DATABASE_UNREACHABLE"
 )
 
 // The relay's close names the engine tells the person about (CONTRACT.md,
@@ -109,6 +113,14 @@ type RelayOutcome struct {
 	// Close is the relay's close name (RelayCloseByteLimit and the rest),
 	// "" when the relay did not answer at all.
 	Close string
+	// Address is the database address the relay dialed (ip:port), for a
+	// DATABASE_UNREACHABLE close that named one.
+	Address string
+	// Reach is the reach reason the close stands for: ADDRESS_REFUSED for
+	// a host that resolves into a range the relay refuses, NO_ROUTE for a
+	// database it could not reach, "" for a close about the relay or the
+	// grant.
+	Reach string
 }
 
 // RelayGrants is one agent's database relay grant (each agent has its own
@@ -431,6 +443,10 @@ func (v relayView) problem() string {
 		return ProblemRelayGrantRevoked
 	case v.last.Close == RelayCloseByteLimit && v.now.Before(nextUTCDay(v.lastAt)):
 		return ProblemRelayByteLimit
+	case v.now.Before(v.grant.ExpiresAt) && v.last.Reach == ReasonAddressRefused:
+		return ProblemAddressInvalid
+	case v.now.Before(v.grant.ExpiresAt) && v.last.Close == RelayCloseUnreachable:
+		return ProblemRelayDatabaseUnreachable
 	case !v.now.Before(v.grant.ExpiresAt), !v.lastAt.IsZero() && !v.last.Connected && v.last.Close != RelayCloseByteLimit:
 		return ProblemDatabaseUnreachable
 	}
@@ -455,6 +471,14 @@ func (r *RelayReport) AddProblem(ps *guidance.Problems) bool {
 		reset := nextUTCDay(v.lastAt)
 		ps.Add(ProblemRelayByteLimit, "the database relay's daily byte cap of "+byteSize(v.grant.Limits.DailyBytes)+" is reached; it resets at "+reset.Format(time.RFC3339),
 			func(b *guidance.Steps) string { return relayByteSteps(b, v.grant.Limits.DailyBytes, reset) })
+	case ProblemAddressInvalid:
+		cmds := ps.Cmds
+		ps.Add(ProblemAddressInvalid, "the database relay refuses the database's address: its host resolves to an address the relay never connects to",
+			func(b *guidance.Steps) string { return addressInvalidSteps(b, cmds) })
+	case ProblemRelayDatabaseUnreachable:
+		dialed := v.last.Address
+		ps.Add(ProblemRelayDatabaseUnreachable, RelayDatabaseMessage(dialed),
+			func(b *guidance.Steps) string { return RelayDatabaseSteps(b, dialed) })
 	case ProblemDatabaseUnreachable:
 		msg := v.unreachable()
 		ps.Add(ProblemDatabaseUnreachable, msg, func(b *guidance.Steps) string {
@@ -472,14 +496,37 @@ func (v relayView) unreachable() string {
 	switch {
 	case !v.now.Before(v.grant.ExpiresAt) || v.last.Close == RelayCloseGrantExpired:
 		return "the database relay grant ran out and the connect service could not renew it; the engine keeps trying"
-	case v.last.Close == RelayCloseUnreachable:
-		return "the database relay could not reach the database: the database is down, or its host banned the relay's address after a wrong password (a ban clears in 30 minutes, or at once in the project's settings)"
 	case v.last.Close == RelayCloseRateLimited:
 		return "the database relay refuses new connections for a while after too many attempts; the engine retries"
 	case v.last.Close != "":
 		return "the database relay refused the connection (" + v.last.Close + "), an internal error; setting the agent up again on a new link fixes it"
 	}
 	return "the database relay does not answer; the engine retries"
+}
+
+// RelayDatabaseMessage is the message of RELAY_DATABASE_UNREACHABLE, with
+// dialed, the database address the relay dialed ("" when it named none).
+func RelayDatabaseMessage(dialed string) string {
+	return "the database relay answers but could not reach the database" + atAddress(dialed) +
+		": its host may have banned the relay's address after wrong passwords, an address every relay user shares (a ban clears in 30 minutes, or at once in the database's settings), or the database is down; the engine keeps trying"
+}
+
+// RelayDatabaseSteps are RELAY_DATABASE_UNREACHABLE's steps and person
+// message.
+func RelayDatabaseSteps(b *guidance.Steps, dialed string) string {
+	b.AskPerson("Tell the person the database relay cannot reach their database: the likely ban and when it clears, or to check the database is up.")
+	b.EndTurn("End your turn: the agent's database works again once the ban is lifted or clears, or the database is back.")
+	return "The agent's connection goes through BasaltVault's database relay, and the relay cannot reach your database" + atAddress(dialed) + ". " +
+		"Its host may have banned the relay's address after wrong passwords: the ban clears in 30 minutes, or lift it now in the database's network or security settings. " +
+		"If there is no ban, check that the database is up."
+}
+
+// atAddress is " at <dialed>" for an address, "" for none.
+func atAddress(dialed string) string {
+	if dialed == "" {
+		return ""
+	}
+	return " at " + dialed
 }
 
 func relayRevokedSteps(b *guidance.Steps, cmds guidance.Commands, why error) string {

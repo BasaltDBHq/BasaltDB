@@ -26,6 +26,8 @@ func (NoFinisher) PendingRecorded(context.Context, uuid.UUID) (bool, bool, error
 
 func (NoFinisher) Finish(context.Context, string, bool) error { return nil }
 
+func (NoFinisher) OwnFirst() bool { return false }
+
 // notRecordedFor is how long a held call trusts an earlier call that found
 // the pending setup not recorded, so a burst of calls while the person runs
 // the code costs one login, not one each. status always reads afresh: it is
@@ -134,6 +136,9 @@ func (s SetupWatch) LockTroubleFile() string { return s.lockTrouble.get() }
 // is recorded: with the .pending credential first, then the engine's own.
 // Recorded, it finishes the setup.
 func (s SetupWatch) recordedAsAgent(ctx context.Context, id uuid.UUID) (bool, error) {
+	if s.finisher.OwnFirst() {
+		return s.recordedOwnFirst(ctx, id)
+	}
 	recorded, has, err := s.finisher.PendingRecorded(ctx, id)
 	if err != nil {
 		s.log.Error("read the pending setup with the pending credential", "err", err)
@@ -147,6 +152,33 @@ func (s SetupWatch) recordedAsAgent(ctx context.Context, id uuid.UUID) (bool, er
 	}
 	s.finish(ctx, promote)
 	return true, nil
+}
+
+// recordedOwnFirst is recordedAsAgent on the database relay path, where
+// every wrong password counts against an address all relay users share:
+// the engine's own credential reads first, and the .pending credential
+// logs in only when that shows setup id recorded (to promote it) or the
+// database refuses the own credential (the person's code changed the
+// password). The finisher sends a refused .pending credential once.
+func (s SetupWatch) recordedOwnFirst(ctx context.Context, id uuid.UUID) (bool, error) {
+	recorded, err := s.probe.SetupRecorded(ctx, id)
+	rotated := err != nil && guidance.ErrorMap{}.ToolError(err).Reason == guidance.ReasonCredentialRejected
+	if (err != nil && !rotated) || (err == nil && !recorded) {
+		return recorded, err
+	}
+	pending, has, perr := s.finisher.PendingRecorded(ctx, id)
+	if perr != nil {
+		s.log.Error("read the pending setup with the pending credential", "err", perr)
+	}
+	switch {
+	case perr == nil && has && pending:
+		s.finish(ctx, true)
+		return true, nil
+	case recorded:
+		s.finish(ctx, false)
+		return true, nil
+	}
+	return false, err
 }
 
 // finish clears the recorded setup from the config and forgets it. The setup

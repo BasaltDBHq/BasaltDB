@@ -68,6 +68,8 @@ func relayStatusCases(operatedBy string) map[string]statusCase {
 		handoff.ProblemRelayPlanLimit:    {state: guardmodel.GuardOK, report: relayStatusOf(operatedBy, renewWith{handoff.ErrGrantPlan}, nil)},
 		handoff.ProblemRelayByteLimit: {state: guardmodel.GuardOK, report: relayStatusOf(operatedBy, nil,
 			&handoff.RelayOutcome{Close: handoff.RelayCloseByteLimit})},
+		handoff.ProblemRelayDatabaseUnreachable: {state: guardmodel.GuardOK, report: relayStatusOf(operatedBy, nil,
+			&handoff.RelayOutcome{Close: handoff.RelayCloseUnreachable, Address: "203.0.113.7:5432", Reach: handoff.ReasonNoRoute})},
 	}
 }
 

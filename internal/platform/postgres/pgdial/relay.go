@@ -49,6 +49,10 @@ type Relay struct {
 	// engine's own single connections (ConnectEngine) hold it, one at a
 	// time, while the pool is sized one below the grant's limit.
 	Reserve *Reserve
+	// Logins, when set, is the agent's first-login gate: the pool's
+	// connections log in one at a time until one succeeds, and a password
+	// the database refused is not sent again (LoginGate).
+	Logins *LoginGate
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
 	url string
@@ -255,7 +259,7 @@ func (r *Relay) dialOnce(ctx context.Context, _, _ string) (net.Conn, error) {
 		_ = ws.CloseNow()
 		return nil, err
 	}
-	return newRelayConn(ws, dialed), nil
+	return newRelayConn(ws, dialed, r.Observe), nil
 }
 
 // noRedirects fails the upgrade on a redirect: following one would send

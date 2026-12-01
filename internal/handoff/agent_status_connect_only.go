@@ -244,6 +244,10 @@ func ConnectOnlyProblems(st State, ps *guidance.Problems, now time.Time) guidanc
 		db := *st.Database
 		ps.Add(ProblemTrustRootMismatch, db.Name()+" presents another certificate authority to this machine than the one the person trusted on the connect page; nothing was pinned",
 			func(b *guidance.Steps) string { return trustRootMismatchSteps(b, s.Code, ps.ConnectBudget, db) })
+	case st.Problem == ProblemRelayDatabaseUnreachable:
+		dialed := st.RelayDialed
+		ps.Add(ProblemRelayDatabaseUnreachable, RelayDatabaseMessage(dialed),
+			func(b *guidance.Steps) string { return RelayDatabaseSteps(b, dialed) })
 	case st.Problem == ProblemUnreachable && st.Database != nil:
 		db := *st.Database
 		ps.Add(problemUnreachableFromBot, "this machine cannot reach "+db.Name(),

@@ -739,7 +739,7 @@ func TestConnectEngineGoesThroughTheRelay(t *testing.T) {
 	r.Observe = func(err error) { observed = append(observed, err) }
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	_, err := connectEngine(ctx, relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r })
+	_, err := connectEngine(ctx, relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r }, true)
 	var pgErr *pgconn.PgError
 	require.ErrorAs(t, err, &pgErr)
 	require.Equal(t, "28P01", pgErr.Code)
@@ -801,7 +801,7 @@ func TestRelayConnectTimesOutAfterReady(t *testing.T) {
 	r := f.relay(t, relayPooler, 6543, url)
 	r.connectTimeout = 300 * time.Millisecond
 	start := time.Now()
-	_, err := connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r })
+	_, err := connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r }, true)
 	require.Error(t, err)
 	require.Less(t, time.Since(start), 5*time.Second)
 }

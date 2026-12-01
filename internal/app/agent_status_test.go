@@ -927,3 +927,5 @@ func (failingFinisher) PendingRecorded(context.Context, uuid.UUID) (bool, bool, 
 }
 
 func (f failingFinisher) Finish(context.Context, string, bool) error { return f.err }
+
+func (failingFinisher) OwnFirst() bool { return false }

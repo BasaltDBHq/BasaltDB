@@ -40,8 +40,10 @@ func TestALineSessionAnswersInitializeThenTools(t *testing.T) {
 		initialized,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
 		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"q"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"c","version":"1"}}}`,
 	)
-	require.Len(t, resps, 3)
+	require.Len(t, resps, 4)
+	require.NotNil(t, resps[3].Error, "one session: a second initialize is refused")
 	require.Equal(t, "2025-06-18", resultMap(t, resps[0])["protocolVersion"])
 	tools, ok := resultMap(t, resps[1])["tools"].([]any)
 	require.True(t, ok)

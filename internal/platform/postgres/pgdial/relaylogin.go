@@ -67,6 +67,10 @@ type LoginGate struct {
 	mu sync.Mutex
 	// refused are the credentials the database refused, the oldest first.
 	refused []refusal
+	// memOnly: the store could not hash once, so the gate keeps its
+	// in-memory hash for the run and a refusal recorded under it keeps
+	// matching.
+	memOnly bool
 }
 
 // refusal is one refused credential: its key, and whether it is kept in
@@ -99,14 +103,20 @@ func NewLoginGate(store LoginStore) *LoginGate {
 }
 
 // key stands for user's password without holding it: the store's keyed
-// hash, or, with no store or when it cannot hash, a hash kept in memory
-// only (an unsalted hash never reaches a file).
+// hash, or, with no store or once it could not hash, a hash kept in memory
+// only for the run (an unsalted hash never reaches a file).
 func (g *LoginGate) key(user, password string) string {
 	b := []byte("basalt-relay-login\x00" + user + "\x00" + password)
-	if g.store != nil {
+	g.mu.Lock()
+	memOnly := g.memOnly
+	g.mu.Unlock()
+	if g.store != nil && !memOnly {
 		if sum, err := g.store.Sum(b); err == nil {
 			return sum
 		}
+		g.mu.Lock()
+		g.memOnly = true
+		g.mu.Unlock()
 	}
 	sum := sha256.Sum256(b)
 	return "mem:" + hex.EncodeToString(sum[:])

@@ -62,7 +62,9 @@ func serveCall(t *testing.T, srv *mcpserver.Server, tool string, args map[string
 	req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
 	require.NoError(t, err)
 	var out strings.Builder
-	require.NoError(t, srv.ServeLine(context.Background(), &out, req))
+	lines := srv.Lines(&out)
+	require.NoError(t, lines.ServeLine(context.Background(), req))
+	require.NoError(t, lines.Close(context.Background()))
 	var resp struct {
 		Result struct {
 			Content []struct {

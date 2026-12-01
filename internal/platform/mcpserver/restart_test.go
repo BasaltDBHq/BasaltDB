@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -14,46 +16,62 @@ import (
 
 // countingGate admits the first open requests and counts what it saw.
 type countingGate struct {
+	mu          sync.Mutex
 	open        int
 	begun, ends int
 }
 
 func (g *countingGate) Begin() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	g.begun++
 	return g.begun <= g.open
 }
 
-func (g *countingGate) End() { g.ends++ }
+func (g *countingGate) End() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.ends++
+}
 
 func TestAGatedServerAnswersRefusedRequestsAsNotRun(t *testing.T) {
 	t.Parallel()
-	ran := 0
+	var ran atomic.Int32
 	write := mcpserver.Tool{Name: "write", Call: func(context.Context, json.RawMessage) (any, error) {
-		ran++
+		ran.Add(1)
 		return map[string]string{"ok": "yes"}, nil
 	}}
 	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}, write)
-	g := &countingGate{open: 1}
+	// The initialize and the first call are admitted, the second call is not.
+	g := &countingGate{open: 2}
 	in := strings.Join([]string{
 		`{"jsonrpc":"2.0","id":"basalt-hello","method":"basalt/hello","params":{"protocol":1}}`,
-		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		initialize,
+		initialized,
 		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"write"}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write"}}`,
-	}, "\n")
+	}, "\n") + "\n"
 	var out bytes.Buffer
-	require.NoError(t, s.ServeGated(context.Background(), strings.NewReader(in), &out, g))
+	require.NoError(t, s.ServeGated(context.Background(), strings.NewReader(in+`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write"}}`), &out, g))
 
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	require.Len(t, lines, 3, "hello, the run call and the refused one: %s", out.String())
+	require.Len(t, lines, 4, "hello, initialize, the run call and the refused one: %s", out.String())
 	require.Contains(t, lines[0], `"minShimProtocol"`, "the hello is not gated")
-	require.Contains(t, lines[1], `"id":1,"result"`)
-	id, ok := mcpserver.Restarting([]byte(lines[2]))
-	require.True(t, ok, lines[2])
+	var refused string
+	for _, l := range lines[1:] {
+		if strings.Contains(l, `"id":1,`) {
+			require.Contains(t, l, `"id":1,"result"`)
+		}
+		if strings.Contains(l, `"id":2,`) {
+			refused = l
+		}
+	}
+	id, ok := mcpserver.Restarting([]byte(refused))
+	require.True(t, ok, out.String())
 	require.Equal(t, "2", id)
-	require.Contains(t, lines[2], "Nothing was run")
-	require.Equal(t, 1, ran, "the refused call never ran")
-	require.Equal(t, 2, g.begun, "notifications and the hello are not gated")
-	require.Equal(t, 1, g.ends, "End only for an admitted request")
+	require.Contains(t, refused, "Nothing was run")
+	require.Equal(t, int32(1), ran.Load(), "the refused call never ran")
+	require.Equal(t, 3, g.begun, "notifications and the hello are not gated")
+	require.Equal(t, 2, g.ends, "End only for an admitted request")
 }
 
 func TestRestartingReadsOnlyTheRestartingCode(t *testing.T) {

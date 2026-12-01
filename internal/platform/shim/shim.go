@@ -40,8 +40,9 @@ const (
 
 // Fallback answers what the engine does not (statusmcp.Server).
 type Fallback interface {
-	// ServeLine answers one JSON-RPC message the engine never received.
-	ServeLine(ctx context.Context, out io.Writer, line []byte) error
+	// Lines opens the session that answers on out the JSON-RPC messages
+	// the engine never received, one at a time, as one MCP connection.
+	Lines(out io.Writer) *mcpserver.LineSession
 	// Abandoned answers a request the engine received but closed the
 	// connection without answering: always an error, never a replay.
 	Abandoned(ctx context.Context, out io.Writer, line []byte) error
@@ -88,7 +89,8 @@ type Options struct {
 // ServeWith relays each message the client writes to in, one JSON-RPC message
 // per line, to the engine at socketPath, and every line the engine answers
 // to out. A message that finds no engine (the socket does not answer, or the
-// engine closed the connection) is answered by fallback, and the next one
+// engine closed the connection) is answered by fallback, on one session for
+// the whole of ServeWith, and the next one
 // tries the socket again, so an engine that starts later is used from then
 // on. A request the engine received but did not answer before it closed the
 // connection is answered by fallback.Abandoned, so the client never waits
@@ -132,6 +134,7 @@ func ServeWith(ctx context.Context, socketPath string, fallback Fallback, in io.
 
 // serve is ServeWith on r.
 func serve(ctx context.Context, r *relay, in io.Reader) error {
+	defer r.closeLines(ctx)
 	defer r.drainRetries(ctx)
 	defer r.close()
 
@@ -203,8 +206,11 @@ type relay struct {
 	neg      negotiation
 	path     string
 	fallback Fallback
-	out      *lineWriter
-	sess     *session
+	// lines is the fallback's session, made on the first message it
+	// answers.
+	lines *mcpserver.LineSession
+	out   *lineWriter
+	sess  *session
 	// files writes the request files of hash links (request_files.go).
 	files requestFiles
 	// dial opens a session with the engine (dial; tests wrap it).
@@ -385,7 +391,23 @@ func (r *relay) send(ctx context.Context, line []byte) error {
 			return refuse(r.out, line, r.refusal)
 		}
 	}
-	return r.fallback.ServeLine(ctx, r.out, line)
+	if r.lines == nil {
+		r.lines = r.fallback.Lines(r.out)
+	}
+	if err := r.lines.ServeLine(ctx, line); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
+}
+
+// closeLines ends the fallback's session, if it has one, once its answers
+// are written.
+func (r *relay) closeLines(ctx context.Context) {
+	if r.lines == nil {
+		return
+	}
+	_ = r.lines.Close(ctx)
+	r.lines = nil
 }
 
 // finish closes the write side of a live connection and waits for the
@@ -393,6 +415,7 @@ func (r *relay) send(ctx context.Context, line []byte) error {
 // the last one, if the engine refused it.
 func (r *relay) finish(ctx context.Context) error {
 	defer r.drainRetries(ctx)
+	defer r.closeLines(ctx)
 	if r.sess == nil && r.refusal != "" {
 		return errors.New(r.refusal)
 	}

@@ -146,6 +146,15 @@ linters:
           deny:
             - pkg: github.com/basaltdbhq/basalt-plugin-go
               desc: only the test notifier and the systemd smoke probe import the plugin SDK
+        # The MCP Go SDK is reached only through internal/platform/mcpserver,
+        # which keeps basalt's own methods and the tool results in one place.
+        mcp-sdk-only-in-mcpserver:
+          files:
+            - "**"
+            - "!**/internal/platform/mcpserver/**"
+          deny:
+            - pkg: github.com/modelcontextprotocol/go-sdk
+              desc: only internal/platform/mcpserver speaks MCP through the SDK
         # The agent service, its MCP tools and the agent service's code in
         # internal/app (agent_*.go) talk to the store only through the store
         # ports (internal/agent: the StoreSet; app: Store, SQLStore): no

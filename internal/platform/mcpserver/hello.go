@@ -56,7 +56,7 @@ type helloRequest struct {
 
 // HelloLine is the hello request line for a shim of the given build.
 func HelloLine(build string) []byte {
-	raw, err := json.Marshal(helloRequest{JSONRPC: "2.0", ID: HelloID, Method: HelloMethod, Params: Hello{Protocol: ShimProtocol, Build: build}})
+	raw, err := json.Marshal(helloRequest{JSONRPC: jsonrpcVersion, ID: HelloID, Method: HelloMethod, Params: Hello{Protocol: ShimProtocol, Build: build}})
 	if err != nil {
 		panic(err) // a fixed struct of strings and ints
 	}

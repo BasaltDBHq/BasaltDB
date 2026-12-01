@@ -1,9 +1,11 @@
 // Package mcpserver serves the Model Context Protocol through the official
-// Go SDK: newline-delimited JSON-RPC 2.0 over any byte stream (stdio for a
-// local agent, or a Unix socket connection between the MCP shim and the
-// engine). A line front answers basalt's own methods (the shim's hello and
-// the methods beside MCP) and hands every other line to one SDK session per
-// connection. The tool set itself is defined by the engine (CONTRACT.md).
+// Go SDK, behind a line front that answers basalt's own methods (the shim's
+// hello and the methods beside MCP) and hands every other line to one SDK
+// session per connection. A connection is newline-delimited JSON-RPC 2.0
+// over any byte stream: stdio for a local agent, or a Unix socket
+// connection between the MCP shim and the engine (Serve). A LineSession is
+// the same front fed one line at a time: the shim answers with it what its
+// engine cannot. The tool set itself is defined by the engine (CONTRACT.md).
 package mcpserver
 
 import (
@@ -297,22 +299,6 @@ func refuseBatch(out io.Writer, line []byte, message string) (handled bool, err 
 		return false, nil
 	}
 	return true, json.NewEncoder(out).Encode(resps)
-}
-
-// ServeLine answers one JSON-RPC message on out, on a session of its own
-// that starts as if initialize had been answered, as a connection whose
-// first message it is would (the MCP shim answers the lines the engine
-// cannot).
-func (s *Server) ServeLine(ctx context.Context, out io.Writer, line []byte) error {
-	f := s.newFront(out, openGate{})
-	f.sess, f.negotiates = nil, false
-	line = bytes.TrimSpace(line)
-	if len(line) == 0 {
-		return nil
-	}
-	err := f.line(ctx, line)
-	f.close(ctx)
-	return err
 }
 
 // call runs the tool, ending a panic with an INTERNAL error when OnPanic is

@@ -218,12 +218,14 @@ func TestShimFallsBackWhenTheEngineGoesAway(t *testing.T) {
 // answerFirstRequest serves the shim's hello and then one request on conn.
 func answerFirstRequest(srv *mcpserver.Server, conn net.Conn) {
 	r := bufio.NewReader(conn)
+	lines := srv.Lines(conn)
+	defer func() { _ = lines.Close(context.Background()) }()
 	for range 2 {
 		line, err := r.ReadBytes('\n')
 		if err != nil {
 			return
 		}
-		_ = srv.ServeLine(context.Background(), conn, line)
+		_ = lines.ServeLine(context.Background(), line)
 	}
 }
 

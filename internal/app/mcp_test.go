@@ -22,8 +22,10 @@ func statusThroughShim(t *testing.T, configPath string) map[string]any {
 	require.NoError(t, err)
 	srv := engineCLIHost{}.NewEngineDownServer(down)
 	var out strings.Builder
-	require.NoError(t, srv.ServeLine(context.Background(), &out,
+	lines := srv.Lines(&out)
+	require.NoError(t, lines.ServeLine(context.Background(),
 		[]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}`)))
+	require.NoError(t, lines.Close(context.Background()))
 	var resp struct {
 		Result struct {
 			Content []struct {

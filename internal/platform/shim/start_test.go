@@ -116,3 +116,32 @@ func TestServeNoStartWhenNil(t *testing.T) {
 	require.True(t, isError)
 	require.Equal(t, "ENGINE_UNREACHABLE", body["reason"])
 }
+
+// While the engine never starts, the fallback answers the whole session on
+// one MCP session of its own: initialize, the tool list and the status.
+func TestTheEngineDownStatusIsAnsweredWhenTheEngineNeverStarts(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(socketDir(t), "bot.sock")
+	c, done := startShimWith(t, socket, shim.Options{
+		StartWait: 50 * time.Millisecond,
+		Start:     func(context.Context) error { return errors.New("the basalt binary /x is gone") },
+	})
+
+	init := c.request(t, "initialize", map[string]any{
+		"protocolVersion": "2025-06-18", "capabilities": map[string]any{}, "clientInfo": map[string]any{"name": "c", "version": "1"},
+	})
+	require.Equal(t, "2025-06-18", init["protocolVersion"])
+	_, err := c.in.Write([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"))
+	require.NoError(t, err)
+	tools, ok := c.request(t, "tools/list", map[string]any{})["tools"].([]any)
+	require.True(t, ok)
+	require.NotEmpty(t, tools)
+
+	body, isError := c.call(t, "status")
+	require.False(t, isError, "%v", body)
+	require.Equal(t, false, body["engine"].(map[string]any)["reachable"])
+	require.Equal(t, "ENGINE_UNREACHABLE", body["problems"].([]any)[0].(map[string]any)["code"])
+
+	require.NoError(t, c.in.Close())
+	require.NoError(t, <-done)
+}

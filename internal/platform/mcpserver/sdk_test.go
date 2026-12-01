@@ -238,24 +238,6 @@ func TestALineTheSDKCannotReadIsAnInvalidRequest(t *testing.T) {
 	require.Equal(t, -32600, resps[3].Error.Code, "an empty object")
 }
 
-func TestServeLineAnswersACallWithoutInitialize(t *testing.T) {
-	t.Parallel()
-	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, mcpserver.Tool{Name: "q", Call: func(context.Context, json.RawMessage) (any, error) {
-		return map[string]string{"a": "b"}, nil
-	}})
-	var out bytes.Buffer
-	require.NoError(t, s.ServeLine(context.Background(), &out, []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"q"}}`)))
-	resps := inRequestOrder(t, []string{`{"id":2}`}, out.Bytes())
-	require.Len(t, resps, 1)
-	text, isError := toolText(t, resultMap(t, resps[0]))
-	require.False(t, isError)
-	require.JSONEq(t, `{"a":"b"}`, text)
-
-	out.Reset()
-	require.NoError(t, s.ServeLine(context.Background(), &out, []byte(initializeAt("2025-06-18"))))
-	require.Equal(t, "2025-06-18", resultMap(t, inRequestOrder(t, []string{`{"id":1}`}, out.Bytes())[0])["protocolVersion"])
-}
-
 func answersAB(context.Context, json.RawMessage) (any, error) {
 	return map[string]string{"a": "b"}, nil
 }

@@ -143,3 +143,54 @@ func TestRefusedLoginSumIsKeyed(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, a, c, "another engine's key")
 }
+
+// A key that cannot be made falls back to the in-memory hash for the run,
+// with one warning: a later successful make does not switch hashes, so a
+// refusal recorded under the fallback keeps matching. Not parallel: it
+// swaps the warning hook.
+func TestRefusedLoginKeylessStaysForTheRun(t *testing.T) {
+	var warned []string
+	was := warnKeyless
+	warnKeyless = func(path string, _ error) { warned = append(warned, path) }
+	t.Cleanup(func() { warnKeyless = was })
+
+	root := t.TempDir()
+	blocker := filepath.Join(root, "blocked")
+	require.NoError(t, os.WriteFile(blocker, []byte("a file, not a directory"), 0o600))
+	dir := filepath.Join(blocker, "state")
+	f := RefusedLoginFile{Dir: dir, Agent: "bot"}
+
+	_, err := f.Sum([]byte("x"))
+	require.Error(t, err)
+	require.Len(t, warned, 1)
+
+	// The state directory becomes usable.
+	require.NoError(t, os.Remove(blocker))
+	_, err = RefusedLoginFile{Dir: dir, Agent: "other_bot"}.Sum([]byte("x"))
+	require.Error(t, err, "the run keeps the in-memory fallback")
+	_, err = f.Sum([]byte("y"))
+	require.Error(t, err)
+	require.Len(t, warned, 1, "one warning per run and state directory")
+	require.NoFileExists(t, filepath.Join(dir, LoginKeyFile), "nothing is written once fallen back")
+}
+
+// A corrupt key file is never overwritten: the run falls back, with one
+// warning.
+func TestRefusedLoginCorruptKeyFallsBackOnce(t *testing.T) {
+	var warned int
+	was := warnKeyless
+	warnKeyless = func(string, error) { warned++ }
+	t.Cleanup(func() { warnKeyless = was })
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, LoginKeyFile)
+	require.NoError(t, os.WriteFile(path, []byte("not a key\n"), 0o600))
+	for range 3 {
+		_, err := RefusedLoginFile{Dir: dir, Agent: "bot"}.Sum([]byte("x"))
+		require.Error(t, err)
+	}
+	require.Equal(t, 1, warned)
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "not a key\n", string(raw))
+}

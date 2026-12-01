@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -134,7 +135,10 @@ func (f RefusedLoginFile) Sum(b []byte) (string, error) {
 // loginKeys caches the engine's hash key per key file for the process: it
 // is read or made once, under keyLocks, and never read again in this run,
 // so a key file deleted or broken while the engine runs cannot change the
-// key a refusal was stored under.
+// key a refusal was stored under. When the key cannot be made or read, the
+// cache holds keyless for the run: Sum keeps failing, so every caller keeps
+// its in-memory hash and a refusal recorded under it keeps matching, even
+// if the key file becomes available later.
 var (
 	loginKeys sync.Map
 	keyLocks  sync.Map
@@ -146,26 +150,45 @@ var (
 func (f RefusedLoginFile) key() ([]byte, error) {
 	path := filepath.Join(f.Dir, LoginKeyFile)
 	if k, ok := loginKeys.Load(path); ok {
-		key, _ := k.([]byte)
-		return key, nil
+		return cachedKey(k, path)
 	}
 	m, _ := keyLocks.LoadOrStore(path, &sync.Mutex{})
 	mu, _ := m.(*sync.Mutex)
 	mu.Lock()
 	defer mu.Unlock()
 	if k, ok := loginKeys.Load(path); ok {
-		key, _ := k.([]byte)
-		return key, nil
+		return cachedKey(k, path)
 	}
 	key, err := readLoginKey(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		key, err = makeLoginKey(f.Dir, path)
 	}
 	if err != nil {
+		loginKeys.Store(path, keyless{err: err})
+		warnKeyless(path, err)
 		return nil, err
 	}
 	loginKeys.Store(path, key)
 	return key, nil
+}
+
+// keyless is the cache's entry for a key file that could not be made or
+// read in this run.
+type keyless struct{ err error }
+
+func cachedKey(k any, path string) ([]byte, error) {
+	if kl, ok := k.(keyless); ok {
+		return nil, fmt.Errorf("%s: %w", path, kl.err)
+	}
+	key, _ := k.([]byte)
+	return key, nil
+}
+
+// warnKeyless is the one warning, per key file and run, that refusals are
+// kept in memory only.
+var warnKeyless = func(path string, err error) {
+	slog.Warn("refused database logins are kept in memory only until the engine restarts: the key for their hashes cannot be made or read",
+		"key_file", path, "error", err)
 }
 
 // readLoginKey reads the key file at path, owned by this process's user.

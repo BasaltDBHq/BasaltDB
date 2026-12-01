@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
 	"io"
 	"net"
 	"strconv"
@@ -498,4 +499,31 @@ func TestLoginAnswer(t *testing.T) {
 	}
 	rejected := a.gate.isRefused(gate.key("u", "p"))
 	require.True(t, rejected)
+}
+
+// failOnceLogins is a store whose hash fails on the first call and works
+// after.
+type failOnceLogins struct {
+	memLogins
+	failed bool
+}
+
+func (s *failOnceLogins) Sum(b []byte) (string, error) {
+	if !s.failed {
+		s.failed = true
+		return "", errors.New("no key")
+	}
+	return s.memLogins.Sum(b)
+}
+
+// Once a store could not hash, the gate keeps its in-memory hash for the
+// run: a refusal recorded under it still matches when the store works again.
+func TestLoginGateKeepsMemoryHashForTheRun(t *testing.T) {
+	t.Parallel()
+	g := NewLoginGate(&failOnceLogins{})
+	first := g.key("agent", "secret")
+	require.True(t, strings.HasPrefix(first, "mem:"))
+	g.record(first, loginRejected)
+	require.Equal(t, first, g.key("agent", "secret"), "the store works now; the hash does not change")
+	require.True(t, g.isRefused(g.key("agent", "secret")))
 }

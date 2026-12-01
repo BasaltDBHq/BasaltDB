@@ -134,7 +134,7 @@ func rejectRefused() error {
 		Code:    guidance.CodeRevertInvalid,
 		Message: "the reject was refused: after the person widened this revert, only the page that widened it can reject it; nothing changed",
 		PersonMessage: "This reject was refused, and nothing changed. The engine no longer holds the scope you chose (it restarted): " +
-			"include other agents' changes again on this page to reject it, or close the page. Nothing is reverted unless " +
+			"include other database accesses' changes again on this page to reject it, or close the page. Nothing is reverted unless " +
 			"you sign, and the revert expires within the hour.",
 	}}
 }

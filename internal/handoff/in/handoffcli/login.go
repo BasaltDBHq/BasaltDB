@@ -24,5 +24,5 @@ func LoginAsAgent(ctx context.Context, sh cli.Host, e setup.DBErrors, dsn string
 	case setup.LoginRefused(e, err):
 		return nil, handoff.ErrLoginRefused
 	}
-	return nil, fmt.Errorf("cannot reach the database to check the agent's role (nothing changed): %w", err)
+	return nil, fmt.Errorf("cannot reach the database to check the access's role (nothing changed): %w", err)
 }

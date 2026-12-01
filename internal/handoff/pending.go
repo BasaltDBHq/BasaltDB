@@ -571,7 +571,7 @@ func (p *Pending) waitingFrom(problem string, db *setupcode.Address, dialed stri
 func (p *Pending) recheckConfig() bool {
 	now, ok, err := p.o.Files.PendingSetup()
 	if err != nil {
-		p.o.Log.Warn("read the agent's pending setup in engine.json", "err", err)
+		p.o.Log.Warn("read the access's pending setup in engine.json", "err", err)
 		return false
 	}
 	p.mu.Lock()
@@ -660,7 +660,7 @@ func (p *Pending) confirm(id string, db setupcode.Address) (Answer, error) {
 	}
 	dsn := ConnString(db, setupcode.LoginUser(p.o.Providers, db, p.role), secret, p.probed.ChannelBinding)
 	if err := p.o.Files.WriteCredential(dsn); err != nil {
-		return Answer{}, fmt.Errorf("write the agent's credential: %w", err)
+		return Answer{}, fmt.Errorf("write the access's credential: %w", err)
 	}
 	// Past the credential, a failure leaves the YES half done: the engine
 	// builds the agent anew, and its start finishes what the YES began.
@@ -673,7 +673,7 @@ func (p *Pending) confirm(id string, db setupcode.Address) (Answer, error) {
 		return Answer{}, err
 	}
 	p.st.Phase = PhaseConfirmed
-	p.o.Log.Info("the person confirmed the database; the agent's credential is written", "setupId", id)
+	p.o.Log.Info("the person confirmed the database; the access's credential is written", "setupId", id)
 	go p.done()
 	return Answer{Confirmed: true, Database: db}, nil
 }

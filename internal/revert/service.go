@@ -531,7 +531,7 @@ func ownOr(own bool, err, refused error) error {
 // taskWidenPointer ends every person message about a task the agent
 // proposes (RS-1, RS-7): the same sentence whether or not other agents
 // wrote in the task, so it tells the agent nothing it cannot see.
-const taskWidenPointer = "You can include other agents' changes in this task on the signing page."
+const taskWidenPointer = "You can include other database accesses' changes in this task on the signing page."
 
 // notOwnScope is a change or run that is not this agent's (RS-6): NOT_FOUND
 // with the scope's reason, the same answer for another agent's id and an
@@ -557,7 +557,7 @@ func notOwnTask(scope revertstore.Scope) error {
 			"task %s has no run of this agent; nothing was prepared. An agent reverts only its own work: "+
 				"check the task id in list_runs", scope.ID),
 		PersonMessage: fmt.Sprintf("This agent has no run in task %s. To revert work in that task, ask an agent that ran in it "+
-			"to request the revert: you can include the other agents' changes on its signing page.", scope.ID),
+			"to request the revert: you can include the other database accesses' changes on its signing page.", scope.ID),
 		NextSteps: []toolresult.NextStep{guidance.CallTool(guidance.ToolListRuns, map[string]any{},
 			"This task has none of your runs; list your runs.")},
 	}

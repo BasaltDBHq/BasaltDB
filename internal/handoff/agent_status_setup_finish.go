@@ -200,7 +200,7 @@ func (s SetupWatch) finish(ctx context.Context, promote bool) {
 		s.lockTrouble.set("")
 	}
 	if err != nil {
-		s.log.Error("finish the agent's setup", "setupId", id, "promote", promote, "err", err)
+		s.log.Error("finish the database access's setup", "setupId", id, "promote", promote, "err", err)
 		if promote || errors.Is(err, config.ErrLocked) || unusable != nil {
 			return
 		}
@@ -234,7 +234,7 @@ func LockFileSteps(b *guidance.Steps, path string) string {
 	cmd := "sudo chown " + engineUserName() + " " + guidance.ShellQuote(path)
 	b.RunCommand(cmd, "Run this on the engine's machine: the engine cannot open this lock file.")
 	b.TellAgent("Tell the agent when it is done.")
-	return "The engine cannot open its lock file " + path + " (a root process left it behind), so it cannot finish the agent's setup. On the engine's machine, run: " + cmd + " then tell the agent."
+	return "The engine cannot open its lock file " + path + " (a root process left it behind), so it cannot finish the database access's setup. On the engine's machine, run: " + cmd + " then tell the agent."
 }
 
 // engineUserName is the engine's OS user, by name when it has one, else

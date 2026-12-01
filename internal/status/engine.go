@@ -95,7 +95,7 @@ func (s statusDeps) engineRecordStatus(ctx context.Context, engineID string, gua
 	out := &guidance.EngineRecordStatus{State: engineRecorded, RecordedAt: e.RecordedAt.UTC().Format(time.RFC3339)}
 	if e.RevokedAt != nil {
 		out.State, out.RevokedAt = engineRevoked, e.RevokedAt.UTC().Format(time.RFC3339)
-		ps.Add(problemEngineRevoked, "the agent's database revoked this engine's key; the engine does not act on it, so the links it handed over keep working until they expire",
+		ps.Add(problemEngineRevoked, "the access's database revoked this engine's key; the engine does not act on it, so the links it handed over keep working until they expire",
 			engineRevokedSteps)
 	}
 	return out

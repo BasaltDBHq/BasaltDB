@@ -83,7 +83,7 @@ func TestInstructionsTeachRevertScope(t *testing.T) {
 	t.Parallel()
 	for _, want := range []string{
 		"A revert covers only your own work",
-		"they can include other agents' changes on the signing page",
+		"they can include other database accesses' changes on the signing page",
 		"you see only status and totals (widened: true) and get no link",
 		"the wait returns REJECTED with their note: stop",
 		"reissueLink on a widened revert resets it to your own work",

@@ -53,7 +53,7 @@ export function homeView(h) {
   if (h?.state !== "RUNNING") {
     return { title: "BasaltDB", dot: false, sub: [{ plain: "This page could not read the engine's state. Reload it." }], rows: [], setup: null, changes: false };
   }
-  const sub = [{ bold: plural(h.agents, "agent", "agents") }];
+  const sub = [{ bold: plural(h.agents, "database access", "database accesses") }];
   if (h.databases > 0) {
     sub.push({ plain: " on " }, { bold: plural(h.databases, "database", "databases") });
     if (h.providers?.length) sub.push({ plain: ` (${h.providers.map(providerName).join(", ")})` });

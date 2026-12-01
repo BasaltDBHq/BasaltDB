@@ -789,9 +789,9 @@ test("a removal is confirmed by its admin string: the button names the database 
 test("the removal's checklist: the database, this computer, the agent's connection", () => {
   assert.deepEqual(removalSteps("app", "removing"), ["✓ Removed from the database app", "Removing from this computer…", "Agent connection: your agent drops it the next time you talk to it."]);
   assert.equal(removalSteps("app", "removed")[1], "✓ Removed from this computer");
-  assert.match(removalSteps("app", "notAsked")[1], /serving no agent/);
+  assert.match(removalSteps("app", "notAsked")[1], /serving no database access/);
   assert.match(removalSteps("app", "stuck")[1], /still running/);
-  assert.match(removalSteps("app", "kept")[1], /serving your other agents/);
+  assert.match(removalSteps("app", "kept")[1], /serving your other database accesses/);
   assert.doesNotMatch(removalSteps("app", "kept")[2], /drops it/, "other agents stay: no agent drops its connection");
   assert.ok(isMac({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" }));
   assert.ok(!isMac({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)" }));
@@ -1127,7 +1127,7 @@ test("the replace's first screen says what the engine found, from its data", () 
   assert.deepEqual(replaceLines(replaceOf(replaceKnown)), [
     "It was set up by BasaltDB 0.1.0-alpha (guard version 14).",
     "BasaltDB 0.2.0-alpha needs guard version 15 or later.",
-    "Setting up removes the old install first: its agents' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
+    "Setting up removes the old install first: its database accesses' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
   ]);
   assert.deepEqual(replaceLines(replaceOf(replaceUnknown)).slice(0, 2), ["It has guard version 1.", "BasaltDB 0.1.0-alpha needs guard version 2 or later."]);
   for (const bad of [null, {}, { guardVersion: "1", floor: 2, this: "x" }, { guardVersion: 1, floor: 2 }]) assert.equal(replaceOf(bad), null, JSON.stringify(bad));

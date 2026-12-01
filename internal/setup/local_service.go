@@ -334,7 +334,7 @@ func (s *LocalService) validate(req Request) (job, error) {
 	}
 	role, err := (guardmodel.Names{Prefix: s.opts.Prefix}).Agent(req.Agent)
 	if err != nil {
-		return job{}, refuse(CodeInvalidArgument, "This setup link names an agent whose name cannot be used. Ask the agent for a new link.")
+		return job{}, refuse(CodeInvalidArgument, "This setup link names a database access whose name cannot be used. Ask the agent for a new link.")
 	}
 	uid, err := checkOSUser(s.opts.Users, req.OSUser)
 	if err != nil {
@@ -504,7 +504,7 @@ func (s *LocalService) plan(ctx context.Context, tx Tx, j job, password, databas
 	}
 	exists, err := s.be.AgentRoleExists(ctx, tx.Port(), names, j.req.Agent)
 	if err != nil {
-		return planned{}, s.setupFailed("read the agent role", err)
+		return planned{}, s.setupFailed("read the database access role", err)
 	}
 	if exists {
 		switch {
@@ -518,7 +518,7 @@ func (s *LocalService) plan(ctx context.Context, tx Tx, j job, password, databas
 			// role.
 			member, err := s.be.IsMember(ctx, tx.Port(), j.role, names.Agents())
 			if err != nil {
-				return planned{}, s.setupFailed("read the agent role membership", err)
+				return planned{}, s.setupFailed("read the database access role membership", err)
 			}
 			if !member {
 				return planned{}, refuse(CodeRoleExists, fmt.Sprintf("The database already has the role %s. An install never takes over a role outside BasaltDB's agents.", j.role))
@@ -833,7 +833,7 @@ func rekeyLines(j job, p planned) []string {
 	if !p.rekey {
 		return nil
 	}
-	return []string{fmt.Sprintf("The database already has the agent role %s from an earlier setup whose password this computer no longer holds: this sets a new password for it, as Fix on the Update check does.", j.role)}
+	return []string{fmt.Sprintf("The database already has the database access role %s from an earlier setup whose password this computer no longer holds: this sets a new password for it, as Fix on the Update check does.", j.role)}
 }
 
 // listingAnswer is the answer of a check with no picks: the tables the
@@ -844,7 +844,7 @@ func listingAnswer(j job, database string, p planned, needed bool) (CheckAnswer,
 		return CheckAnswer{}, refuse(CodeNoTables, "The database has no table the admin can give the agent in the listed schemas. Create the tables first; nothing changed.")
 	}
 	return CheckAnswer{
-		Database: database, Lines: []string{fmt.Sprintf("This sets up BasaltDB in the database %s. Pick the tables the agent %s gets.", database, j.req.Agent)},
+		Database: database, Lines: []string{fmt.Sprintf("This sets up BasaltDB in the database %s. Pick the tables the database access %s gets.", database, j.req.Agent)},
 		Questions: []Question{}, Notes: []string{}, PasskeyNeeded: needed,
 		Tables: p.list.tables, Excluded: p.list.excluded, TablesMore: p.list.more,
 	}, nil
@@ -880,9 +880,9 @@ func passkeyNeeded(ctx context.Context, b LocalBackend, tx Tx, origin string) (b
 func (s *LocalService) summary(j job, database string, seeded guardmodel.DemoPlan, passkeyNeeded, keep bool) []string {
 	lines := []string{fmt.Sprintf("This sets up BasaltDB in the database %s.", database)}
 	if keep {
-		lines = append(lines, fmt.Sprintf("The agent %s (role %s) is already in the database, and this engine holds its password: this finishes its setup, which stopped before the engine wrote its config. Its password stays.", j.req.Agent, j.role))
+		lines = append(lines, fmt.Sprintf("The database access %s (role %s) is already in the database, and this engine holds its password: this finishes its setup, which stopped before the engine wrote its config. Its password stays.", j.req.Agent, j.role))
 	} else {
-		lines = append(lines, fmt.Sprintf("It creates the agent %s (role %s), which runs as the OS user %s. Its password is made by this engine and kept on this computer only.", j.req.Agent, j.role, j.req.OSUser))
+		lines = append(lines, fmt.Sprintf("It creates the database access %s (role %s), which runs as the OS user %s. Its password is made by this engine and kept on this computer only.", j.req.Agent, j.role, j.req.OSUser))
 	}
 	if !seeded.Exists() {
 		lines = append(lines, "It creates the sample schema "+s.be.DemoSchema()+" with its tables leads and lead_notes.")

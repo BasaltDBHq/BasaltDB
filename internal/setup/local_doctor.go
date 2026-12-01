@@ -164,7 +164,7 @@ var errNoLogin = errors.New("the agent cannot log in")
 // is never answered with a login: the chain is read with the handshake
 // alone, and a pinned host presenting another chain top is CHANGED.
 func (s *LocalService) agentLogin(ctx context.Context, a config.Agent, out *DoctorAnswer) (Conn, error) {
-	rejected := &DoctorLogin{Code: action.ReasonCredentialRejected, Message: "The database refuses the agent's credential, or this engine has none for it."}
+	rejected := &DoctorLogin{Code: action.ReasonCredentialRejected, Message: "The database refuses the access's credential, or this engine has none for it."}
 	dsn, err := s.be.ReadCredential(a.Store.CredentialFile)
 	if err != nil {
 		out.Login = rejected
@@ -185,7 +185,7 @@ func (s *LocalService) agentLogin(ctx context.Context, a config.Agent, out *Doct
 	case loginRefused(err):
 		out.Login = rejected
 	default:
-		out.Login = &DoctorLogin{Code: action.ReasonDatabaseUnreachable, Message: "The database cannot be reached with the agent's credential."}
+		out.Login = &DoctorLogin{Code: action.ReasonDatabaseUnreachable, Message: "The database cannot be reached with the access's credential."}
 	}
 	return nil, errNoLogin
 }

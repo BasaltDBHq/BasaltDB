@@ -83,7 +83,7 @@ func RunServiceInstall(ctx context.Context, args []string, io cli.Stdio, configP
 		a.PersonUIDs = append(a.PersonUIDs, uid)
 		return nil
 	})
-	fs.BoolVar(&a.KeepCredential, flagKeepCredential, false, "install --agent: keep the agent's credential file (its role kept its password)")
+	fs.BoolVar(&a.KeepCredential, flagKeepCredential, false, "install --agent: keep the access's credential file (its role kept its password)")
 	credStdin := fs.Bool("credential-stdin", false, "install --agent: read the agent's connection string from stdin")
 	if fs.Parse(args[1:]) != nil || fs.NArg() > 0 {
 		return cli.ExitUsage

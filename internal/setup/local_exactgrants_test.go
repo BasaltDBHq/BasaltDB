@@ -302,7 +302,7 @@ RESET ROLE`)
 
 	_, err := finishInstall(t, f, f.realReq(nil, picks(readPick("public.t1"))))
 	refusal(t, err, setup.CodeGrantsNotRevoked)
-	require.Contains(t, err.Error(), "The agent role "+role+" still has access to tables or sequences that were not picked (public.t2)")
+	require.Contains(t, err.Error(), "The database access role "+role+" still has access to tables or sequences that were not picked (public.t2)")
 	require.Contains(t, err.Error(), "another role made those grants")
 	require.Contains(t, err.Error(), "Nothing changed.")
 

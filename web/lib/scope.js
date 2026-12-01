@@ -142,7 +142,7 @@ export function rejectDone(withNote, requestedBy) {
 // its proposal and the person's link stopped working (NOT_FOUND reason
 // LINK_RESET; CONTRACT.md, Rescope, widen and reject).
 export const RESET_MESSAGE =
-  "The agent reset this revert to its own work. Ask it for the new link, and widen again if you still want to include other agents.";
+  "The agent reset this revert to its own work. Ask it for the new link, and widen again if you still want to include other database accesses.";
 
 // scopeFailure is the sentence for a scope change the engine refused.
 export function scopeFailure(err) {

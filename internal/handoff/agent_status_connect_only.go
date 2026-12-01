@@ -121,10 +121,10 @@ func setupNotFoundSteps(b *guidance.Steps, cmds guidance.Commands, database stri
 	if database != "" {
 		where = database
 	}
-	b.AskPerson("Tell the person " + guidance.Shown(where, guidance.MaxTableChars) + " does not record this agent's setup, and that you make a new setup code.")
+	b.AskPerson("Tell the person " + guidance.Shown(where, guidance.MaxTableChars) + " does not record this database access's setup, and that you make a new setup code.")
 	b.AgentRunCommand(cmds.Init(), "Run this once, then show the person the new link it prints and follow its steps.")
 	b.EndTurn("End your turn: the person opens the new link next.")
-	return "The database you confirmed, " + guidance.Shown(where, guidance.MaxTableChars) + ", does not record this agent's setup. The agent gives you a new link to run the setup there."
+	return "The database you confirmed, " + guidance.Shown(where, guidance.MaxTableChars) + ", does not record this database access's setup. The agent gives you a new link to run the setup there."
 }
 
 // clockSkewSteps: the clock of the bot's machine is off.

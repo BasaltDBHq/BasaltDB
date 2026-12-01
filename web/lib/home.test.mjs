@@ -9,7 +9,7 @@ const text = (parts) => parts.map((p) => p.bold ?? p.code ?? p.plain).join("");
 test("a running engine shows counts, the provider kind and three health rows", () => {
   const v = homeView(running);
   assert.equal(v.title, "BasaltDB is running");
-  assert.equal(text(v.sub), "2 agents on 1 database (Supabase). Your agent sends you links here when a change needs your passkey.");
+  assert.equal(text(v.sub), "2 database accesses on 1 database (Supabase). Your agent sends you links here when a change needs your passkey.");
   assert.deepEqual(v.rows.map((r) => [r.title, r.text]), [
     ["Engine", "Running, 0.1.0-alpha"],
     ["Guard", "Up to date in your database"],
@@ -22,7 +22,7 @@ test("a running engine shows counts, the provider kind and three health rows", (
 
 test("two databases of different kinds are both named, and one button each", () => {
   const v = homeView({ ...running, agents: 2, databases: 2, providers: ["AMAZON_RDS", "POSTGRES"], checks: [{ provider: "AMAZON_RDS", href: "a" }, { provider: "POSTGRES", href: "b" }] });
-  assert.match(text(v.sub), /^2 agents on 2 databases \(Amazon RDS, Postgres\)\./);
+  assert.match(text(v.sub), /^2 database accesses on 2 databases \(Amazon RDS, Postgres\)\./);
   assert.deepEqual(v.setup.checks.map((c) => c.label), ["Check your Amazon RDS setup", "Check your Postgres setup"]);
 });
 

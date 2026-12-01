@@ -204,5 +204,5 @@ func TestPreviewRevertNextSteps(t *testing.T) {
 	require.Equal(t, "request_revert", steps[1]["tool"])
 	require.Equal(t, map[string]any{"taskId": taskID}, steps[1]["arguments"])
 	require.True(t, strings.HasSuffix(str(t, body["personMessage"]),
-		" You can include other agents' changes in this task on the signing page."), "%v", body["personMessage"])
+		" You can include other database accesses' changes in this task on the signing page."), "%v", body["personMessage"])
 }

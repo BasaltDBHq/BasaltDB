@@ -534,7 +534,7 @@ func TestInitStopsBeforeTheDialog(t *testing.T) {
 	}{
 		{"an admin-flow flag", []string{"--demo", "--write", "public.leads"}, nil, cli.ExitUsage, "takes only --agent, --demo and --remove"},
 		{"the old --yes", []string{"--demo", "--yes"}, nil, cli.ExitUsage, "takes only --agent, --demo and --remove"},
-		{"a bad agent name", []string{"--demo", "--agent", "Bad-Name"}, nil, cli.ExitUsage, "is not a name an agent can have"},
+		{"a bad database access name", []string{"--demo", "--agent", "Bad-Name"}, nil, cli.ExitUsage, "is not a name a database access can have"},
 		{"root", []string{"--demo"}, func(h *fakeHost) { h.euid = 0 }, cli.ExitUsage, "not root"},
 		{"no dialog", []string{"--demo"}, func(h *fakeHost) { h.noDialog = fmt.Errorf("%w (/usr/bin/pkexec is missing)", servicespec.ErrNoDialog) }, cli.ExitError, "cannot be shown here"},
 	} {
@@ -727,7 +727,7 @@ func TestInitEndsAsSoonAsThePageUpdatedTheGuard(t *testing.T) {
 		r, _ := localInit(t, h, args...)
 		require.Less(t, time.Since(start), 10*time.Second, "%v: init ends within a poll step, not after the wait", args)
 		require.Equal(t, cli.ExitOK, r.code, r.stderr)
-		require.Contains(t, r.stderr, "basalt: the guard is updated on the setup page. The agent "+agent+" can go on; it needs no restart.\n")
+		require.Contains(t, r.stderr, "basalt: the guard is updated on the setup page. The database access "+agent+" can go on; it needs no restart.\n")
 		require.NotContains(t, r.stderr, "after a Remove on that page")
 		require.Empty(t, h.dialogs, "an Update needs no password")
 		require.Len(t, h.opened, 1)
@@ -752,7 +752,7 @@ func TestInitEndsAsSoonAsThePageFinishedAFix(t *testing.T) {
 		setup.JobLabels:        "columns are labeled",
 		setup.JobPasskeyAdd:    "a passkey is added",
 		setup.JobPasskeyRemove: "a passkey is removed",
-		setup.JobRepair:        "the agent's login is fixed",
+		setup.JobRepair:        "the access's login is fixed",
 	} {
 		h := newFakeHost()
 		h.sys.existing = map[string]bool{osservice.UnitPath("linux"): true}
@@ -761,7 +761,7 @@ func TestInitEndsAsSoonAsThePageFinishedAFix(t *testing.T) {
 		r, _ := localInit(t, h)
 		require.Less(t, time.Since(start), 10*time.Second, "%s: init ends within a poll step", job)
 		require.Equal(t, cli.ExitOK, r.code, r.stderr)
-		require.Contains(t, r.stderr, "basalt: the setup page finished a change for the agent demo_bot: "+what+". The agent can go on; it needs no restart.\n")
+		require.Contains(t, r.stderr, "basalt: the setup page finished a change for the database access demo_bot: "+what+". The agent can go on; it needs no restart.\n")
 		require.Empty(t, h.dialogs)
 		require.Equal(t, 3, h.setupCalls, "%s: nothing is asked after it", job)
 	}
@@ -880,6 +880,6 @@ func TestInitEndsWhenThePageRemovesOneAgentOfMany(t *testing.T) {
 	r, _ := localInit(t, h, "--remove")
 	require.Equal(t, cli.ExitOK, r.code, r.stderr)
 	require.Equal(t, 3, h.setupCalls)
-	require.Contains(t, r.stderr, "The engine stays on this computer for its other agents.")
+	require.Contains(t, r.stderr, "The engine stays on this computer for its other database accesses.")
 	require.Empty(t, h.dialogs)
 }

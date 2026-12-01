@@ -49,7 +49,7 @@ func (v setupView) AddProblem(ps *guidance.Problems) {
 		ps.Add(problemDatabaseRefused, "the person said the database the setup reached is not theirs; a new setup code is needed",
 			func(b *guidance.Steps) string { return databaseRefusedSteps(b, ps.Cmds) })
 	case v.Status.State == SetupExpired:
-		ps.Add(problemSetupExpired, "the agent's setup code expired before it was used; a new one is needed",
+		ps.Add(problemSetupExpired, "the database access's setup code expired before it was used; a new one is needed",
 			func(b *guidance.Steps) string { return guidance.SetupExpiredSteps(b, ps.Cmds) })
 	case v.Status.State != setupPending:
 	case v.awaiting:
@@ -61,7 +61,7 @@ func (v setupView) AddProblem(ps *guidance.Problems) {
 		ps.Add(problemSetupNotFound, "the database the person confirmed does not record this setup: "+v.database,
 			func(b *guidance.Steps) string { return setupNotFoundSteps(b, ps.Cmds, v.database) })
 	case v.Status.Kind == guardmodel.SetupInstall:
-		ps.AddLinked(problemSetupNotRun, "the agent's setup has not run yet; no tool but status works until it has",
+		ps.AddLinked(problemSetupNotRun, "the database access's setup has not run yet; no tool but status works until it has",
 			func(b *guidance.Steps) (string, []toolresult.Link) {
 				return guidance.SetupPendingSteps(b, ps.Cmds, v.Code, v.Fingerprint, true, ps.ConnectBudget)
 			})

@@ -341,7 +341,7 @@ func TestInitRemoteWithoutAgent(t *testing.T) {
 	remote(t, cfg, "--agent", "lead_bot")
 	r := cliNoDB(t, "init", "--remote", "--config", cfg)
 	require.Equal(t, cli.ExitUsage, r.code, r.stderr)
-	require.Contains(t, r.stderr, "more than one agent: give --agent NAME")
+	require.Contains(t, r.stderr, "more than one database access: give --agent NAME")
 }
 
 // An agent with a credential gets a code with the credential's database as

@@ -237,7 +237,7 @@ func TestRevertPersonMessagesNameNoCommandWithALongConfigPath(t *testing.T) {
 	require.ErrorAs(t, err, &te)
 	messages["nothing to revert, task"] = te.PersonMessage
 	for _, st := range te.NextSteps {
-		require.Empty(t, st.Command, "no command for other agents' changes in the task")
+		require.Empty(t, st.Command, "no command for other database accesses' changes in the task")
 	}
 	for name, m := range messages {
 		require.NoError(t, guidance.CheckPersonMessage(m), "%s: %s", name, m)

@@ -26,7 +26,7 @@ const TooManyConnectionsAsk = "Tell the person the agent has used all the databa
 // TooManyConnectionsMessage is the person's message when the agent role is at
 // its connection limit, in an error and in status (CONTRACT.md, Error codes).
 func TooManyConnectionsMessage(cmds Commands) string {
-	return fmt.Sprintf("The agent %s has used all %d database connections BasaltDB allows it. "+
+	return fmt.Sprintf("The database access %s has used all %d database connections BasaltDB allows it. "+
 		"Another engine for the same agent may be running, or a stopped engine left sessions open. "+
 		"Stop any second engine; stale sessions close on their own within a few minutes.",
 		cmds.AgentName(), setupcode.AgentConnectionLimit)
@@ -37,7 +37,7 @@ func TooManyConnectionsMessage(cmds Commands) string {
 // problems of the same name. basalt init fixes each: its link opens the
 // setup page, or the connect page on an agent-operated engine, for that job.
 var fixes = map[string]string{
-	ReasonCredentialRejected: "The database refuses the agent's credential (its password changed or was never right), so the agent needs a new one.",
+	ReasonCredentialRejected: "The database refuses the access's credential (its password changed or was never right), so the agent needs a new one.",
 	ReasonGuardMissing:       "BasaltDB's guard is not installed in this database (or was removed), so the agent cannot work.",
 	ReasonGuardOutdated:      "BasaltDB's guard in this database is older than this engine needs, so the agent cannot work until it is updated.",
 }
@@ -184,7 +184,7 @@ func SetupPendingSteps(b *Steps, cmds Commands, code, fingerprint string, blocki
 		b.AgentRunCommand(cmds.Init(), "Run this once and show the person the link it prints, where they finish the setup.")
 	}
 	b.TellAgent("Tell the agent when it is done.")
-	lead := "A change to this agent's setup is waiting for you."
+	lead := "A change to this database access's setup is waiting for you."
 	if blocking {
 		b.EndTurn("End your turn: the person acts next.")
 		b.CallTool(ToolStatus, map[string]any{}, "When the person says it is done, check that the agent is ready.")

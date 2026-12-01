@@ -42,7 +42,7 @@ function widen(agentRows, agents = "null") {
     .replace('"widened": false', `"widened": true, "agentRows": ${JSON.stringify(agentRows)}`));
 }
 
-test("agent roles show by their short name", () => {
+test("database access roles show by their short name", () => {
   assert.equal(agentName("agent:bot"), "bot");
   assert.equal(agentName("agent:sync_2"), "sync_2");
   // Only agent:<name> loses its prefix; a store login is never stripped.
@@ -288,7 +288,7 @@ test("a scope with nothing to restore cannot be signed", async () => {
 test("a reset link says the agent reset it; other failures say what the engine said", () => {
   const reset = Object.assign(new Error("reset"), { name: "RelayError", code: "NOT_FOUND", reason: "LINK_RESET", personMessage: "x" });
   assert.equal(scopeFailure(reset), RESET_MESSAGE);
-  assert.equal(RESET_MESSAGE, "The agent reset this revert to its own work. Ask it for the new link, and widen again if you still want to include other agents.");
+  assert.equal(RESET_MESSAGE, "The agent reset this revert to its own work. Ask it for the new link, and widen again if you still want to include other database accesses.");
   const slow = Object.assign(new Error("slow"), { name: "RelayError", code: "QUERY_TIMEOUT", personMessage: "Changing the scope took longer than 100 seconds and was stopped." });
   assert.equal(scopeFailure(slow), "Changing the scope took longer than 100 seconds and was stopped.");
   assert.equal(scopeFailure(new Error("boom")), "The scope could not be changed: boom");

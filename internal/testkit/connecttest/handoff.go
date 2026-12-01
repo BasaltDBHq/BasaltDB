@@ -93,7 +93,7 @@ type Reach struct {
 // canonical is t as reports and tickets are compared: the host and the
 // ref in lowercase.
 func canonical(t setup.Target) setup.Target {
-	t.Host, t.SupabaseRef = strings.ToLower(t.Host), strings.ToLower(t.SupabaseRef)
+	t.Host, t.Tenant = strings.ToLower(t.Host), strings.ToLower(t.Tenant)
 	return t
 }
 
@@ -320,13 +320,13 @@ func (s *Server) ReportReach(_ context.Context, r *connect.Request[connectv1.Rep
 		s.reportsRefused.Add(1)
 		return nil, handoffUnknown()
 	}
-	body := channel.ConnectReachBody(h.SetupID, h.Fingerprint, m.GetTime(), a.GetHost(), int(a.GetPort()), a.GetDatabase(), a.GetSupabaseRef(), m.GetResult(), m.GetReason())
+	body := channel.ConnectReachBody(h.SetupID, h.Fingerprint, m.GetTime(), a.GetHost(), int(a.GetPort()), a.GetDatabase(), a.GetTenant(), m.GetResult(), m.GetReason())
 	valid := (m.GetResult() == resultReachable && m.GetReason() == "") || (m.GetResult() == resultUnreachable && reachReasons[m.GetReason()])
 	if !verifySigned(h, channel.ContextConnectReach, body, m.GetSignature()) || !valid {
 		s.reportsRefused.Add(1)
 		return nil, handoffUnknown()
 	}
-	reported := setup.Target{Host: a.GetHost(), Port: int(a.GetPort()), Database: a.GetDatabase(), SupabaseRef: a.GetSupabaseRef()}
+	reported := setup.Target{Host: a.GetHost(), Port: int(a.GetPort()), Database: a.GetDatabase(), Tenant: a.GetTenant()}
 	s.holds.mu.Lock()
 	defer s.holds.mu.Unlock()
 	cur, ok := s.holds.m[h.SetupID]

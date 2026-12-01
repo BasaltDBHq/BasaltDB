@@ -89,14 +89,14 @@ func (c Contract) RunRemove(ctx context.Context, conn Querier) (ContractRemoved,
 // code's target (TARGET_MISMATCH). The hold the caller keeps afterwards is
 // for the code's setupId and engine key only.
 func (c Contract) RunRemoveCode(ctx context.Context, conn Querier, at ConnConfig, req ContractRequest) (ContractRemoved, error) {
-	s, err := NewSetuprun(c.be, req.Code, req.Now)
+	s, err := NewSetuprun(c.be, c.prov, req.Code, req.Now)
 	if err != nil {
 		return ContractRemoved{}, err
 	}
 	if s.P.Target == nil || s.P.Engine == nil {
 		return ContractRemoved{}, &SetuprunRefusalError{Code: string(setupcode.RefusalInvalid), Message: msgNotARemovalCode}
 	}
-	if err := CheckConnTarget(s.P, at); err != nil {
+	if err := CheckConnTarget(s.P, at, c.prov); err != nil {
 		return ContractRemoved{}, err
 	}
 	return c.RunRemove(ctx, conn)

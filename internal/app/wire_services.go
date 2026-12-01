@@ -1,6 +1,7 @@
 package app
 
 import (
+	"github.com/basaltdbhq/basaltdb/internal/app/setupbackend"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handoffnet"
 	"github.com/basaltdbhq/basaltdb/internal/lib/certroots"
@@ -14,6 +15,9 @@ import (
 // with the network's: the system's DNS and the chain read. A port the
 // caller already set stays.
 func wireHandoff(o handoffOptions) handoffOptions {
+	if o.Prober.Providers == nil {
+		o.Prober.Providers = setupbackend.Providers()
+	}
 	if o.Prober.Resolver == nil {
 		o.Prober.Resolver = sysdns.Resolver{}
 	}

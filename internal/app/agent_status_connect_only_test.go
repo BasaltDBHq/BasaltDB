@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/app/setupbackend"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/in/handoffmcp"
 	statussvc "github.com/basaltdbhq/basaltdb/internal/status"
 
@@ -37,7 +38,11 @@ const (
 )
 
 // caseDatabase is a collected database through Supabase's pooler.
-var caseDatabase = setupcode.Address{Host: "aws-0-eu-central-1.pooler.supabase.com", Port: 6543, Database: "postgres", SupabaseRef: "abcdefghijklmnopqrst"}
+var caseDatabase = setupcode.Address{Host: "aws-0-eu-central-1.pooler.supabase.com", Port: 6543, Database: "postgres", Tenant: "abcdefghijklmnopqrst"}
+
+// caseDatabaseName is caseDatabase as the person reads it, named by the
+// engine's providers.
+var caseDatabaseName = caseDatabase.Name(setupbackend.Providers())
 
 // connectOnlySetup is the fixture's pending setup in engine.json.
 func connectOnlySetup(expires time.Time) config.Setup {
@@ -108,13 +113,13 @@ func connectOnlyStatusCases(operatedBy string) map[string]statusCase {
 	confirmed := waiting
 	confirmed.AwaitingAddress = false
 	return map[string]statusCase{
-		"CONFIRM_DATABASE": {state: guardmodel.GuardUnknown, report: connectOnlyStatusOf(operatedBy, handoff.State{Setup: waiting, Phase: handoff.PhaseConfirm, Database: &db})},
+		"CONFIRM_DATABASE": {state: guardmodel.GuardUnknown, report: connectOnlyStatusOf(operatedBy, handoff.State{Setup: waiting, Phase: handoff.PhaseConfirm, Database: &db, DatabaseName: caseDatabaseName})},
 		"DATABASE_REFUSED": {state: guardmodel.GuardUnknown, report: connectOnlyStatusOf(operatedBy, handoff.State{Setup: refused, Phase: handoff.PhaseRefused})},
 		"DATABASE_UNREACHABLE_FROM_BOT": {state: guardmodel.GuardUnknown, report: connectOnlyStatusOf(operatedBy, handoff.State{
-			Setup: waiting, Phase: handoff.PhaseWaiting, Problem: handoff.ProblemUnreachable, Database: &db,
+			Setup: waiting, Phase: handoff.PhaseWaiting, Problem: handoff.ProblemUnreachable, Database: &db, DatabaseName: caseDatabaseName,
 		})},
 		handoff.ProblemTrustRootMismatch: {state: guardmodel.GuardUnknown, report: connectOnlyStatusOf(operatedBy, handoff.State{
-			Setup: waiting, Phase: handoff.PhaseWaiting, Problem: handoff.ProblemTrustRootMismatch, Database: &db,
+			Setup: waiting, Phase: handoff.PhaseWaiting, Problem: handoff.ProblemTrustRootMismatch, Database: &db, DatabaseName: caseDatabaseName,
 		})},
 		handoff.ProblemAddressInvalid: {state: guardmodel.GuardUnknown, report: connectOnlyStatusOf(operatedBy, handoff.State{Setup: waiting, Phase: handoff.PhaseWaiting, Problem: handoff.ProblemAddressInvalid})},
 		handoff.ProblemClockSkew:      {state: guardmodel.GuardUnknown, report: connectOnlyStatusOf(operatedBy, handoff.State{Setup: waiting, Phase: handoff.PhaseWaiting, Problem: handoff.ProblemClockSkew})},
@@ -219,7 +224,7 @@ func TestConnectOnlyAfterTheCollectWindowIsExpired(t *testing.T) {
 func TestConnectOnlyConfirmDatabase(t *testing.T) {
 	t.Parallel()
 	db := caseDatabase
-	h := &fakeHandoff{st: handoff.State{Setup: connectOnlySetup(statusNow.Add(time.Hour)), Phase: handoff.PhaseConfirm, Database: &db}}
+	h := &fakeHandoff{st: handoff.State{Setup: connectOnlySetup(statusNow.Add(time.Hour)), Phase: handoff.PhaseConfirm, Database: &db, DatabaseName: caseDatabaseName}}
 	c := connectOnlyServer(t, mcpcontract.OperatedByAgent, h)
 	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}, degradedTools(c.Call)...)
 
@@ -310,8 +315,8 @@ func TestEngineDownReportsAConnectOnlySetup(t *testing.T) {
 // databaseArgOf is db as confirm_database takes it.
 func databaseArgOf(db setupcode.Address) map[string]any {
 	out := map[string]any{"host": db.Host, "port": db.Port, "database": db.Database}
-	if db.SupabaseRef != "" {
-		out["supabaseRef"] = db.SupabaseRef
+	if db.Tenant != "" {
+		out["tenant"] = db.Tenant
 	}
 	return out
 }

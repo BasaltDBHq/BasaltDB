@@ -99,7 +99,7 @@ func newRotationFixture(t *testing.T) rotationFixture {
 	q := u.Query()
 	q.Set("sslmode", "verify-full")
 	u.RawQuery = q.Encode()
-	target, err := setupcode.TargetOf(u)
+	target, err := setupcode.TargetOf(u, nil)
 	require.NoError(t, err)
 
 	id, expires, err := setupcode.NewSetupID(time.Now(), rand.Reader)

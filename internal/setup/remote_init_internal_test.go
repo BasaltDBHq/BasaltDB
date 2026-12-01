@@ -70,7 +70,7 @@ func TestInitRemotePromoteRefusesAChangedPending(t *testing.T) {
 				require.NoError(t, config.WriteFile(credFile, []byte(old)))
 				require.NoError(t, config.WriteFile(credFile+config.PendingSuffix, []byte("postgres://bt_agent_bot:new@db.example.com:5432/app\n")))
 				r := &remoteInit{credFile: credFile, files: open(t, dir)}
-				pending, err := ReadCredentialIfAny(r.files, credFile+config.PendingSuffix)
+				pending, err := ReadCredentialIfAny(r.files, credFile+config.PendingSuffix, nil)
 				require.NoError(t, err)
 
 				apply(t, credFile+config.PendingSuffix)
@@ -101,7 +101,7 @@ func TestInitRemotePromoteReturnsTheErrorReachingPending(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(files.Close)
 	r := &remoteInit{credFile: credFile, files: files}
-	pending, err := ReadCredentialIfAny(r.files, credFile+config.PendingSuffix)
+	pending, err := ReadCredentialIfAny(r.files, credFile+config.PendingSuffix, nil)
 	require.NoError(t, err)
 
 	elsewhere := filepath.Join(dir, "elsewhere.url")

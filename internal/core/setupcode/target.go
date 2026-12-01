@@ -11,17 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/supabase"
-
 	"github.com/google/uuid"
 )
 
 // Connection strings (CONTRACT.md, basalt init --remote).
-const (
-	supabaseDirectHost  = ".supabase.co"
-	supabaseDirectStart = "db."
-	defaultPort         = 5432
-)
+const defaultPort = 5432
 
 // targetParams are connection parameters that would name another server or
 // database than the URL's host, port and path: pgx reads them in place of
@@ -39,11 +33,11 @@ func (e *TargetParamError) Error() string {
 	return fmt.Sprintf("the connection string has a %s= parameter; put the host, port and database in the URL itself (postgres://user@host:port/database) and remove %s= from its parameters", e.Param, e.Param)
 }
 
-// TargetOf is the database u names: host, port, database and the Supabase
-// project ref (see ParseConnURL). It does not look at u's password. A
+// TargetOf is the database u names: host, port, database and the tenant a
+// provider of p reads from its user and host (see ParseConnURL). It does not look at u's password. A
 // host, hostaddr, port or dbname parameter is refused: the target is
 // read from the URL's host, port and path only.
-func TargetOf(u *url.URL) (Target, error) {
+func TargetOf(u *url.URL, p Providers) (Target, error) {
 	for k := range u.Query() {
 		for _, p := range targetParams {
 			if strings.EqualFold(strings.TrimSpace(k), p) {
@@ -67,7 +61,7 @@ func TargetOf(u *url.URL) (Target, error) {
 	if db == "" || strings.Contains(db, "/") {
 		return Target{}, errors.New("the connection string must name the database (postgres://user@host:port/database)")
 	}
-	t := Target{Host: host, Port: port, Database: db, SupabaseRef: supabaseRef(u.User.Username(), host)}
+	t := Target{Host: host, Port: port, Database: db, Tenant: p.Tenant(u.User.Username(), host)}
 	if err := (Payload{Target: &t}).validateTarget(); err != nil {
 		return Target{}, fmt.Errorf("the connection string: %s", InvalidDetail(err))
 	}
@@ -75,27 +69,10 @@ func TargetOf(u *url.URL) (Target, error) {
 }
 
 // ConnTarget is the database a parsed connection (pgx's config: host,
-// port, database and user) connects to, with the Supabase project ref when
-// its user or host names one. A Unix socket directory is its host.
-func ConnTarget(host string, port int, database, user string) Target {
-	return Target{Host: host, Port: port, Database: database, SupabaseRef: supabaseRef(user, host)}
-}
-
-// supabaseRef is the Supabase project ref the user or the host names, or
-// "" when neither does.
-func supabaseRef(user, host string) string {
-	ref := ""
-	host = strings.ToLower(host)
-	switch {
-	case supabase.PoolerHost(host):
-		_, ref, _ = strings.Cut(user, ".")
-	case strings.HasPrefix(host, supabaseDirectStart) && strings.HasSuffix(host, supabaseDirectHost):
-		ref = strings.TrimSuffix(strings.TrimPrefix(host, supabaseDirectStart), supabaseDirectHost)
-	}
-	if !supabaseRefPattern.MatchString(ref) {
-		return ""
-	}
-	return ref
+// port, database and user) connects to, with the tenant when a provider
+// of p reads one from its user or host. A Unix socket directory is its host.
+func ConnTarget(p Providers, host string, port int, database, user string) Target {
+	return Target{Host: host, Port: port, Database: database, Tenant: p.Tenant(user, host)}
 }
 
 // NewSetupID returns a UUIDv7 of now (RFC 9562: 48-bit Unix milliseconds,

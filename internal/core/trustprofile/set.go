@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"sync"
+
+	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
 // Refused is an operator file that was not loaded, and why.
@@ -147,6 +149,36 @@ var builtinFS embed.FS
 
 // builtinDir is the embedded directory of the built-in profiles.
 const builtinDir = "profiles"
+
+// providerNames are the providers of the built-in profiles as a person
+// names them (each profile's provider), by profile name, read from the
+// embedded files once: they are fixed at build time.
+var providerNames = builtinProviderNames()
+
+func builtinProviderNames() map[string]string {
+	entries, err := fs.ReadDir(builtinFS, builtinDir)
+	if err != nil {
+		panic("trustprofile: the built-in profiles do not read: " + err.Error())
+	}
+	out := map[string]string{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), jsonExt) {
+			continue
+		}
+		raw, err := fs.ReadFile(builtinFS, path.Join(builtinDir, e.Name()))
+		var s Spec
+		if err == nil {
+			err = strictjson.Decode(raw, &s)
+		}
+		if err != nil {
+			panic("trustprofile: a built-in profile does not read: " + err.Error())
+		}
+		if s.Provider != "" {
+			out[s.Name] = s.Provider
+		}
+	}
+	return out
+}
 
 // LoadBuiltIns is the embedded profiles, read once on the first call of
 // the function it returns, their pools from roots. The files are fixed at

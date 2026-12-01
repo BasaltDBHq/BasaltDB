@@ -123,8 +123,9 @@ message Target {
   string host = 1;
   int32 port = 2;
   string database = 3;
-  // Set when the code names a Supabase project.
-  string supabase_ref = 4;
+  // Set when the host is a provider's shared server and a tenant picks the
+  // database there (CONTRACT.md, The setup code, target.tenant).
+  string tenant = 4;
 }
 
 // A passkey registration challenge. The page passes it to the browser to
@@ -398,7 +399,7 @@ message ReportReachRequest {
   // RFC 3339 UTC, whole seconds: when the engine signed.
   string time = 3;
   // The address the engine probed, in its canonical form: lowercase host,
-  // port, database, Supabase ref.
+  // port, database, tenant.
   Target address = 4 [(sensitive) = true];
   // REACHABLE or UNREACHABLE.
   string result = 5;

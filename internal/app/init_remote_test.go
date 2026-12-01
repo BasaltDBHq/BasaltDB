@@ -357,7 +357,7 @@ func TestInitRemoteMakesATargetCode(t *testing.T) {
 	p := r.payload
 	require.NotEqual(t, seed.res.SetupID, p.SetupID, "a fresh code")
 	require.Equal(t, setupcode.KindInstall, p.Kind)
-	require.Equal(t, &setupcode.Target{Host: "aws-0-eu-central-1.pooler.supabase.com", Port: 6543, Database: "postgres", SupabaseRef: supabaseRef}, p.Target)
+	require.Equal(t, &setupcode.Target{Host: "aws-0-eu-central-1.pooler.supabase.com", Port: 6543, Database: "postgres", Tenant: supabaseRef}, p.Target)
 	require.Equal(t, setupcode.Guard{From: 0, To: guard.LatestVersion()}, p.Guard)
 	require.Equal(t, &setupcode.AllTables{Schemas: []string{"public"}}, p.Agent.AllTables, "the person ticks the tables")
 	require.Nil(t, p.Agent.Write)

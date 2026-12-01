@@ -21,10 +21,16 @@ import (
 // from the local setup page's jobs (LocalService).
 
 // Contract runs the setup contract on its backend.
-type Contract struct{ be ContractBackend }
+type Contract struct {
+	be   ContractBackend
+	prov setupcode.Providers
+}
 
-// NewContract is the setup contract on be.
-func NewContract(be ContractBackend) Contract { return Contract{be: be} }
+// NewContract is the setup contract on be, reading a target's tenant with
+// prov (setupcode.Providers).
+func NewContract(be ContractBackend, prov setupcode.Providers) Contract {
+	return Contract{be: be, prov: prov}
+}
 
 // ContractRequest is what every step is given (pkg/setup's Request).
 type ContractRequest struct {
@@ -43,10 +49,10 @@ type ContractIncluded struct {
 
 // ContractTarget is the database a code's agent connects to.
 type ContractTarget struct {
-	Host        string
-	Port        int
-	Database    string
-	SupabaseRef string
+	Host     string
+	Port     int
+	Database string
+	Tenant   string
 }
 
 // ContractDescription is what a setup code asks for (pkg/setup's
@@ -227,7 +233,7 @@ type ContractResult struct {
 
 // Describe decodes the code and applies the checks that need no database.
 func (c Contract) Describe(req ContractRequest) (ContractDescription, error) {
-	s, err := NewSetuprun(c.be, req.Code, req.Now)
+	s, err := NewSetuprun(c.be, c.prov, req.Code, req.Now)
 	if err != nil {
 		return ContractDescription{}, err
 	}
@@ -239,11 +245,11 @@ func describeContract(s *Setup) ContractDescription {
 	d := ContractDescription{
 		SetupID: p.SetupID, Kind: p.Kind, AgentWord: AgentWord(p), AgentRole: p.Role(), Prefix: p.Prefix,
 		GuardFrom: p.Guard.From, GuardTo: p.Guard.To, ExpiresAt: s.Expires, Fingerprint: p.Fingerprint(),
-		Summary:  setupcode.Summary(p, setupcode.SummaryState{GuardVersion: p.Guard.From}),
+		Summary:  setupcode.Summary(p, setupcode.SummaryState{GuardVersion: p.Guard.From}, s.prov),
 		TrustPin: p.TrustPin,
 	}
 	if t := p.Target; t != nil {
-		d.Target = &ContractTarget{Host: t.Host, Port: t.Port, Database: t.Database, SupabaseRef: t.SupabaseRef}
+		d.Target = &ContractTarget{Host: t.Host, Port: t.Port, Database: t.Database, Tenant: t.Tenant}
 	}
 	if a := p.Agent; a != nil {
 		d.Agent, d.StatementTimeoutMs = a.Name, a.StatementTimeoutMs
@@ -379,7 +385,7 @@ func (c Contract) activePasskeys(ctx context.Context, q Querier) ([]guardmodel.R
 
 // newSetup is NewSetuprun for req, with its ticked tables.
 func (c Contract) newSetup(req ContractRequest) (*Setup, error) {
-	s, err := NewSetuprun(c.be, req.Code, req.Now)
+	s, err := NewSetuprun(c.be, c.prov, req.Code, req.Now)
 	if err != nil {
 		return nil, err
 	}

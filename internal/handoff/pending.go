@@ -66,6 +66,8 @@ type State struct {
 	// Database is the probed database (CONFIRM_DATABASE), or the one that
 	// could not be reached (problem DATABASE_UNREACHABLE_FROM_BOT).
 	Database *setupcode.Address
+	// DatabaseName is Database as the person reads it (Address.Name).
+	DatabaseName string
 	// Problem is CLOCK_SKEW, ADDRESS_INVALID, TRUST_ROOT_MISMATCH or
 	// DATABASE_UNREACHABLE_FROM_BOT while waiting, "" otherwise.
 	Problem string
@@ -102,6 +104,9 @@ type Options struct {
 	// Path chooses between the direct path and the relay at collect; nil is
 	// always direct.
 	Path *PathChooser
+	// Providers answer for a collected address's tenant: the login user and
+	// the name the person confirms (setupcode.Providers); nil knows none.
+	Providers setupcode.Providers
 }
 
 // Pending is one agent's connect-only setup on the engine: the collect,
@@ -220,7 +225,7 @@ func (p *Pending) State() State {
 	st.Relay = p.o.Path.Relay()
 	if st.Database != nil {
 		d := *st.Database
-		st.Database = &d
+		st.Database, st.DatabaseName = &d, d.Name(p.o.Providers)
 	}
 	return st
 }
@@ -345,7 +350,7 @@ func (p *Pending) step(ctx context.Context) {
 		case p.o.NoSetUpProbe:
 			return
 		default:
-			probed, err = p.o.Prober.ProbeAt(ctx, addr, ip, setupcode.LoginUser(addr, p.role), pin)
+			probed, err = p.o.Prober.ProbeAt(ctx, addr, ip, setupcode.LoginUser(p.o.Providers, addr, p.role), pin)
 		}
 	}
 	switch {
@@ -435,7 +440,7 @@ func (p *Pending) previewStep(ctx context.Context, setup config.Setup, got Colle
 		}
 		if err == nil {
 			v.ip = ip
-			v.probed, err = p.o.Prober.ProbeAt(ctx, addr, ip, setupcode.LoginUser(addr, p.role), pin)
+			v.probed, err = p.o.Prober.ProbeAt(ctx, addr, ip, setupcode.LoginUser(p.o.Providers, addr, p.role), pin)
 			v.pinned = pinnedOf(pin)
 		}
 		r, report := ReachOf(err)
@@ -565,7 +570,7 @@ func (p *Pending) confirm(id string, db setupcode.Address) (Answer, error) {
 			return Answer{}, fmt.Errorf("pin the database's certificate authority: %w", err)
 		}
 	}
-	dsn := ConnString(db, setupcode.LoginUser(db, p.role), secret, p.probed.ChannelBinding)
+	dsn := ConnString(db, setupcode.LoginUser(p.o.Providers, db, p.role), secret, p.probed.ChannelBinding)
 	if err := p.o.Files.WriteCredential(dsn); err != nil {
 		return Answer{}, fmt.Errorf("write the agent's credential: %w", err)
 	}

@@ -11,10 +11,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/supabase"
 	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
 	"github.com/basaltdbhq/basaltdb/internal/lib/sqlident"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/sqlport"
+	"github.com/basaltdbhq/basaltdb/internal/platform/provider/supabase"
 
 	sq "github.com/Masterminds/squirrel"
 	"github.com/jackc/pgx/v5"

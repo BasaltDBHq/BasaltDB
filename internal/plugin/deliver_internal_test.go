@@ -490,11 +490,17 @@ func TestFeedNeverStarvesANotice(t *testing.T) {
 		}
 		return nil
 	}}
+	// Hold every worker the feed may use before filling the queue: a worker
+	// still taking a call while the queue fills would free a slot after the
+	// last refused Send, and the next Send would succeed.
+	for range pluginproto.MaxInFlight - 1 {
+		require.NoError(t, s.Send(context.Background(), feedCall))
+	}
+	require.Eventually(t, func() bool { return held.Load() == pluginproto.MaxInFlight-1 }, 10*time.Second, 5*time.Millisecond,
+		"feed calls hold every worker they may")
 	for s.Send(context.Background(), feedCall) == nil {
 	}
 	require.ErrorIs(t, s.Send(context.Background(), feedCall), errSenderFull)
-	require.Eventually(t, func() bool { return held.Load() == pluginproto.MaxInFlight-1 }, 10*time.Second, 5*time.Millisecond,
-		"feed calls hold every worker they may")
 
 	e.d.forAgent("product_a").DeliverLink(e.heldNotice(localShort))
 	waitNotices(t, p, 1)

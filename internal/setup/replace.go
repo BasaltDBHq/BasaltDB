@@ -63,7 +63,7 @@ func ReplaceLines(r Replace) []string {
 		"This BasaltDB install is too old to update.",
 		set,
 		fmt.Sprintf("BasaltDB %s needs guard version %d or later.", r.This, r.Floor),
-		"Setting up removes the old install first: its agents' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
+		"Setting up removes the old install first: its database accesses' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
 	}
 }
 

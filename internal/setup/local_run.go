@@ -395,7 +395,7 @@ func (s *LocalService) run(ctx context.Context, req Request) (RunAnswer, error) 
 			}
 			lines = []string{demoReadyLine(leads, notes)}
 		} else {
-			lines = []string{fmt.Sprintf("agent %s ready: %d tables it can change, %d it can read", req.Agent, len(p.write), len(p.read))}
+			lines = []string{fmt.Sprintf("database access %s ready: %d tables it can change, %d it can read", req.Agent, len(p.write), len(p.read))}
 			if p.labeled > 0 {
 				lines = append(lines, fmt.Sprintf("%d columns labeled", p.labeled))
 			}
@@ -464,7 +464,7 @@ func (s *LocalService) files(agent string) engineFiles {
 
 func (f engineFiles) writeCredential(dsn string) error {
 	if err := f.fs.WriteFile(f.credential, []byte(dsn+"\n")); err != nil {
-		return refuse(CodeSetupFailed, "This engine could not write the agent's credential; nothing changed.")
+		return refuse(CodeSetupFailed, "This engine could not write the access's credential; nothing changed.")
 	}
 	return nil
 }
@@ -606,7 +606,7 @@ func (s *LocalService) grantsNotRevoked(err error, role string) *RefusalError {
 	if len(tables) > maxLeftTables {
 		tables = strings.ToValidUTF8(tables[:maxLeftTables], "") + "…"
 	}
-	return refuse(CodeGrantsNotRevoked, fmt.Sprintf("The agent role %s still has access to tables or sequences that were not picked (%s), from an earlier setup run, and this admin cannot revoke it: another role made those grants. "+
+	return refuse(CodeGrantsNotRevoked, fmt.Sprintf("The database access role %s still has access to tables or sequences that were not picked (%s), from an earlier setup run, and this admin cannot revoke it: another role made those grants. "+
 		"That role, or the owner of the table or sequence, must revoke them (REVOKE ALL ON <table or sequence> FROM %s); then run the setup again on this page. Nothing changed.", role, tables, role))
 }
 

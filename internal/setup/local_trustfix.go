@@ -38,11 +38,11 @@ type agentHost struct {
 func (s *LocalService) hostOf(a config.Agent) (agentHost, error) {
 	dsn, err := s.be.ReadCredential(a.Store.CredentialFile)
 	if err != nil {
-		return agentHost{}, refuse(CodeSetupFailed, "This engine cannot read the agent's credential, so it cannot tell which database is the agent's. Nothing changed.")
+		return agentHost{}, refuse(CodeSetupFailed, "This engine cannot read the access's credential, so it cannot tell which database is the access's. Nothing changed.")
 	}
 	pc, err := s.be.ParseTarget(dsn)
 	if err != nil {
-		return agentHost{}, refuse(CodeSetupFailed, "This engine cannot read the agent's credential, so it cannot tell which database is the agent's. Nothing changed.")
+		return agentHost{}, refuse(CodeSetupFailed, "This engine cannot read the access's credential, so it cannot tell which database is the access's. Nothing changed.")
 	}
 	h := agentHost{host: trustprofile.NormalizeHost(pc.Host), port: pc.Port, database: pc.Database}
 	if p := s.opts.Profiles().For(h.host); p != nil && p.Name == trustprofile.PinName(h.host) {
@@ -139,7 +139,7 @@ func (s *LocalService) readTrust(ctx context.Context, j agentJob) (trustCase, er
 		return trustCase{agentHost: h, unchecked: &uc}, nil
 	}
 	if host, port, ok := hostPort(j.req.DatabaseURL); !ok || host != h.host || port != h.port {
-		return trustCase{}, refuse(CodeTargetMismatch, "The admin connection string names another host than the agent's credential, so its certificate cannot be checked here. Use the host the agent connects to; nothing changed.")
+		return trustCase{}, refuse(CodeTargetMismatch, "The admin connection string names another host than the access's credential, so its certificate cannot be checked here. Use the host the agent connects to; nothing changed.")
 	}
 	chain, err := s.opts.Probe(ctx, h.host, h.port)
 	if err != nil || len(chain) == 0 {

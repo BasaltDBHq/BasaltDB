@@ -300,7 +300,7 @@ func widenRefused() error {
 	return &guidance.PageError{ToolError: &toolresult.ToolError{
 		Code:    guidance.CodeRevertInvalid,
 		Message: "the scope change was refused: it needs the person's passkey proof, or the page that proved one; nothing changed",
-		PersonMessage: "This scope change was refused, and nothing changed. To include other agents' changes, choose them " +
+		PersonMessage: "This scope change was refused, and nothing changed. To include other database accesses' changes, choose them " +
 			"again on this page and confirm with your passkey.",
 	}}
 }
@@ -314,7 +314,7 @@ func rescopeTimeout(limit time.Duration) error {
 		Code: guidance.CodeQueryTimeout, Reason: guidance.ReasonTimeLimit,
 		Message: fmt.Sprintf("the scope change took longer than %d seconds and was stopped; nothing changed", seconds),
 		PersonMessage: fmt.Sprintf("Changing the scope took longer than %d seconds and was stopped. Nothing changed. "+
-			"Choose fewer agents, runs or resources, or try again.", seconds),
+			"Choose fewer database accesses, runs or resources, or try again.", seconds),
 	}}
 }
 
@@ -325,8 +325,8 @@ func widenAgain(nonce []byte) error {
 	return &guidance.PageError{RescopeNonce: nonce, ToolError: &toolresult.ToolError{
 		Code:    guidance.CodeRevertInvalid,
 		Message: "the engine restarted since the person widened this revert, and holds its lines in memory only",
-		PersonMessage: "The scope you chose on this page is no longer held by the engine (it restarted). Include other " +
-			"agents' changes again to see the lines, or ask the agent for a new link to its own proposal.",
+		PersonMessage: "The scope you chose on this page is no longer held by the engine (it restarted). Include other database " +
+			"accesses' changes again to see the lines, or ask the agent for a new link to its own proposal.",
 	}}
 }
 

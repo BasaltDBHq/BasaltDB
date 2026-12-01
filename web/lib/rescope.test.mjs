@@ -64,7 +64,7 @@ test("the widen select is every agent, run and table of the task", () => {
   assert.deepEqual(widenSelect(b), { scope: "TASK", scopeId: b.select.scopeId, agents: null, runs: null, resources: null });
 });
 
-test("Include other agents' changes is offered only for a task, from the engine, before a widen", async () => {
+test("Include other database accesses' changes is offered only for a task, from the engine, before a widen", async () => {
   const { req } = await taskRequest();
   const relay = { id: ID, secret: "s" };
   assert.equal(canWiden(req, relay, null), true);

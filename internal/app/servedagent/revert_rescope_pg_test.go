@@ -417,7 +417,7 @@ func TestResetGivesTheRotatedLinkLinkReset(t *testing.T) {
 	require.Equal(t, "NOT_FOUND", perr.Code)
 	require.Equal(t, "LINK_RESET", perr.Reason)
 	require.Equal(t, "The agent reset this revert to its own work. Ask it for the new link, and widen again if you "+
-		"still want to include other agents.", perr.PersonMessage)
+		"still want to include other database accesses.", perr.PersonMessage)
 	require.Len(t, perr.NextSteps, 1)
 	require.Equal(t, toolresult.ActorPerson, perr.NextSteps[0].Actor)
 	require.Equal(t, http.StatusNotFound, e.p.post(scopePath(id), pageOrigin, personSecret,
@@ -457,7 +457,7 @@ func TestScopeTokenIsLostOnRestart(t *testing.T) {
 	var perr pageError
 	require.Equal(t, http.StatusConflict, e.p.get(revertPath(id), personSecret, &perr), "the lines were in memory only")
 	require.Equal(t, "REVERT_INVALID", perr.Code)
-	require.Contains(t, perr.PersonMessage, "Include other agents' changes again")
+	require.Contains(t, perr.PersonMessage, "Include other database accesses' changes again")
 	helperOnly := scopeBody(t, revertsvc.ScopeRequest{Select: revert.Select{Scope: revert.ScopeTask, ScopeID: e.task, Agents: []string{e.helper.Name}}})
 	require.Equal(t, http.StatusConflict, e.p.post(scopePath(id), pageOrigin, personSecret, helperOnly, &perr), "no token, no narrow")
 	require.Equal(t, http.StatusConflict, e.p.post(scopePath(id), pageOrigin, personSecret, scopeBody(t, revertsvc.ScopeRequest{Select: e.own()}), &perr),
@@ -598,6 +598,6 @@ func TestScopeRouteTimeLimit(t *testing.T) {
 	require.Equal(t, "QUERY_TIMEOUT", perr.Code)
 	require.Equal(t, "TIME_LIMIT", perr.Reason)
 	require.Equal(t, "Changing the scope took longer than 100 seconds and was stopped. Nothing changed. "+
-		"Choose fewer agents, runs or resources, or try again.", perr.PersonMessage)
+		"Choose fewer database accesses, runs or resources, or try again.", perr.PersonMessage)
 	require.Equal(t, 100*time.Second, guardmodel.MCPPrepareTimeout)
 }

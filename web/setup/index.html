@@ -22,9 +22,9 @@
   <link rel="modulepreload" href="../lib/relay.js" integrity="sha384-oDaJA/d2qGOdBC6Lm6dHkQFE3WBholBzb2p2aeM4iAdQ/3cfHFtiKvSy+9pmTD/i">
   <link rel="modulepreload" href="../lib/repair.js" integrity="sha384-HkJl9aDNug2+VopgohfSBPxXO+/AOQLiGndqOl2w/dv8zQ3JJzzjif2AyVXG19tI">
   <link rel="modulepreload" href="../lib/requestfile.js" integrity="sha384-xiJ/EJcVadxBsme/5iGzfgTEkh7Z8n3zEK7cAKo2UVGeU6MXwWS+7s1XVP6Cbarn">
-  <link rel="modulepreload" href="../lib/scope.js" integrity="sha384-p6vkHEc71VcwfVRBo8QA9PIZ0Vfi/kGJ/txhor5XxRvZ/WgGSJioTA2bDMRWOtDb">
+  <link rel="modulepreload" href="../lib/scope.js" integrity="sha384-1kT1XOUjrzGXpysrmDKcCXoCWsWrcavn3T8SgAPLSoC7WLbf+Er7zzprfqz8uhNb">
   <link rel="modulepreload" href="../lib/transport.js" integrity="sha384-fmaF1B7m6aioKcEJxQqfEJUIzbf/1AkZfuiiV/jhdK47t9PoulK6uwbz6ho2AYws">
-  <script type="module" src="../lib/setup.js" integrity="sha384-Em+aztSlwO141CPqZvs+TyQBumKK5OenXAOlALi74lhqQxJIxX4q1KW3Bp8H2OXn"></script>
+  <script type="module" src="../lib/setup.js" integrity="sha384-QHHSfu1Z0inL4upaSKTYGgOYYULKGRSiBixDVCyY3kWd/5BeDsAVARco6WbFpDJE"></script>
   <!-- sri:end -->
 </head>
 <body>
@@ -80,7 +80,7 @@
         <p><label for="confirm-replace">This first removes the old BasaltDB install from this database, and its ledger is deleted for good. To confirm, type the database name <strong id="replace-name"></strong>:</label></p>
         <input id="confirm-replace" class="text" type="text" autocomplete="off" autocapitalize="off" spellcheck="false">
       </div>
-      <p id="remove-note" hidden>This removes BasaltDB from this database, and its ledger is deleted for good. When no other agent uses this computer's engine, it removes the engine from this computer too. The admin connection string you typed is the confirmation.</p>
+      <p id="remove-note" hidden>This removes BasaltDB from this database, and its ledger is deleted for good. When no other database access uses this computer's engine, it removes the engine from this computer too. The admin connection string you typed is the confirmation.</p>
       <div class="buttons"><button id="run" type="button">Set up</button></div>
       <p id="run-passkey-note" class="muted" hidden>Your fingerprint, face or device password never leaves this device; BasaltDB only receives a signature.</p>
     </section>
@@ -170,7 +170,7 @@
     <section id="s-labels" class="screen" hidden>
       <h1>Mark personal data</h1>
       <p class="strip warn">Saved now, enforced when PII protection ships.</p>
-      <p class="muted">Labels apply to every agent on this database. A suggestion is only marked; nothing is labeled until you pick it.</p>
+      <p class="muted">Labels apply to every database access on this database. A suggestion is only marked; nothing is labeled until you pick it.</p>
       <div id="label-tables" class="label-tables"></div>
       <p id="unlabeled-warn" class="strip warn"></p>
       <p id="labels-error" class="strip bad" role="alert" hidden></p>

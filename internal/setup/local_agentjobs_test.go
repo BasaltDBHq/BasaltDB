@@ -284,7 +284,7 @@ func TestRemoveDropsBasaltAndForgetsTheAgent(t *testing.T) {
 	_, err = os.Stat(f.config)
 	require.ErrorIs(t, err, os.ErrNotExist, "the engine's last agent is gone, and so is its config")
 	_, err = os.Stat(cred)
-	require.ErrorIs(t, err, os.ErrNotExist, "the agent's credential is deleted")
+	require.ErrorIs(t, err, os.ErrNotExist, "the access's credential is deleted")
 
 	// The engine that ran with that config answers every request but an
 	// INSTALL, the empty one basalt init sends included, that BasaltDB is
@@ -401,7 +401,7 @@ func TestRemoveRefusesTheAdminStringOfAnotherRealDatabase(t *testing.T) {
 	_, err := svc.Run(context.Background(), req)
 	refusal(t, err, setup.CodeTargetMismatch)
 	require.True(t, exists(t, other, "keep_me"), "the other database is as it was")
-	require.True(t, exists(t, f.db, "basalt_meta"), "and so is the agent's")
+	require.True(t, exists(t, f.db, "basalt_meta"), "and so is the access's")
 	_, err = os.Stat(f.config)
 	require.NoError(t, err)
 }

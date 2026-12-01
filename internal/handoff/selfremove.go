@@ -133,7 +133,7 @@ func (r *SelfRemove) Run(ctx context.Context) {
 func (r *SelfRemove) pending() (config.Removal, bool) {
 	rm, ok, err := r.o.Pending()
 	if err != nil {
-		r.o.Log.Warn("read the agent's pending removal in engine.json", "err", err)
+		r.o.Log.Warn("read the access's pending removal in engine.json", "err", err)
 		return config.Removal{}, false
 	}
 	if !ok {
@@ -177,20 +177,20 @@ func (r *SelfRemove) Step(ctx context.Context) bool {
 	case !got.Removed():
 		return true // only a REMOVED hold counts
 	case got.Address.Canonical() != r.o.Credential.Canonical():
-		r.o.Log.Warn("the connect service holds a removal of another database than the agent's credential names; nothing is removed", "setupId", id)
+		r.o.Log.Warn("the connect service holds a removal of another database than the access's credential names; nothing is removed", "setupId", id)
 		return true
 	}
 	// The database decides, not the service: the agent's role must be gone.
 	err = r.o.Login(ctx)
 	switch {
 	case err == nil:
-		r.o.Log.Warn("the connect service says BasaltDB was removed, but the agent's role still logs in; nothing is removed", "setupId", id)
+		r.o.Log.Warn("the connect service says BasaltDB was removed, but the access's role still logs in; nothing is removed", "setupId", id)
 		return true
 	case !errors.Is(err, ErrLoginRefused):
-		r.o.Log.Warn("check that the agent's role is gone before removing BasaltDB from this machine", "setupId", id, "err", err)
+		r.o.Log.Warn("check that the access's role is gone before removing BasaltDB from this machine", "setupId", id, "err", err)
 		return true
 	}
-	r.o.Log.Info("BasaltDB was removed from the agent's database on the connect page; the engine removes itself from this machine", "setupId", id)
+	r.o.Log.Info("BasaltDB was removed from the access's database on the connect page; the engine removes itself from this machine", "setupId", id)
 	c, ok := r.o.Collector.(RemovedReporter)
 	report := func(context.Context, string, string) error { return nil }
 	if ok {

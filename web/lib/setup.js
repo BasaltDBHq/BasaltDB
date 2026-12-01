@@ -49,14 +49,14 @@ export const JOB_TEXT = {
     intro: (agent) => `Your agent ${agent} asked to connect to a database. This page sets it up on this computer.`,
     hint: "Used once, on this computer, to set up the database."+KEPT,
     run: "Set up",
-    done: (agent) => `The agent ${agent} is set up. Tell it to go on; it connects with:`,
+    done: (agent) => `The database access ${agent} is set up. Tell your agent to go on; it connects with:`,
   },
   UPDATE: {
     title: "Update BasaltDB's guard",
     intro: (agent) => `Your agent ${agent} found that the guard in its database is older than BasaltDB on this computer. This page adds the guard's missing migrations, and nothing else.`,
     hint: "Used once, on this computer, to update the guard in the database."+KEPT,
     run: "Update the guard",
-    done: (agent) => `The guard is updated. Tell the agent ${agent} to go on; it needs no restart.`,
+    done: (agent) => `The guard is updated. Tell your agent to go on; the database access ${agent} needs no restart.`,
   },
   CHANGE: {
     title: "Change BasaltDB on this computer",
@@ -67,7 +67,7 @@ export const JOB_TEXT = {
   },
   REMOVE: {
     title: "Remove BasaltDB",
-    intro: (agent) => `This page removes BasaltDB from the database of your agent ${agent}: the guard, the ledger of every action and the agents' roles. Nothing can undo it.`,
+    intro: (agent) => `This page removes BasaltDB from the database of your database access ${agent}: the guard, the ledger of every action and the database accesses' roles. Nothing can undo it.`,
     hint: "Used once, on this computer, to remove BasaltDB from the database."+KEPT,
     run: "Remove BasaltDB",
     done: (agent) => `BasaltDB is removed from the database, and this computer's engine no longer serves ${agent}.`,
@@ -108,7 +108,7 @@ export function parseSetupLink(hash) {
     throw new CodeError("This setup link is damaged. Ask the agent for a new one.");
   }
   if (!JOBS.includes(job.job)) throw new CodeError("This setup link names a job this page does not run.");
-  if (typeof job.agent !== "string" || !AGENT_NAME.test(job.agent)) throw new CodeError("This setup link names an agent whose name cannot be used.");
+  if (typeof job.agent !== "string" || !AGENT_NAME.test(job.agent)) throw new CodeError("This setup link names a database access whose name cannot be used.");
   if (typeof job.osUser !== "string" || !OS_USER.test(job.osUser)) throw new CodeError("This setup link names an OS user that cannot be used.");
   if (job.demo === undefined) job.demo = false;
   if (typeof job.demo !== "boolean") throw new CodeError("This setup link is damaged. Ask the agent for a new one.");
@@ -166,10 +166,10 @@ export const REMOVAL_TEXT = {
   removing: "Removing from this computer…",
   removed: "✓ Removed from this computer",
   stuck: "This computer: the engine is still running. Ask your agent to run basalt init --remove: your computer asks for your password once and removes the rest.",
-  kept: "This computer: the engine stays, serving your other agents.",
-  notAsked: "This computer: the engine stays, serving no agent (the warning below says why).",
+  kept: "This computer: the engine stays, serving your other database accesses.",
+  notAsked: "This computer: the engine stays, serving no database access (the warning below says why).",
   agent: "Agent connection: your agent drops it the next time you talk to it.",
-  agentKept: "Agent connection: this agent's calls to that database now fail; your other agents go on.",
+  agentKept: "Agent connection: your agent's calls through this database access now fail; your other database accesses go on.",
   done: (db) => (db ? `From the database ${db} and from this computer. You can close this tab.` : "From the database and from this computer. You can close this tab."),
 };
 
@@ -232,7 +232,7 @@ export function replaceLines(r) {
   return [
     r.release !== "" ? `It was set up by BasaltDB ${r.release} (guard version ${r.guardVersion}).` : `It has guard version ${r.guardVersion}.`,
     `BasaltDB ${r.this} needs guard version ${r.floor} or later.`,
-    "Setting up removes the old install first: its agents' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
+    "Setting up removes the old install first: its database accesses' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
   ];
 }
 
@@ -1799,7 +1799,7 @@ export function startUpdate(link, env) {
       }
     },
     REPAIR: async () => {
-      checking("Checking the agent's login");
+      checking("Checking the access's login");
       try {
         const a = await fix.check("REPAIR");
         showConfirm("Set a new password for your agent", a, "Fix", async () => {

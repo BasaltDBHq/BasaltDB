@@ -102,7 +102,7 @@ type DatabaseNotConfirmedError struct {
 }
 
 func (e *DatabaseNotConfirmedError) Error() string {
-	return "the agent's database waits for the person's confirmation; no tool but status and confirm_database works until then"
+	return "the access's database waits for the person's confirmation; no tool but status and confirm_database works until then"
 }
 
 // GuardBelowFloorError refuses a tool while the guard is below the build's

@@ -141,7 +141,7 @@ func (s ServiceInstaller) Install(ctx context.Context, in ServiceInstall, stdin 
 func (s ServiceInstaller) AgentSpec(stdin io.Reader, spec servicespec.Spec, a AgentInstall, credStdin, dryRun bool) (servicespec.Spec, error) {
 	switch {
 	case !config.ValidAgentName(a.Name):
-		return spec, fmt.Errorf("agent name %q is not valid", a.Name)
+		return spec, fmt.Errorf("database access name %q is not valid", a.Name)
 	case a.OSUser == "":
 		return spec, errors.New("--agent needs --os-user")
 	case !credStdin && !a.KeepCredential:
@@ -200,7 +200,7 @@ func (s ServiceInstaller) KeptCredentialSpec(spec servicespec.Spec, a AgentInsta
 		return s.agentServiceSpec(spec.GOOS, spec.Binary, spec.ConfigPath, spec.User, a, dryRun)
 	}
 	if err != nil && !dryRun {
-		return spec, fmt.Errorf("the agent's role keeps its password but its credential file %s is not usable (%w); run basalt init --rotate-password", cred, err)
+		return spec, fmt.Errorf("the access's role keeps its password but its credential file %s is not usable (%w); run basalt init --rotate-password", cred, err)
 	}
 	a.DSN, a.KeepCredential = raw, false
 	return s.agentServiceSpec(spec.GOOS, spec.Binary, spec.ConfigPath, spec.User, a, dryRun)

@@ -166,7 +166,7 @@ func (s *LocalService) checkLabels(ctx context.Context, conn Conn, tx Tx, j agen
 	}
 	s.suggest(ctx, conn, listed, infos)
 	out := fixAnswer(database, []string{
-		fmt.Sprintf("This labels the columns of the database %s that have no label yet. Labels apply to every agent on this database.", database),
+		fmt.Sprintf("This labels the columns of the database %s that have no label yet. Labels apply to every database access on this database.", database),
 	}, fmt.Sprintf("-- column labels: the ones you set, written to basalt_meta.pii_columns (%d columns listed)\n", len(infos)))
 	out.Columns, out.ColumnsMore = infos, more
 	return out, nil

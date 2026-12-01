@@ -71,7 +71,7 @@ func certRun(t *testing.T, cfg string, server caServer) (setup.RemoteInitResult,
 	var stdout, stderr bytes.Buffer
 	c := noDB(t).io(&stdout, &stderr)
 	c.AgentLogin = func(context.Context, string) (cli.AgentConn, error) {
-		return nil, fmt.Errorf("cannot reach the database to check the agent's role (nothing changed): connect: %w", x509.UnknownAuthorityError{})
+		return nil, fmt.Errorf("cannot reach the database to check the access's role (nothing changed): connect: %w", x509.UnknownAuthorityError{})
 	}
 	c.FetchChain = server.fetch
 	res, err := setupcli.InitRemote(c, setupHost{}, takePathFlags(c, runInit, []string{"--remote", "--config", cfg, "--agent", "bot"}))

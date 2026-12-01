@@ -221,7 +221,7 @@ func TestRequestRevertOfOwnTask(t *testing.T) {
 	requireResultSteps(t, body, "REQUESTED")
 	msg := str(t, body["personMessage"])
 	require.True(t, strings.HasPrefix(msg, "Revert of task "+taskID+": 1 rows to restore"), msg)
-	require.Contains(t, msg, "\nYou can include other agents' changes in this task on the signing page.\n", msg)
+	require.Contains(t, msg, "\nYou can include other database accesses' changes in this task on the signing page.\n", msg)
 	mcptest.Require(t, msg, mcptest.LinksOf(t, body))
 
 	link := str(t, body["revertUrl"])
@@ -234,7 +234,7 @@ func TestRequestRevertOfOwnTask(t *testing.T) {
 
 // An own task with nothing of the agent's to undo is NOTHING_TO_REVERT
 // (RS-6), and the message names the command that opens the page, where the
-// person can widen to other agents' changes.
+// person can widen to other database accesses' changes.
 func TestRequestRevertOfOwnTaskWithNothingToRevert(t *testing.T) {
 	t.Parallel()
 	env := agentHarness(t)

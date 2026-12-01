@@ -256,9 +256,9 @@ func policies(blind []guardmodel.BlindTable, answers []Answer) ([]guardmodel.Bli
 func realSummary(j job, database string, write, read []string, passkeyNeeded, keep bool) []string {
 	lines := []string{fmt.Sprintf("This sets up BasaltDB in the database %s.", database)}
 	if keep {
-		lines = append(lines, fmt.Sprintf("The agent %s (role %s) is already in the database, and this engine holds its password: this finishes its setup, which stopped before the engine wrote its config. Its password stays.", j.req.Agent, j.role))
+		lines = append(lines, fmt.Sprintf("The database access %s (role %s) is already in the database, and this engine holds its password: this finishes its setup, which stopped before the engine wrote its config. Its password stays.", j.req.Agent, j.role))
 	} else {
-		lines = append(lines, fmt.Sprintf("It creates the agent %s (role %s), which runs as the OS user %s. Its password is made by this engine and kept on this computer only.", j.req.Agent, j.role, j.req.OSUser))
+		lines = append(lines, fmt.Sprintf("It creates the database access %s (role %s), which runs as the OS user %s. Its password is made by this engine and kept on this computer only.", j.req.Agent, j.role, j.req.OSUser))
 	}
 	if len(write) > 0 {
 		lines = append(lines, "The agent can read and change "+strings.Join(write, ", ")+".")

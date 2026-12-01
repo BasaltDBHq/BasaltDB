@@ -233,7 +233,7 @@ test("revert: Sign, Reject, Include others and Show values show their working la
   assert.equal($("reject-cancel").disabled, false);
   assert.match($("reject-status").textContent, /this was already used/);
 
-  $("widen").textContent = "Include other agents' changes";
+  $("widen").textContent = "Include other database accesses' changes";
   const widening = includeOthers(state);
   assert.ok(isBusy($("widen")));
   assert.equal($("widen").textContent, "Waiting for your passkey…");

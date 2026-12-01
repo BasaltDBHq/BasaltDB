@@ -505,7 +505,7 @@ func (rc *Service) nothingToRevertError(ctx context.Context, tool string, scope 
 		// The agent's own lines are empty, but other agents' may not be
 		// (RS-6): the person widens to them on the signing page of a revert
 		// another agent in the task requests.
-		te.PersonMessage += " To revert other agents' changes in this task, ask an agent that changed rows in it to request " +
+		te.PersonMessage += " To revert other database accesses' changes in this task, ask an agent that changed rows in it to request " +
 			"the revert: you can include the others' changes on its signing page."
 	}
 	steps, err := b.Build()

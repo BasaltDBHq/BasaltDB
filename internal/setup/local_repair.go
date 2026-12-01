@@ -28,7 +28,7 @@ func (s *LocalService) repairable(ctx context.Context, j agentJob) (string, erro
 		return "", refuse(CodeSetupFailed, "The agent's credential on this computer is not one this engine wrote. Nothing changed.")
 	}
 	if err != nil {
-		return "", refuse(CodeSetupFailed, "This engine cannot read the agent's credential, so it cannot tell which database is the agent's. Nothing changed.")
+		return "", refuse(CodeSetupFailed, "This engine cannot read the access's credential, so it cannot tell which database is the access's. Nothing changed.")
 	}
 	conn, err := s.opts.Dial(ctx, dsn)
 	switch {
@@ -40,9 +40,9 @@ func (s *LocalService) repairable(ctx context.Context, j agentJob) (string, erro
 	case loginRefused(err):
 		// The database refuses the credential: the fix applies.
 	case s.be.CertificateNotVerified(err):
-		return "", refuse(CodeCertificateNotVerified, "The database's TLS certificate could not be verified, so the agent's login was not tried. Check the certificate first; nothing changed.")
+		return "", refuse(CodeCertificateNotVerified, "The database's TLS certificate could not be verified, so the access's login was not tried. Check the certificate first; nothing changed.")
 	default:
-		return "", timeLimit(ctx, refuse(CodeDatabaseUnreachable, "The database could not be reached with the agent's credential, so its login was not tried. Nothing changed."))
+		return "", timeLimit(ctx, refuse(CodeDatabaseUnreachable, "The database could not be reached with the access's credential, so its login was not tried. Nothing changed."))
 	}
 	return dsn, nil
 }
@@ -104,7 +104,7 @@ func (s *LocalService) runRepair(ctx context.Context, j agentJob) (RunAnswer, er
 	var old []byte
 	if !j.missing {
 		if old, err = s.be.ReadFile(credFile); err != nil {
-			return RunAnswer{}, refuse(CodeSetupFailed, "This engine cannot read the agent's credential, so it cannot tell which database is the agent's. Nothing changed.")
+			return RunAnswer{}, refuse(CodeSetupFailed, "This engine cannot read the access's credential, so it cannot tell which database is the access's. Nothing changed.")
 		}
 	}
 	conn, err := s.connect(ctx, j.req.DatabaseURL)
@@ -123,11 +123,11 @@ func (s *LocalService) runRepair(ctx context.Context, j agentJob) (RunAnswer, er
 			return err
 		}
 		if err := ApplyInitTx(ctx, s.be, tx.Port(), script); err != nil {
-			return refuse(CodeSetupFailed, fmt.Sprintf("The role %s is not a plain agent role this admin can repair (elevated attributes, other memberships, owned objects or settings it cannot reset). Nothing changed.", j.role))
+			return refuse(CodeSetupFailed, fmt.Sprintf("The role %s is not a plain database access role this admin can repair (elevated attributes, other memberships, owned objects or settings it cannot reset). Nothing changed.", j.role))
 		}
 		wrote = true
 		if err := s.be.WriteFile(credFile, []byte(next+"\n")); err != nil {
-			return refuse(CodeSetupFailed, "This engine could not write the agent's credential; nothing changed.")
+			return refuse(CodeSetupFailed, "This engine could not write the access's credential; nothing changed.")
 		}
 		return nil
 	})

@@ -515,7 +515,7 @@ func RelayDatabaseMessage(dialed string) string {
 // message.
 func RelayDatabaseSteps(b *guidance.Steps, dialed string) string {
 	b.AskPerson("Tell the person the database relay cannot reach their database: the likely ban and when it clears, or to check the database is up.")
-	b.EndTurn("End your turn: the agent's database works again once the ban is lifted or clears, or the database is back.")
+	b.EndTurn("End your turn: the access's database works again once the ban is lifted or clears, or the database is back.")
 	return "The agent's connection goes through BasaltVault's database relay, and the relay cannot reach your database" + atAddress(dialed) + ". " +
 		"Its host may have banned the relay's address after wrong passwords: the ban clears in 30 minutes, or lift it now in the database's network or security settings. " +
 		"If there is no ban, check that the database is up."
@@ -552,7 +552,7 @@ func relayPlanSteps(b *guidance.Steps) string {
 
 func relayByteSteps(b *guidance.Steps, daily int64, reset time.Time) string {
 	b.AskPerson("Tell the person the database relay's daily data cap is reached and when it resets.")
-	b.EndTurn("End your turn: the agent's database works again after the reset.")
+	b.EndTurn("End your turn: the access's database works again after the reset.")
 	return "The agent used the database relay's daily cap of " + byteSize(daily) + ", so its database connection waits until " +
 		reset.Format("15:04 MST") + " (" + reset.Format(time.RFC3339) + ")."
 }

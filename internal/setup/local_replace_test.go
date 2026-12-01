@@ -58,7 +58,7 @@ func TestAnInstallReplacesAGuardBelowTheFloor(t *testing.T) {
 		"This BasaltDB install is too old to update.",
 		"It has guard version 1.",
 		fmt.Sprintf("BasaltDB %s needs guard version 2 or later.", setup.ThisRelease()),
-		"Setting up removes the old install first: its agents' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
+		"Setting up removes the old install first: its database accesses' history and undo, their held approvals and the passkeys go with it. Your tables and rows stay.",
 	}}, checked.Replace)
 	require.True(t, checked.PasskeyNeeded, "the old install's passkeys go with it")
 	require.Contains(t, checked.SQL, "DROP SCHEMA IF EXISTS basalt_meta CASCADE;\n")

@@ -23,10 +23,10 @@ func (s statusDeps) addUnreachable(ctx context.Context, ps *guidance.Problems, e
 	te := s.errs.ToolError(err)
 	switch te.Reason {
 	case guidance.ReasonCredentialRejected:
-		ps.Add(problemCredentialRejected, "the database refuses the agent's credential",
+		ps.Add(problemCredentialRejected, "the database refuses the access's credential",
 			func(b *guidance.Steps) string { return guidance.FixSteps(b, s.cmds, guidance.ReasonCredentialRejected) })
 	case guidance.ReasonTooManyConnections:
-		ps.Add(problemTooManyConnections, "the agent's role has used all the database connections it is allowed",
+		ps.Add(problemTooManyConnections, "the access's role has used all the database connections it is allowed",
 			func(b *guidance.Steps) string {
 				b.AskPerson(guidance.TooManyConnectionsAsk)
 				return guidance.TooManyConnectionsMessage(s.cmds)

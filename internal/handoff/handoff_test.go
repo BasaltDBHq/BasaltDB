@@ -438,7 +438,7 @@ func TestStepCollectsChecksAndProbes(t *testing.T) {
 	st = h.p.State()
 	require.Equal(t, PhaseConfirm, st.Phase)
 	require.Equal(t, &db, st.Database)
-	require.Equal(t, []string{fixtureRole, fixtureRole}, h.prober.users, "the probe logs in as the agent's role, and a refused address is never probed")
+	require.Equal(t, []string{fixtureRole, fixtureRole}, h.prober.users, "the probe logs in as the access's role, and a refused address is never probed")
 
 	// Once the probe passed, nothing collects: the database the person is
 	// asked about cannot change under the question.

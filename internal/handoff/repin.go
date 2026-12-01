@@ -122,13 +122,13 @@ func (r *Repin) Step(ctx context.Context) bool {
 		return true // only a SET_UP hold with a trusted certificate counts
 	case got.Address.Canonical() != r.o.Credential.Canonical():
 		// Only the credential's own database: anything else pins nothing.
-		r.o.Log.Warn("the connect service holds another database than the agent's credential names; nothing is pinned", "setupId", r.o.Setup.SetupID)
+		r.o.Log.Warn("the connect service holds another database than the access's credential names; nothing is pinned", "setupId", r.o.Setup.SetupID)
 		return true
 	}
 	addr := r.o.Credential
 	ip, err := r.o.Prober.Resolve(ctx, addr)
 	if err != nil {
-		r.o.Log.Warn("resolve the agent's database to read its certificate", "setupId", r.o.Setup.SetupID, "err", err)
+		r.o.Log.Warn("resolve the access's database to read its certificate", "setupId", r.o.Setup.SetupID, "err", err)
 		return true
 	}
 	pin, err := r.o.Prober.Repin(ctx, addr, ip, got.TrustRoot)
@@ -167,7 +167,7 @@ func (r *Repin) mismatch(err error) {
 func (r *Repin) stillPending() bool {
 	now, ok, err := r.o.Files.PendingSetup()
 	if err != nil {
-		r.o.Log.Warn("read the agent's pending setup in engine.json", "err", err)
+		r.o.Log.Warn("read the access's pending setup in engine.json", "err", err)
 		return true
 	}
 	return ok && now.SetupID == r.o.Setup.SetupID && now.CertificateChanged

@@ -121,7 +121,7 @@ func (s *LocalService) verifiedCredential(ctx context.Context, j agentJob, uc un
 		}
 		return "", refuse(CodeCertificateNotVerified, fmt.Sprintf("This database's certificate didn't match %s's, so nothing was sent. The agent keeps sslmode=%s; nothing changed.", who, uc.mode))
 	case loginRefused(err):
-		return "", refuse(CodeLoginFailed, "The database refused the agent's login with the certificate check on. Nothing changed.")
+		return "", refuse(CodeLoginFailed, "The database refused the access's login with the certificate check on. Nothing changed.")
 	default:
 		return "", timeLimit(ctx, refuse(CodeDatabaseUnreachable, "The database could not be reached with the certificate check on. Nothing changed."))
 	}
@@ -166,7 +166,7 @@ func (s *LocalService) runUnchecked(ctx context.Context, j agentJob, uc unchecke
 		return RunAnswer{}, err
 	}
 	if err := s.be.WriteFile(j.agent.Store.CredentialFile, []byte(next+"\n")); err != nil {
-		return RunAnswer{}, refuse(CodeSetupFailed, "This engine could not write the agent's credential; nothing changed.")
+		return RunAnswer{}, refuse(CodeSetupFailed, "This engine could not write the access's credential; nothing changed.")
 	}
 	s.opts.Reload()
 	return RunAnswer{

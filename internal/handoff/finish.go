@@ -272,7 +272,7 @@ func (f *Finisher) Finish(_ context.Context, id string, promote bool) error {
 	if err != nil {
 		return fmt.Errorf("clear the setup from %s: %w", f.ConfigPath, err)
 	}
-	f.Log.Info("the agent's setup is recorded; serving it", "setupId", id, "clearedFromConfig", cleared, "promotedCredential", promote)
+	f.Log.Info("the database access's setup is recorded; serving it", "setupId", id, "clearedFromConfig", cleared, "promotedCredential", promote)
 	return nil
 }
 

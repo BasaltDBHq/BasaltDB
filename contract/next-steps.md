@@ -87,7 +87,7 @@ Served (owner decisions AE-1 to AE-14), except the parts marked planned. Every e
 | `NOTHING_TO_REVERT` | `READS_ONLY` | — | A `STOP`; +pm |
 | `NOTHING_TO_REVERT` | `ALL_CHANGED_BY_PEOPLE` | — | A `STOP`; +pm |
 | `NOTHING_TO_REVERT` | `ALREADY_REVERTED` | — | A `ASK_PERSON` (undo that revert?), A `REVISE_CALL` (`request_revert` with the revert's `changeId`); +pm |
-| `NOTHING_TO_REVERT` | `READS_ONLY` | — | Task scope: A `STOP`; +pm (other agents' changes in the task can be included on the signing page of a revert an agent that changed rows there requests) |
+| `NOTHING_TO_REVERT` | `READS_ONLY` | — | Task scope: A `STOP`; +pm (other database accesses' changes in the task can be included on the signing page of a revert an agent that changed rows there requests) |
 | `NOTHING_TO_REVERT` | `ALL_CHANGED_BY_PEOPLE` | — | Task scope: A `STOP`; +pm (as for `READS_ONLY`) |
 | `NOTHING_TO_REVERT` | `ALREADY_REVERTED` | — | Task scope: A `ASK_PERSON`, A `REVISE_CALL`; +pm (as for `READS_ONLY`) |
 | `PERMISSION_DENIED` | — | — | A `STOP`, A `ASK_PERSON` (whether to add the table), P `TELL_AGENT` (to add it), A `END_TURN`, A `RUN_COMMAND` (when the person told it to: `basalt init`, whose page grants the table); +pm. When the refusal is row-level security (`42501`, "new row violates row-level security policy", in its insert, update and delete forms) the steps are the same and the question is the row-level security one: the message says row-level security blocks the agent on that resource, and `basalt init`'s page is where the person answers it |
@@ -96,8 +96,8 @@ Served (owner decisions AE-1 to AE-14), except the parts marked planned. Every e
 | `NOT_FOUND` | `APPROVAL` | — | A `CALL_TOOL` (`list_pending`) |
 | `NOT_FOUND` | `REVERT` | — | A `ASK_PERSON` (which revert the person means) |
 | `NOT_FOUND` | `LINK` | — | P `TELL_AGENT` (pages only); +pm |
-| `NOT_FOUND` | `TASK` | — | RS-6. A `CALL_TOOL` (`list_runs`); +pm: this agent has no run in task X; to revert work in that task the person asks an agent that ran in it to request the revert, and can include the other agents' changes on its signing page. The message names no agent, because this agent cannot see who ran in the task (N12-R1) |
-| `NOT_FOUND` | `LINK_RESET` | — | RS-2. P `TELL_AGENT` (pages only: the agent reset this revert to its own work; ask it for the new link, and widen again to include other agents); +pm |
+| `NOT_FOUND` | `TASK` | — | RS-6. A `CALL_TOOL` (`list_runs`); +pm: this agent has no run in task X; to revert work in that task the person asks an agent that ran in it to request the revert, and can include the other database accesses' changes on its signing page. The message names no agent, because this agent cannot see who ran in the task (N12-R1) |
+| `NOT_FOUND` | `LINK_RESET` | — | RS-2. P `TELL_AGENT` (pages only: the agent reset this revert to its own work; ask it for the new link, and widen again to include other database accesses); +pm |
 | `NOT_FOUND` | — | `describe` | A `CALL_TOOL` (`describe` with `query`), A `ASK_PERSON`, P `TELL_AGENT` (to add the resource, or which one to use), A `RUN_COMMAND` (`basalt init`, whose page lists the resources the agent cannot read, never shown to the agent); +pm |
 | `STORE_ERROR` | — | — | A `REVISE_CALL` |
 | `STORE_ERROR` | `NO_ROWS_NOW` | — | A `REVISE_CALL` (`query`) |
@@ -107,7 +107,7 @@ Served (owner decisions AE-1 to AE-14), except the parts marked planned. Every e
 | `INVALID_ARGUMENT` | `SCOPE_FILTER_CAP` | — | A `REVISE_CALL` (at most 20 entries, or no filter: the person can narrow on the page) |
 | `INVALID_ARGUMENT` | `ADMIN_CREDENTIAL` | — | A `ASK_PERSON` (tell the person a connection string with a password was in the call and was not kept; ask them to change that database password now), A `REVISE_CALL` (the same call without it); +pm: a database connection string with a password was sent through the agent, BasaltDB refused the call and kept no copy, change that password now |
 | `UNAVAILABLE` | `DATABASE_UNREACHABLE` | — | A `CALL_TOOL` (same call after 10 s), A `ASK_PERSON`; +pm |
-| `UNAVAILABLE` | `TOO_MANY_CONNECTIONS` | — | SQLSTATE `53300` on a new connection: the agent role is at its `CONNECTION LIMIT` of 8. A `CALL_TOOL` (same call), A `ASK_PERSON`; +pm: "The agent <name> has used all 8 database connections BasaltDB allows it. Another engine for the same agent may be running, or a stopped engine left sessions open. Stop any second engine; stale sessions close on their own within a few minutes." |
+| `UNAVAILABLE` | `TOO_MANY_CONNECTIONS` | — | SQLSTATE `53300` on a new connection: the agent role is at its `CONNECTION LIMIT` of 8. A `CALL_TOOL` (same call), A `ASK_PERSON`; +pm: "The database access <name> has used all 8 database connections BasaltDB allows it. Another engine for the same database access may be running, or a stopped engine left sessions open. Stop any second engine; stale sessions close on their own within a few minutes." |
 | `UNAVAILABLE` | `CREDENTIAL_REJECTED` | — | A `RUN_COMMAND` (`basalt init`: its page sets a new password), P `TELL_AGENT`, A `STOP`; +pm |
 | `UNAVAILABLE` | `GUARD_MISSING` | — | A `RUN_COMMAND` (`basalt init`: its page installs the guard again), P `TELL_AGENT`, A `STOP`; +pm |
 | `UNAVAILABLE` | `GUARD_OUTDATED` | — | P `OPEN_LINK` (the setup page's `UPDATE` link, when the engine serves it and the guard is not below the update floor; else A `RUN_COMMAND` `basalt init`, whose page updates the guard; below the floor, an install from 0.0.1, the `personMessage` says to remove the install first, with the link to [Remove an older install](../docs/remove-old-install.md), then set up again), P `TELL_AGENT`, A `STOP`; +pm |
@@ -140,7 +140,7 @@ Results and warnings:
 | Tool or warning | Case | Steps |
 |---|---|---|
 | `preview_revert` | `PREVIEW` (a change or run of this agent) | A `ASK_PERSON`, A `REVISE_CALL` (`request_revert` with the scope; the agent adds the person's reason as `intent`); +pm |
-| `preview_revert` | `PREVIEW_TASK` (a task this agent ran in, its own lines) | RS-1, RS-7. A `ASK_PERSON`, A `REVISE_CALL` (`request_revert` with `taskId`); +pm, which always adds "You can include other agents' changes in this task on the signing page." whether or not other agents wrote in it |
+| `preview_revert` | `PREVIEW_TASK` (a task this agent ran in, its own lines) | RS-1, RS-7. A `ASK_PERSON`, A `REVISE_CALL` (`request_revert` with `taskId`); +pm, which always adds "You can include other database accesses' changes in this task on the signing page." whether or not other agents wrote in it |
 | `request_revert` | `REQUESTED` (request form) | P `OPEN_LINK`, A `CALL_TOOL` (wait form, once); +pm |
 | `request_revert` | `REQUESTED_NO_PAGES` (request form, a long or hash link: no local pages and no live page relay connection) | P `OPEN_LINK` (for review only), A `END_TURN` (no wait: it cannot succeed), A `CALL_TOOL` (`request_revert` with the `revertId` and `reissueLink: true`, once `status` shows the Vault connected); +pm |
 | `request_revert` | `WAIT_ENDED` (`PENDING` after a wait) | P `OPEN_LINK` (the short link the agent gave earlier, no `url`; when the engine serves no pages, the link the request handed over: the long link within the budget, else the hash link, with no `requestFile`: the agent sent the file with the request), P `TELL_AGENT`, A `END_TURN`, A `CALL_TOOL` (wait form, no wait), A `CALL_TOOL` (`reissueLink: true`, only if the link is lost); +pm |

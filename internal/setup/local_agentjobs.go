@@ -82,7 +82,7 @@ func (s *LocalService) configuredAgent(agent, osUser string) (config.Agent, stri
 	}
 	role, err := (guardmodel.Names{Prefix: s.opts.Prefix}).Agent(agent)
 	if err != nil {
-		return config.Agent{}, "", refuse(CodeInvalidArgument, "This setup link names an agent whose name cannot be used. Ask the agent for a new link.")
+		return config.Agent{}, "", refuse(CodeInvalidArgument, "This setup link names a database access whose name cannot be used. Ask the agent for a new link.")
 	}
 	cfg, err := s.be.LoadConfig(s.opts.ConfigPath)
 	if err != nil {
@@ -93,11 +93,11 @@ func (s *LocalService) configuredAgent(agent, osUser string) (config.Agent, stri
 	}
 	i := slices.IndexFunc(cfg.Agents, func(a config.Agent) bool { return a.Name == agent })
 	if i < 0 {
-		return config.Agent{}, "", refuse(CodeInvalidArgument, fmt.Sprintf("This engine has no agent %s. Ask the agent to run basalt init --agent NAME with the name of the agent it uses.", agent))
+		return config.Agent{}, "", refuse(CodeInvalidArgument, fmt.Sprintf("This engine has no database access %s. Ask the agent to run basalt init --agent NAME with the name of the database access it uses.", agent))
 	}
 	a := cfg.Agents[i]
 	if osUser == "" || osUser != a.OSUser {
-		return config.Agent{}, "", refuse(CodeInvalidArgument, fmt.Sprintf("This link names another OS user than the one the agent %s runs as on this engine. Ask the agent for a new link.", agent))
+		return config.Agent{}, "", refuse(CodeInvalidArgument, fmt.Sprintf("This link names another OS user than the one the database access %s runs as on this engine. Ask the agent for a new link.", agent))
 	}
 	return a, role, nil
 }
@@ -146,7 +146,7 @@ func (s *LocalService) validateAgentJob(req Request, run bool) (agentJob, error)
 	if req.Job == "" && req.Since != nil && s.removedSince(req.Agent, *req.Since) {
 		// basalt init's probe, after the page's Remove of its agent on an
 		// engine that keeps other agents.
-		return agentJob{}, refuse(CodeAgentRemoved, "BasaltDB is removed from this agent's database; the engine goes on serving its other agents.")
+		return agentJob{}, refuse(CodeAgentRemoved, "BasaltDB is removed from this database access's database; the engine goes on serving its other database accesses.")
 	}
 	if req.Job == "" && req.Since != nil {
 		// basalt init's probe, after a fix the page finished for its agent.
@@ -185,10 +185,10 @@ func (s *LocalService) validateAgentJob(req Request, run bool) (agentJob, error)
 		// REPAIR).
 		want, missing = got, true
 	case err != nil:
-		return agentJob{}, refuse(CodeSetupFailed, "This engine cannot read the agent's credential, so it cannot tell which database is the agent's. Nothing changed.")
+		return agentJob{}, refuse(CodeSetupFailed, "This engine cannot read the access's credential, so it cannot tell which database is the access's. Nothing changed.")
 	}
 	if !SameDatabase(want, got, s.opts.Providers) {
-		return agentJob{}, refuse(CodeTargetMismatch, fmt.Sprintf("This admin connection string is for another database than the agent %s uses. Use the admin connection string of the agent's own database; nothing changed.", req.Agent))
+		return agentJob{}, refuse(CodeTargetMismatch, fmt.Sprintf("This admin connection string is for another database than the database access %s uses. Use the admin connection string of the access's own database; nothing changed.", req.Agent))
 	}
 	j := agentJob{req: req, agent: a, role: role, names: guardmodel.Names{Prefix: s.opts.Prefix}, target: want, host: host, missing: missing}
 	if req.Job != JobRemove {
@@ -379,10 +379,10 @@ func (s *LocalService) installedGuard(ctx context.Context, tx Tx, database, what
 func (s *LocalService) agentRole(ctx context.Context, tx Tx, j agentJob, database string) error {
 	exists, err := s.be.AgentRoleExists(ctx, tx.Port(), j.names, j.req.Agent)
 	if err != nil {
-		return s.setupFailed("read the agent role", err)
+		return s.setupFailed("read the database access role", err)
 	}
 	if !exists {
-		return refuse(CodeRoleMissing, fmt.Sprintf("The database %s has no role %s, so it is not the agent's database. Nothing changed.", database, j.role))
+		return refuse(CodeRoleMissing, fmt.Sprintf("The database %s has no role %s, so it is not the access's database. Nothing changed.", database, j.role))
 	}
 	return nil
 }
@@ -572,7 +572,7 @@ func (s *LocalService) runAgentJob(ctx context.Context, req Request) (RunAnswer,
 func (s *LocalService) askRemoval(answer *RunAnswer) bool {
 	marker := filepath.Join(filepath.Dir(s.opts.ConfigPath), servicespec.RemovalMarkerName)
 	if err := s.be.CreateMarker(marker); err != nil {
-		answer.Warnings = append(answer.Warnings, "this engine could not ask to be removed from this computer, so it stays, serving no agent: "+err.Error())
+		answer.Warnings = append(answer.Warnings, "this engine could not ask to be removed from this computer, so it stays, serving no database access: "+err.Error())
 		return false
 	}
 	return true

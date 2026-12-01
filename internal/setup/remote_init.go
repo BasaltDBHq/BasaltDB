@@ -58,7 +58,7 @@ func remoteAgentName(agents []config.Agent) (string, error) {
 	case 1:
 		return agents[0].Name, nil
 	}
-	return "", fmt.Errorf("%w: this engine serves more than one agent: give --agent NAME", ErrUsage)
+	return "", fmt.Errorf("%w: this engine serves more than one database access: give --agent NAME", ErrUsage)
 }
 
 // remoteInit is one run of basalt init --remote: the paths, the existing
@@ -209,7 +209,7 @@ func (r *remoteInit) paths() error {
 		r.f.Agent = name
 	}
 	if !config.ValidAgentName(r.f.Agent) {
-		return fmt.Errorf("%w: agent name %q is not valid for the engine (lowercase letters, digits and _)", ErrUsage, r.f.Agent)
+		return fmt.Errorf("%w: database access name %q is not valid for the engine (lowercase letters, digits and _)", ErrUsage, r.f.Agent)
 	}
 	for i := range r.prev.Agents {
 		if r.prev.Agents[i].Name == r.f.Agent {
@@ -220,7 +220,7 @@ func (r *remoteInit) paths() error {
 		return err
 	}
 	if err := config.CheckSocketPath(config.SocketPath(r.settings.SocketDir, r.f.Agent)); err != nil {
-		return fmt.Errorf("%w; use a shorter agent name", err)
+		return fmt.Errorf("%w; use a shorter database access name", err)
 	}
 	asRoot := r.env.Euid() == 0
 	if asRoot {

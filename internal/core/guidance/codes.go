@@ -72,9 +72,9 @@ type SetupError struct {
 
 func (e *SetupError) Error() string {
 	if e.Expired {
-		return "the agent's setup code expired before it was used"
+		return "the database access's setup code expired before it was used"
 	}
-	return "the agent's setup has not run yet"
+	return "the database access's setup has not run yet"
 }
 
 // PageError is an answer meant for the revert page as it is: the pages

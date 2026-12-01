@@ -45,7 +45,7 @@ test("the pages' limits are the engine's", () => {
 
 const setupLink = (agent) => "#1." + b64urlEncode(utf8(JSON.stringify({ job: "INSTALL", agent, osUser: "person", demo: false })));
 
-test("the setup page accepts the agent names the engine accepts, and refuses the rest", () => {
+test("the setup page accepts the database access names the engine accepts, and refuses the rest", () => {
   const { maxLength, accepted, refused } = limits.agentName;
   assert.ok(accepted.includes("a".repeat(maxLength)), "the fixture probes the longest name");
   assert.ok(refused.includes("a".repeat(maxLength + 1)), "the fixture probes one past the longest name");
@@ -53,6 +53,6 @@ test("the setup page accepts the agent names the engine accepts, and refuses the
     assert.equal(parseSetupLink(setupLink(agent)).agent, agent, `refused ${JSON.stringify(agent)}`);
   }
   for (const agent of refused) {
-    assert.throws(() => parseSetupLink(setupLink(agent)), /agent whose name cannot be used/, `accepted ${JSON.stringify(agent)}`);
+    assert.throws(() => parseSetupLink(setupLink(agent)), /database access whose name cannot be used/, `accepted ${JSON.stringify(agent)}`);
   }
 });

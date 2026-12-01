@@ -22,7 +22,7 @@
   <link rel="modulepreload" href="../lib/requestfile.js" integrity="sha384-xiJ/EJcVadxBsme/5iGzfgTEkh7Z8n3zEK7cAKo2UVGeU6MXwWS+7s1XVP6Cbarn">
   <link rel="modulepreload" href="../lib/rescope.js" integrity="sha384-B79jOdxwvOzHRrMHA+xllRWS8K05Qo2R5Gr5w93HZspq0MQGkpUETEgQ2LsRjUuh">
   <link rel="modulepreload" href="../lib/reveal.js" integrity="sha384-9th46PaRza1+bTz6OmbZCLo3NSl7jMd/xE7TWgi4FV+CN9SGYpiehCDkTCLSADav">
-  <link rel="modulepreload" href="../lib/scope.js" integrity="sha384-p6vkHEc71VcwfVRBo8QA9PIZ0Vfi/kGJ/txhor5XxRvZ/WgGSJioTA2bDMRWOtDb">
+  <link rel="modulepreload" href="../lib/scope.js" integrity="sha384-1kT1XOUjrzGXpysrmDKcCXoCWsWrcavn3T8SgAPLSoC7WLbf+Er7zzprfqz8uhNb">
   <link rel="modulepreload" href="../lib/transport.js" integrity="sha384-fmaF1B7m6aioKcEJxQqfEJUIzbf/1AkZfuiiV/jhdK47t9PoulK6uwbz6ho2AYws">
   <script type="module" src="../lib/revert.js" integrity="sha384-RFQ4Sk9h0EShDgS0zH8sGZPmRmR40Gf7vCP11GJnVa//1hSDOuJs6m0XueHb+pJq"></script>
   <!-- sri:end -->
@@ -75,7 +75,7 @@
         </button>
         <dl class="summary">
           <div><dt>Scope</dt><dd id="scope"></dd></div>
-          <div><dt>Agents</dt><dd id="agents"></dd></div>
+          <div><dt>Database accesses</dt><dd id="agents"></dd></div>
           <div><dt>Store</dt><dd id="store"></dd></div>
           <div><dt>Sign by</dt><dd id="expires"></dd></div>
           <div><dt>Restored</dt><dd id="rows"></dd></div>
@@ -118,9 +118,9 @@
           <div id="runs" class="runs"></div>
         </div>
         <button id="widen" type="button" class="widen" hidden>
-          <span class="plus" aria-hidden="true">+</span><span><span class="t">Include other agents' changes</span><span id="widen-text" class="s"></span></span>
+          <span class="plus" aria-hidden="true">+</span><span><span class="t">Include other database accesses' changes</span><span id="widen-text" class="s"></span></span>
         </button>
-        <p id="scope-readonly" class="muted" hidden>This long link shows the scope as it is. To change it or include other agents' changes, open the revert from the engine's page: ask the agent for its short link.</p>
+        <p id="scope-readonly" class="muted" hidden>This long link shows the scope as it is. To change it or include other database accesses' changes, open the revert from the engine's page: ask the agent for its short link.</p>
         <p id="scope-status" class="muted" role="status"></p>
         <button id="scope-done" type="button" class="scope-done">Done</button>
       </section>

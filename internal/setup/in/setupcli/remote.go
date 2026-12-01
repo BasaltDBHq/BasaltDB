@@ -145,8 +145,8 @@ func parseInitRemote(c *cli.IO, args []string) (setup.RemoteFlags, error) {
 	f := setup.RemoteFlags{Prefix: cmp.Or(c.RolePrefix, guardmodel.DefaultPrefix), Timeout: guardmodel.DefaultRoleStatementTimeout, OperatedBy: setup.OperatedByAgent}
 	var remote bool
 	fs := c.Flags("init --remote")
-	fs.BoolVar(&remote, flagRemote, false, "set up an agent on a bot's machine: prints the connect link the person opens")
-	fs.StringVar(&f.Agent, "agent", "", "the agent's name (lowercase letters, digits, _); needed only when the engine serves more than one agent")
+	fs.BoolVar(&remote, flagRemote, false, "set up a database access on a bot's machine: prints the connect link the person opens")
+	fs.StringVar(&f.Agent, "agent", "", "the database access's name (lowercase letters, digits, _); needed only when the engine serves more than one database access")
 	fs.BoolVar(&f.Remove, flagRemove, false, "the person asked to remove BasaltDB: prints the connect page's removal link")
 	if err := cli.Parse(fs, args); err != nil {
 		return f, fmt.Errorf("%w (basalt init --remote takes only --agent and --remove; the connect page asks for the rest)", err)

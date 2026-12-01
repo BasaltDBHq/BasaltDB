@@ -15,10 +15,10 @@ import (
 // with their text unchanged; any other error stays as it is.
 func TestServiceUsageErrorsAreTheCLIs(t *testing.T) {
 	t.Parallel()
-	err := cliUsage(fmt.Errorf("%w: this engine serves more than one agent: give --agent NAME", setup.ErrUsage))
+	err := cliUsage(fmt.Errorf("%w: this engine serves more than one database access: give --agent NAME", setup.ErrUsage))
 	require.ErrorIs(t, err, cli.ErrUsage)
 	require.ErrorIs(t, err, setup.ErrUsage)
-	require.Equal(t, "usage: this engine serves more than one agent: give --agent NAME", err.Error())
+	require.Equal(t, "usage: this engine serves more than one database access: give --agent NAME", err.Error())
 	other := errors.New("the database could not be reached")
 	require.Equal(t, other, cliUsage(other))
 	require.NoError(t, cliUsage(nil))

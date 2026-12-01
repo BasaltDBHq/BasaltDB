@@ -279,13 +279,13 @@ func changeLink(c *cli.IO, h LocalHost, job localsetup.Job) (code int, reset boo
 	state, changed := waitForRemoval(c, job.Agent, opened)
 	switch state {
 	case setup.EngineChanged:
-		fmt.Fprintf(c.Stderr, "basalt: the setup page finished a change for the agent %s: %s. The agent can go on; it needs no restart.\n", job.Agent, changeText(changed))
+		fmt.Fprintf(c.Stderr, "basalt: the setup page finished a change for the database access %s: %s. The agent can go on; it needs no restart.\n", job.Agent, changeText(changed))
 		return cli.ExitOK, false
 	case setup.EngineRemoved:
 		fmt.Fprintln(c.Stderr, removedLine)
 		return cli.ExitOK, false
 	case setup.EngineAgentRemoved:
-		fmt.Fprintf(c.Stderr, "basalt: BasaltDB is removed from the database of the agent %s. The engine stays on this computer for its other agents.\n", job.Agent)
+		fmt.Fprintf(c.Stderr, "basalt: BasaltDB is removed from the database of the database access %s. The engine stays on this computer for its other database accesses.\n", job.Agent)
 		return cli.ExitOK, false
 	case setup.EngineResetAsked:
 		if code := resetEngineService(c, h); code != cli.ExitOK {
@@ -293,7 +293,7 @@ func changeLink(c *cli.IO, h LocalHost, job localsetup.Job) (code int, reset boo
 		}
 		return cli.ExitOK, true
 	case setup.EngineUpdated:
-		fmt.Fprintf(c.Stderr, "basalt: the guard is updated on the setup page. The agent %s can go on; it needs no restart.\n", job.Agent)
+		fmt.Fprintf(c.Stderr, "basalt: the guard is updated on the setup page. The database access %s can go on; it needs no restart.\n", job.Agent)
 		return cli.ExitOK, false
 	case setup.EngineWaiting, setup.EngineSetUp:
 	}
@@ -319,7 +319,7 @@ func changeText(job string) string {
 	case setup.JobPasskeyRemove:
 		return "a passkey is removed"
 	case setup.JobRepair:
-		return "the agent's login is fixed"
+		return "the access's login is fixed"
 	}
 	return "its setup is changed"
 }
@@ -334,7 +334,7 @@ func removeLink(c *cli.IO, h LocalHost, job localsetup.Job, state setup.BasaltEn
 		script:    h.OSRemoveScript,
 		prompt:    servicespec.RemovePrompt,
 		noDialog:  "the engine service is removed through the system's administrator dialog, which cannot be shown here (%w). Run basalt init --remove again in a desktop session on this machine",
-		asking:    "basalt: this computer's engine serves no agent. Asking for your password in the system's administrator dialog to remove it: it stops the service and deletes its files.",
+		asking:    "basalt: this computer's engine serves no database access. Asking for your password in the system's administrator dialog to remove it: it stops the service and deletes its files.",
 		cancelled: "the administrator dialog was closed, so the engine service stays. Run basalt init --remove again to remove it",
 		failed:    "the engine service was not removed: %w",
 		done:      "basalt: the engine service is removed from this computer.",
@@ -452,14 +452,14 @@ func runServiceDialog(c *cli.IO, d serviceDialog) int {
 func parseInitLocal(c *cli.IO, args []string) (job localsetup.Job, remove bool, err error) {
 	fs := cli.NewFlagSet("init")
 	fs.SetOutput(c.Stderr)
-	agent := fs.String("agent", "", "the agent's name (default: "+setupcode.DemoAgent+")")
+	agent := fs.String("agent", "", "the database access's name (default: "+setupcode.DemoAgent+")")
 	demoFlag := fs.Bool("demo", false, "set up the sample database instead of your own tables")
 	removeFlag := fs.Bool("remove", false, "the person asked to remove BasaltDB: open the removal's page")
 	fs.Usage = func() {
 		fmt.Fprintln(c.Stderr, "usage: basalt init [--agent NAME] [--remote] [--demo | --remove]\n\n"+
 			"Installs the engine service when needed, then prints and opens the setup link. Finish the setup on that page:\n"+
 			"the admin connection string is typed there, never here.\n\n"+
-			"  --agent NAME  the agent's name\n  --remote      on a bot's machine: make a setup code for the connect page\n  --demo        set up the sample database instead of your own tables\n"+
+			"  --agent NAME  the database access's name\n  --remote      on a bot's machine: make a setup code for the connect page\n  --demo        set up the sample database instead of your own tables\n"+
 			"  --remove      the person asked to remove BasaltDB: open the page that removes it from the database and this computer\n\n"+cli.ManyAgentsHelp)
 	}
 	if err := fs.Parse(args); err != nil {
@@ -479,7 +479,7 @@ func parseInitLocal(c *cli.IO, args []string) (job localsetup.Job, remove bool, 
 		name = setupcode.DemoAgent
 	}
 	if !guardmodel.ValidAgentName(name) {
-		return localsetup.Job{}, false, fmt.Errorf("%w: --agent %q is not a name an agent can have (lowercase letters, digits and _)", cli.ErrUsage, name)
+		return localsetup.Job{}, false, fmt.Errorf("%w: --agent %q is not a name a database access can have (lowercase letters, digits and _)", cli.ErrUsage, name)
 	}
 	return localsetup.Job{Job: setup.JobInstall, Agent: name, Demo: *demoFlag}, *removeFlag, nil
 }

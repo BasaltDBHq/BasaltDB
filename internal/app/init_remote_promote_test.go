@@ -160,7 +160,7 @@ func TestInitRemoteChangedCertificateOnThePendingLogin(t *testing.T) {
 	var dialed []string
 	io.AgentLogin = func(_ context.Context, dsn string) (cli.AgentConn, error) {
 		dialed = append(dialed, dsn)
-		return nil, fmt.Errorf("cannot reach the database to check the agent's role (nothing changed): connect: %w", x509.UnknownAuthorityError{})
+		return nil, fmt.Errorf("cannot reach the database to check the access's role (nothing changed): connect: %w", x509.UnknownAuthorityError{})
 	}
 	io.FetchChain = second.fetch
 	res, err := setupcli.InitRemote(io, setupHost{}, takePathFlags(io, runInit, []string{"--remote", "--config", cfg, "--agent", "bot"}))

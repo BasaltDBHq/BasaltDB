@@ -341,9 +341,13 @@ func TestFeedOnAFakeStoreBacksOff(t *testing.T) {
 	resumed := e.waitCursor(p.key, seq)
 	require.Equal(t, feedCursor{InstallID: l.install, Seq: seq}, resumed, "the cursor moves on the answer after the store came back")
 
+	// The feed logs that it delivers again after it moves the cursor, so wait
+	// for the line instead of reading the log the moment the cursor moved.
+	require.Eventually(t, func() bool {
+		return strings.Contains(e.logs.String(), "plugin feed delivers again")
+	}, 30*time.Second, 10*time.Millisecond, "the feed says it delivers again")
 	logs := e.logs.String()
 	require.Equal(t, 1, strings.Count(logs, "plugin feed paused"), logs)
 	require.Contains(t, logs, `"class":"NO_ANSWER"`)
-	require.Contains(t, logs, "plugin feed delivers again")
 	require.NotContains(t, logs, errFakeLedgerDown.Error())
 }

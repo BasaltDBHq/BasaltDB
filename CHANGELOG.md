@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- The engine's reach probe sends at most one wrong-password login to a database, and answers a repeat probe of the same address from the first one's result for 30 minutes. Before, a probe could send two wrong passwords in a row, which Supabase bans an address for.
+
 ### Added
 
 - An agent's database pool on the relay path is at most one below the grant's open-connection limit in size, never above its default of 4 (the engine's own single connections share the last slot, and a grant allows at least 2), caps a statement at 9 minutes, retires a connection after 25 to 27 minutes (the relay closes one at 30) and closes one idle for 5 minutes. A pool that goes straight to the database keeps its settings.
@@ -102,6 +106,8 @@ The first release of the 0.1 line, for macOS and Linux (amd64 and arm64). Setup 
 - The Go setup package (`pkg/setup`) drops `Request.ConnectPage` and the `CONNECT_ONLY` refusal (`CodeConnectOnly`), left from the removed laptop setup command. Every request is run the way the connect page runs it: a code without a target is accepted, `Check` always returns the column labels (and, for a code with a target, the passkeys), and `Run` refuses a code with ticks and no `Included` with `NO_TABLES`. The laptop's passkey step goes too: `RunInput.AskPasskey`, `RunInput.AddPasskey` and the `PASSKEY_NOT_REGISTERED` refusal (`CodePasskeyNotRegistered`). A run needs `RunInput.Passkey` whenever the database has no active portal passkey. The contract no longer promises OSC 8 terminal hyperlinks, which the CLI never printed.
 
 ### Fixed
+
+- Release binaries now embed the tag they were built from as their Go module version (`go version -m basalt`). They used to name a sibling release candidate on the same commit, which made SBOM and vulnerability scanners read the wrong version. `basalt version` was already right.
 
 - Every box that takes a database admin connection string (the setup page's, its fix screens' and the connect page's two) is hidden by default and has the eye button that shows or hides it, locked with the box while an action runs. Before, only the connect page's paste box had it.
 - Every admin connection string box has the same Check button, on for a string that parses as a Postgres URL with a user and a host. A pasted string is checked for you 400 ms after the paste; a typed one is checked when you press Check, so typing a password never sends a login attempt. A refused string is not sent again until you press Check. The setup page's and connect page's Continue buttons for the string are now Check.

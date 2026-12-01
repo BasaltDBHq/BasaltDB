@@ -85,6 +85,15 @@ func (a Address) Key() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// Endpoint is the server a login lands on: the host and port, plus the name
+// that picks the database when one address serves many (lowercase). Not the
+// resolved address, the database, the user's role or the pin: none of them
+// changes which server a login reaches, so a caller that remembers a result
+// per server shares one entry across agents.
+func (a Address) Endpoint() string {
+	return strings.ToLower(a.Host) + ":" + strconv.Itoa(a.Port) + "|" + strings.ToLower(a.SupabaseRef)
+}
+
 // checkRef ties a Supabase ref to the host, since Name shows the ref in
 // place of the host and the person confirms what Name says: the project's
 // own host db.<ref>.supabase.co, or Supabase's pooler, where the agent logs

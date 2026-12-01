@@ -105,7 +105,7 @@ func TestAgentCodeWithNoTablesKeepsTheRoleGrants(t *testing.T) {
 	rotate := newCode(t, d, keepGrants(true))
 	checked, err = setup.Check(ctx, d.Admin, request(rotate))
 	require.NoError(t, err)
-	require.Contains(t, checked.Summary[0], "This replaces the password of the existing agent bot")
+	require.Contains(t, checked.Summary[0], "This replaces the password of the existing database access bot")
 	require.False(t, checked.Ticked)
 	res, err = setup.Run(ctx, d.Admin, ticked(rotate), setup.RunInput{})
 	require.NoError(t, err)
@@ -154,7 +154,7 @@ func TestAgentCodeWithNoTablesForADroppedRoleIsAnInstallWithTicks(t *testing.T) 
 	require.True(t, checked.RunsAsInstall)
 	require.True(t, checked.Ticked, "the person ticks the tables")
 	require.Equal(t, []string{"public.lead_notes", "public.lead_owner", "public.leads", "public.note_tags", "public.payroll"}, checked.Tables)
-	require.Contains(t, checked.Summary[0], "This creates the agent bot")
+	require.Contains(t, checked.Summary[0], "This creates the database access bot")
 
 	// No ticks: refused, nothing changed, never every table in public.
 	_, err = setup.Run(ctx, d.Admin, request(code), setup.RunInput{})

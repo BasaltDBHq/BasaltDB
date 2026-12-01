@@ -71,17 +71,17 @@ func Summary(p Payload, s SummaryState, prov Providers) []string {
 	var out []string
 	switch {
 	case p.Kind == KindInstall || s.RunsAsInstall:
-		out = append(out, fmt.Sprintf("This creates the agent %s (role %s). Its password comes from the code: only whoever made this code can log in as %s.",
+		out = append(out, fmt.Sprintf("This creates the database access %s (role %s). Its password comes from the code: only whoever made this code can log in as %s.",
 			name, role, role))
 	case p.Kind == KindAgent && p.Agent.Verifier != "":
-		out = append(out, fmt.Sprintf("This replaces the password of the existing agent %s (role %s): only whoever made this code can then log in as %s. "+
+		out = append(out, fmt.Sprintf("This replaces the password of the existing database access %s (role %s): only whoever made this code can then log in as %s. "+
 			"Run it only if %s itself gave you this code.", name, role, role, name))
 	case p.KeepsGrants() && s.NoGrants:
-		out = append(out, fmt.Sprintf("The existing agent %s (role %s) has no tables in this database: tick the tables to give it; its password stays.", name, role))
+		out = append(out, fmt.Sprintf("The existing database access %s (role %s) has no tables in this database: tick the tables to give it; its password stays.", name, role))
 	case p.KeepsGrants():
-		out = append(out, fmt.Sprintf("This changes nothing for the existing agent %s (role %s): its password and its tables stay.", name, role))
+		out = append(out, fmt.Sprintf("This changes nothing for the existing database access %s (role %s): its password and its tables stay.", name, role))
 	case p.Kind == KindAgent:
-		out = append(out, fmt.Sprintf("This changes the tables of the existing agent %s (role %s); its password stays.", name, role))
+		out = append(out, fmt.Sprintf("This changes the tables of the existing database access %s (role %s); its password stays.", name, role))
 	default:
 		out = append(out, UpgradeLine(s.GuardVersion, p.Guard.To))
 	}
@@ -193,5 +193,5 @@ func listWords(items []string) string {
 // UpgradeLine is the fixed sentence for a guard upgrade from version from to
 // version to: an UPGRADE code's summary.
 func UpgradeLine(from, to int) string {
-	return fmt.Sprintf("This upgrades BasaltDB's guard from version %d to %d; no agent changes.", from, to)
+	return fmt.Sprintf("This upgrades BasaltDB's guard from version %d to %d; no database access changes.", from, to)
 }

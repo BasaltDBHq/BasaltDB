@@ -85,7 +85,7 @@ func newSelfRemove(env agentEnv, a config.Agent, cc *pgx.ConnConfig, readCredent
 			if err != nil {
 				return err
 			}
-			return freshLogin(ctx, dsn)
+			return freshLogin(ctx, dsn, env.agentRelay(a.Name))
 		},
 		Pending: files.PendingRemoval,
 		Confirmed: func(ctx context.Context, rm handoff.Removed) bool {
@@ -166,11 +166,15 @@ func bothRuns(a, b func(context.Context)) func(context.Context) {
 
 // freshLogin logs in once with dsn on a connection of its own (never the
 // pool's: an open session outlives a DROP ROLE): handoff.ErrLoginRefused
-// when the database refuses the login.
-func freshLogin(ctx context.Context, dsn string) error {
+// when the database refuses the login. It goes through the database relay
+// with the agent's own relay (nil: direct) when its grant names the
+// credential's host and port, as the agent's pool does: it logs in with the agent's own password, so the one refused
+// login comes only once the role is gone, and the engine then removes
+// itself and tries no more.
+func freshLogin(ctx context.Context, dsn string, relay pgdial.RelaySource) error {
 	ctx, cancel := context.WithTimeout(ctx, setup.LoginTimeout)
 	defer cancel()
-	conn, err := pgdial.Connect(ctx, dsn)
+	conn, err := pgdial.ConnectEngine(ctx, dsn, relay)
 	switch {
 	case err == nil:
 		_ = conn.Close(context.WithoutCancel(ctx))

@@ -47,6 +47,16 @@ type VaultReporter interface {
 	VaultStatus() guidance.VaultStatus
 }
 
+// RelayReporter says how the database relay carries the agent's
+// connections (status.relay, and the problems of CONTRACT.md, Database
+// relay, Failures): handoff.RelayReport. Optional: without one, status
+// has no relay. AddProblem reports whether it added a problem; status then
+// adds no DATABASE_UNREACHABLE of its own.
+type RelayReporter interface {
+	Status() *guidance.RelayStatus
+	AddProblem(ps *guidance.Problems) bool
+}
+
 // PortalReporter gives the last daily portal check. Optional: without one,
 // or before the first check, status says nothing about the portal.
 type PortalReporter interface {

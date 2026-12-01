@@ -7,10 +7,6 @@ import (
 	"time"
 )
 
-// RelayHosts are the database relay's regional hosts, the only ones the
-// engine dials (CONTRACT.md, Database relay, Connection).
-var RelayHosts = []string{"db-relay-us.basaltvault.app", "db-relay-eu.basaltvault.app", "db-relay-sea.basaltvault.app"}
-
 // RelayControlHost is the control name of the web-only check: the relay's
 // default region. It cannot be a database, so a network that answers it
 // with a fake address answers every name that way, and HTTPS to it goes

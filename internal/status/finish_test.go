@@ -39,12 +39,25 @@ type fakeFinisher struct {
 	pendingRecorded, has  bool
 	pendingErr, finishErr error
 	calls                 []finishCall
+	// ownFirst is the relay path's order; pendingReads counts the reads
+	// with the .pending credential.
+	ownFirst     bool
+	pendingReads int
 }
 
 func (f *fakeFinisher) PendingRecorded(context.Context, uuid.UUID) (bool, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.pendingReads++
 	return f.pendingRecorded, f.has, f.pendingErr
+}
+
+func (f *fakeFinisher) OwnFirst() bool { return f.ownFirst }
+
+func (f *fakeFinisher) reads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pendingReads
 }
 
 func (f *fakeFinisher) Finish(_ context.Context, id string, promote bool) error {
@@ -174,6 +187,40 @@ func TestAPendingCredentialThatFindsTheSetupIsPromoted(t *testing.T) {
 	require.Equal(t, []finishCall{{id: setup.SetupID, promote: true}}, fin.finished())
 	require.Nil(t, svc.setupWatch().Pending())
 	require.NotEqual(t, "PENDING", r.Setup.State)
+}
+
+// On the database relay path the engine's own credential reads first: the
+// .pending credential, which the database refuses until the person runs
+// the code, logs in only when the own one shows the setup recorded or is
+// refused (the code changed the password). A read that finds the setup not
+// recorded sends no .pending login at all.
+func TestOnTheRelayPathThePendingCredentialComesAfterTheOwn(t *testing.T) {
+	t.Parallel()
+	setup := pendingSetup(guardmodel.SetupAgent, statusNow.Add(time.Hour))
+
+	probe := &fakeProbe{st: currentGuard()}
+	fin := &fakeFinisher{ownFirst: true}
+	svc := finishing(probe, fin, setup, 1)
+	r, err := svc.Status(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, "PENDING", r.Setup.State)
+	require.Zero(t, fin.reads(), "not recorded yet: no .pending login")
+
+	probe.recorded = true
+	fin.pendingRecorded, fin.has = true, true
+	_, err = svc.Status(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, fin.reads())
+	require.Equal(t, []finishCall{{id: setup.SetupID, promote: true}}, fin.finished(), "recorded: the .pending credential is promoted")
+
+	probe = &fakeProbe{st: currentGuard(), recordedErr: errNoRole}
+	fin = &fakeFinisher{ownFirst: true, pendingRecorded: true, has: true}
+	svc = finishing(probe, fin, pendingSetup(guardmodel.SetupAgent, statusNow.Add(time.Hour)), 1)
+	_, err = svc.Status(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, 1, fin.reads(), "the own credential refused: the code ran")
+	require.Len(t, fin.finished(), 1)
+	require.True(t, fin.finished()[0].promote)
 }
 
 // A promotion that fails leaves the engine on its old password, and a lock

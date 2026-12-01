@@ -45,6 +45,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/pageserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
+	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgpii"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
 	postgres "github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
@@ -258,6 +259,8 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if ev.Keys != nil {
 		env.keys = ev.Keys
 	}
+	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, log)
+	env.reserves = &reserveSet{dir: env.stateDir}
 	env.handoff = wireHandoff(restart.Handoff)
 	env.reload = askReload
 	if restart.Removal != nil {
@@ -332,6 +335,9 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	wg.Go(func() { scanner.Run(ctx) })
 	if portal != nil {
 		wg.Go(func() { portal.Run(ctx, status.Interval) })
+	}
+	if env.grants != nil {
+		wg.Go(func() { env.grants.Run(ctx) })
 	}
 	if env.update != nil {
 		wg.Go(func() {
@@ -584,6 +590,12 @@ type agentEnv struct {
 	keys handoff.Signer
 	// handoff reaches the connect service and the collected database.
 	handoff handoffOptions
+	// grants are the agents' database relay grants, one per agent; nil
+	// when the engine cannot use the relay (its key file is refused, or it
+	// runs as root).
+	grants *handoff.RelayGrantSet
+	// reserves are the agents' spare relay connections for this run.
+	reserves *reserveSet
 	// reload has the engine serve its config again.
 	reload func()
 	// removal takes a removal on the connect page that an agent's collect
@@ -661,10 +673,23 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		files.Close()
 		return agentRuntime{}, err
 	}
-	pool, password, err := postgres.NewSwitchablePool(ctx, url, agentPoolConns)
+	dbRelay := env.agentRelay(a.Name)
+	if g := env.grants.Agent(a.Name); g != nil && env.reload != nil {
+		g.OnLimitChange(env.reload)
+	}
+	pool, password, err := postgres.NewSwitchablePool(ctx, url, agentPoolConns, dbRelay)
 	if err != nil {
 		files.Close()
 		return agentRuntime{}, err
+	}
+	// On the relay path a statement never runs past the relay's idle
+	// timeout, which closes a connection with no bytes for 10 minutes.
+	// On the relay path the finisher also keeps a refused .pending
+	// credential in the state directory, so no restart sends it again.
+	var refusals handoff.PendingRefusals
+	if pgdial.OnRelayPath(ctx, pool.Config().ConnConfig, dbRelay) {
+		limits.StatementTimeout = min(limits.StatementTimeout, pgdial.RelayMaxStatementTimeout)
+		refusals = handofffiles.PendingRefusals{File: handofffiles.RefusedLoginFile{Dir: env.stateDir, Agent: a.Name}}
 	}
 	if env.rotated != nil {
 		env.rotated.Add(a.Name, func(pw string) {
@@ -673,7 +698,9 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		})
 	}
 	finisher := agentFinisher(env.configPath, a.Name, a.Store.CredentialFile, files,
-		targetOf(pool.Config().ConnConfig), password, pool.Reset, log)
+		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, refusals, log)
+	// One .pending check at a time for the agent across rebuilds.
+	finisher.Check = env.reserves.pendingCheck(a.Name)
 	// Every read a tool call makes on the agent's connection is charged to
 	// the call's result budget (CONTRACT.md, QUERY_TIMEOUT SIZE_LIMIT, one
 	// budget per call). Reads outside a call (upkeep, the person's socket)
@@ -733,6 +760,9 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	deps.Status.ConnectBudget, deps.Status.SameUser = env.cfg.ConnectLinkBudget(), !env.cfg.Service()
 	deps.Status.StartedBy, deps.Status.Setup, deps.Status.Probe = env.startedBy, a.Setup, agentProbe{probe}
 	deps.Status.Vault, deps.Status.Portal, deps.Status.Plugins = env.vault, env.portal, env.plugins
+	if g := env.grants.Agent(a.Name); g != nil {
+		deps.Status.Relay = g.For(cc.Host, int(cc.Port))
+	}
 	deps.Status.CrashDirs = status.CrashDirs(env.stateDir)
 	deps.Status.Access = func(ctx context.Context) (status.CatalogAccess, error) { return agentAccess(ctx, pool) }
 	deps.Status.Update, deps.Status.EngineRecord, deps.Status.Trust = agentUpdate(env.updateNotice()), readRecord, trustOf(pool)

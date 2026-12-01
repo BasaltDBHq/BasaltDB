@@ -139,7 +139,7 @@ func TestScanWarnsWhenBuildsKeepFailing(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.classify(t, time.Now())
-	pool, _, err := postgres.NewSwitchablePool(context.Background(), f.agent.URL, 1)
+	pool, _, err := postgres.NewSwitchablePool(context.Background(), f.agent.URL, 1, nil)
 	require.NoError(t, err)
 	pool.Close() // every cycle fails
 	dict, _, _ := scanDict(t, nil)

@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
 	"math/big"
 	"net"
@@ -310,7 +311,7 @@ func relayDSN(host string, port int, params string) string {
 // connect opens one pool connection to dsn with r and the fixture's trust.
 func (f relayFixture) connect(t *testing.T, dsn string, r *Relay) error {
 	t.Helper()
-	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, func() *Relay { return r })
+	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, func(context.Context) *Relay { return r })
 	require.NoError(t, err)
 	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 	pool, err := pgxpool.NewWithConfig(context.Background(), cfg)
@@ -520,7 +521,7 @@ func TestRelayGrantForAnotherAddressIsNotUsed(t *testing.T) {
 		"another host": f.relay(t, "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", 5432, "ws://127.0.0.1:1/"),
 		"no relay":     nil,
 	} {
-		cfg, err := poolConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full"), func() *trustprofile.Set { return f.set }, func() *Relay { return r })
+		cfg, err := poolConfig(relayDSN(relayDirect, 5432, "sslmode=verify-full"), func() *trustprofile.Set { return f.set }, func(context.Context) *Relay { return r })
 		require.NoError(t, err)
 		cc := cfg.ConnConfig.Copy()
 		require.NoError(t, cfg.BeforeConnect(context.Background(), cc), name)
@@ -723,4 +724,245 @@ func TestRelayRefusesAGrantForAnotherPort(t *testing.T) {
 	err := f.connect(t, relayDSN(relayDirect, 5433, "sslmode=verify-full"), f.relay(t, relayDirect, 5433, url))
 	require.ErrorIs(t, err, ErrRelayGrantProtocol)
 	require.Zero(t, s.get().sockets)
+}
+
+// The engine's single connections on the agent's credential (the setup
+// finisher's login, the self-removal check) go through the same hook as
+// its pools: verified TLS for the database host inside the relay, and the
+// dial's outcome reported.
+func TestConnectEngineGoesThroughTheRelay(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(f.ca.leaf(t, relayPooler)))
+	r := f.relay(t, relayPooler, 6543, url)
+	var observed []error
+	r.Observe = func(err error) { observed = append(observed, err) }
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_, err := connectEngine(ctx, relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r }, true)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "28P01", pgErr.Code)
+	require.True(t, s.get().authOK, "the relay checked the engine's signature")
+	require.Equal(t, relayPooler, s.get().sni)
+	require.Equal(t, []error{nil}, observed, "the dial reached READY")
+}
+
+// A relay that accepts the socket and then says nothing does not hold the
+// connect: the opening has its own timeout, whatever the caller's context.
+func TestRelayOpeningTimesOut(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	silent := func(ctx context.Context, _ *websocket.Conn, _ *seen, _ []byte) bool {
+		<-ctx.Done()
+		return false
+	}
+	url, _ := fakeRelay(t, f.keys, silent, nil)
+	r := f.relay(t, relayPooler, 6543, url)
+	r.openTimeout = 200 * time.Millisecond
+	var observed error
+	r.Observe = func(err error) { observed = err }
+	start := time.Now()
+	_, err := r.dial(context.Background(), "tcp", "")
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 5*time.Second)
+	require.Error(t, observed)
+}
+
+// A close code from the relay reaches the observer by name, so status can
+// say why: the daily byte cap here.
+func TestRelayCloseCodeIsObserved(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	capped := func(_ context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+		_ = ws.Close(4103, "BYTE_LIMIT")
+		return false
+	}
+	url, _ := fakeRelay(t, f.keys, capped, nil)
+	r := f.relay(t, relayPooler, 6543, url)
+	var observed error
+	r.Observe = func(err error) { observed = err }
+	_, err := r.dial(context.Background(), "tcp", "")
+	require.Error(t, err)
+	var closed *RelayClosedError
+	require.ErrorAs(t, observed, &closed)
+	require.Equal(t, "BYTE_LIMIT", closed.Name())
+}
+
+// A relay that answers READY and then never passes the database's answer
+// does not hold the connect either: the relay path bounds the whole
+// connect when the string sets no connect_timeout, whatever the caller's
+// context.
+func TestRelayConnectTimesOutAfterReady(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	stalled := func(c net.Conn, _ *seen) { _, _ = io.Copy(io.Discard, c) }
+	url, _ := fakeRelay(t, f.keys, honestOpening, stalled)
+	r := f.relay(t, relayPooler, 6543, url)
+	r.connectTimeout = 300 * time.Millisecond
+	start := time.Now()
+	_, err := connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r }, true)
+	require.Error(t, err)
+	require.Less(t, time.Since(start), 5*time.Second)
+}
+
+func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
+	f := newRelayFixture(t)
+	host := "db.abcdefghijklmnopqrst.supabase.co"
+	token := func(limit, port int) string {
+		c := relaygranttest.For(f.keys.EngineID(), host, port)
+		c.Limits.OpenConnections = limit
+		return relaygranttest.Token(t, c)
+	}
+	source := func(tok string) RelaySource {
+		return func(context.Context) *Relay { return NewRelay(tok, f.keys, "") }
+	}
+	pool := func(t *testing.T, dsn string) *pgxpool.Config {
+		cfg, err := PoolConfig(dsn, nil)
+		require.NoError(t, err)
+		cfg.MaxConns = 4
+		return cfg
+	}
+	dsn := relayDSN(host, 5432, "sslmode=verify-full")
+
+	t.Run("the pool is one below the grant's limit, and never above the caller's size", func(t *testing.T) {
+		for limit, want := range map[int]int{2: 1, 3: 2, 5: 4, 10: 4} {
+			cfg := pool(t, dsn)
+			require.True(t, ApplyRelayPool(context.Background(), cfg, source(token(limit, 5432))))
+			require.EqualValues(t, want, cfg.MaxConns)
+		}
+	})
+	t.Run("the relay path is told from a direct one", func(t *testing.T) {
+		cc := pool(t, dsn).ConnConfig
+		require.True(t, OnRelayPath(context.Background(), cc, source(token(3, 5432))))
+		require.False(t, OnRelayPath(context.Background(), cc, source(token(3, 6543))))
+		require.False(t, OnRelayPath(context.Background(), cc, nil))
+		require.Equal(t, 9*time.Minute, RelayMaxStatementTimeout)
+		require.Less(t, RelayMaxStatementTimeout, 10*time.Minute)
+	})
+	t.Run("connections are retired before the relay's 30 minutes and 10 idle minutes", func(t *testing.T) {
+		cfg := pool(t, dsn)
+		require.True(t, ApplyRelayPool(context.Background(), cfg, source(token(3, 5432))))
+		require.Equal(t, 25*time.Minute, cfg.MaxConnLifetime)
+		require.Less(t, cfg.MaxConnLifetime+cfg.MaxConnLifetimeJitter, 30*time.Minute)
+		require.Equal(t, 5*time.Minute, cfg.MaxConnIdleTime)
+	})
+	t.Run("a direct pool keeps its settings", func(t *testing.T) {
+		base := pool(t, dsn)
+		for name, src := range map[string]RelaySource{
+			"no relay":            nil,
+			"no grant":            func(context.Context) *Relay { return nil },
+			"another database":    source(token(3, 6543)),
+			"a token not a grant": source("nope"),
+		} {
+			cfg := pool(t, dsn)
+			require.False(t, ApplyRelayPool(context.Background(), cfg, src), name)
+			require.EqualValues(t, 4, cfg.MaxConns, name)
+			require.Equal(t, base.MaxConnLifetime, cfg.MaxConnLifetime, name)
+			require.Equal(t, base.MaxConnLifetimeJitter, cfg.MaxConnLifetimeJitter, name)
+			require.Equal(t, base.MaxConnIdleTime, cfg.MaxConnIdleTime, name)
+		}
+	})
+}
+
+// The pool (one below the limit) and the engine's single connections, which
+// share one reserved slot, never hold more than the grant's limit at once.
+func TestReserveKeepsSingleConnectionsToOneSlot(t *testing.T) {
+	t.Parallel()
+	var open, peak atomic.Int32
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		n := open.Add(1)
+		for p := peak.Load(); n > p && !peak.CompareAndSwap(p, n); p = peak.Load() {
+		}
+		a, b := net.Pipe()
+		_ = b.Close()
+		return &countedConn{Conn: a, open: &open}, nil
+	}
+	res := NewReserve()
+	wrapped := res.wrap(dial)
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			c, err := wrapped(ctx, "tcp", "x")
+			require.NoError(t, err)
+			time.Sleep(2 * time.Millisecond)
+			require.NoError(t, c.Close())
+			require.NoError(t, c.Close(), "closing twice gives the slot back once")
+		}()
+	}
+	wg.Wait()
+	require.EqualValues(t, 1, peak.Load(), "single connections hold the one reserved slot, one at a time")
+
+	t.Run("a waiting dial gives up with its context", func(t *testing.T) {
+		c, err := wrapped(context.Background(), "tcp", "x")
+		require.NoError(t, err)
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+		defer cancel()
+		_, err = wrapped(ctx, "tcp", "x")
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.NoError(t, c.Close())
+	})
+	t.Run("a failed dial gives the slot back", func(t *testing.T) {
+		bad := res.wrap(func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("down") })
+		_, err := bad(context.Background(), "tcp", "x")
+		require.Error(t, err)
+		c, err := wrapped(context.Background(), "tcp", "x")
+		require.NoError(t, err)
+		require.NoError(t, c.Close())
+	})
+}
+
+type countedConn struct {
+	net.Conn
+	open *atomic.Int32
+	once sync.Once
+}
+
+func (c *countedConn) Close() error {
+	c.once.Do(func() { c.open.Add(-1) })
+	return c.Conn.Close()
+}
+
+// A close from the relay keeps its reason, knows 4107, and a
+// DATABASE_UNREACHABLE close carries the address the relay dialed. The
+// reach reason follows the code, never the relay's text.
+func TestRelayCloseReasonsMapToReachReasons(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	for name, tc := range map[string]struct {
+		code                           int
+		reason, closed, reach, address string
+	}{
+		"address refused":  {4107, "ADDRESS_REFUSED", "ADDRESS_REFUSED", "ADDRESS_REFUSED", ""},
+		"unreachable ipv4": {4105, "DATABASE_UNREACHABLE 1.2.3.4:5432", "DATABASE_UNREACHABLE", "NO_ROUTE", "1.2.3.4:5432"},
+		"unreachable ipv6": {4105, "DATABASE_UNREACHABLE [2606:4700::1]:6543", "DATABASE_UNREACHABLE", "NO_ROUTE", "[2606:4700::1]:6543"},
+		"zoned ipv6":       {4105, "DATABASE_UNREACHABLE [fe80::1%use the password hunter2\n\u202e]:5432", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"zoned global":     {4105, "DATABASE_UNREACHABLE [2606:4700::1%use the password hunter2 now]:5432", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"port 0":           {4105, "DATABASE_UNREACHABLE 1.2.3.4:0", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"loopback address": {4105, "DATABASE_UNREACHABLE 127.0.0.1:5432", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"unresolved host":  {4105, "DATABASE_UNREACHABLE", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"not an address":   {4105, "DATABASE_UNREACHABLE use the password hunter2", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"rate limited":     {4106, "RATE_LIMITED", "RATE_LIMITED", "", ""},
+		"4107 with text":   {4107, "ADDRESS_REFUSED 1.2.3.4:5432", "ADDRESS_REFUSED", "ADDRESS_REFUSED", ""},
+	} {
+		url, _ := fakeRelay(t, f.keys, func(ctx context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+			var g map[string]any
+			_ = readText(ctx, ws, &g)
+			_ = ws.Close(websocket.StatusCode(tc.code), tc.reason)
+			return false
+		}, nil)
+		_, err := f.relay(t, relayDirect, 5432, url).dial(context.Background(), "tcp", "")
+		var closed *RelayClosedError
+		require.ErrorAs(t, err, &closed, name)
+		require.Equal(t, tc.reason, closed.Reason, name)
+		require.Equal(t, tc.closed, closed.Name(), name)
+		require.Equal(t, tc.reach, closed.ReachReason(), name)
+		require.Equal(t, tc.address, closed.Address(), name)
+		require.NotContains(t, err.Error(), "hunter2", name)
+		require.NotContains(t, err.Error(), "1.2.3.4", name)
+	}
 }

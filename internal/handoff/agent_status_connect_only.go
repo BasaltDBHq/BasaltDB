@@ -246,6 +246,10 @@ func ConnectOnlyProblems(st State, ps *guidance.Problems, now time.Time) guidanc
 			func(b *guidance.Steps) string {
 				return trustRootMismatchSteps(b, s.Code, ps.ConnectBudget, st.DatabaseName)
 			})
+	case st.Problem == ProblemRelayDatabaseUnreachable:
+		dialed := st.RelayDialed
+		ps.Add(ProblemRelayDatabaseUnreachable, RelayDatabaseMessage(dialed),
+			func(b *guidance.Steps) string { return RelayDatabaseSteps(b, dialed) })
 	case st.Problem == ProblemUnreachable && st.Database != nil:
 		db := *st.Database
 		ps.Add(problemUnreachableFromBot, "this machine cannot reach "+st.DatabaseName,

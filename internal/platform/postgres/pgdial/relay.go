@@ -7,14 +7,19 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
-	"sync/atomic"
+	"strings"
+	"sync"
+	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
@@ -36,9 +41,32 @@ type Relay struct {
 	Signer channel.Signer
 	// grant is Token parsed (parsed).
 	grant relaygrant.Grant
+	// Observe, when set, is told how each dial through the relay ended:
+	// nil once the relay answered READY, else why not (a
+	// *RelayClosedError for a close code). It is never handed the grant.
+	Observe func(error)
+	// Reserve, when set, is the agent's one spare relay connection: the
+	// engine's own single connections (ConnectEngine) hold it, one at a
+	// time, while the pool is sized one below the grant's limit.
+	Reserve *Reserve
+	// Logins, when set, is the agent's first-login gate: the pool's
+	// connections log in one at a time until one succeeds, and a password
+	// the database refused is not sent again (LoginGate).
+	Logins *LoginGate
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
 	url string
+	// openTimeout replaces relayOpenTimeout and connectTimeout
+	// relayConnectTimeout, for tests; zero is the default.
+	openTimeout, connectTimeout time.Duration
+}
+
+// NewRelay is the relay that carries the connections token grants,
+// answering its challenge with signer. url is engine.json relayUrl ("" for
+// the grant's own relay host): a ws:// URL on a loopback address, checked
+// again on every dial.
+func NewRelay(token string, signer channel.Signer, url string) *Relay {
+	return &Relay{Token: token, Signer: signer, url: url}
 }
 
 // parsed is r with its token read. A token that is not a grant refuses
@@ -53,16 +81,13 @@ func (r *Relay) parsed() (*Relay, error) {
 	return &p, nil
 }
 
-// relaySource is the relay every runtime pool reads on each new
-// connection; nil, or a source that returns nil, is no relay.
-var relaySource atomic.Pointer[func() *Relay]
-
-func currentRelay() *Relay {
-	if src := relaySource.Load(); src != nil {
-		return (*src)()
-	}
-	return nil
-}
+// RelaySource is one agent's relay: the relay with that agent's own grant
+// for a new connection, or nil when the agent has none (the connection is
+// then direct). It is asked once per connection, with the connection's
+// context. A connection the grant does not name is direct too: one agent's
+// grant never carries another agent's connections, since each source holds
+// only its own agent's grant.
+type RelaySource func(ctx context.Context) *Relay
 
 // Why a connection the grant names does not go through the relay. Each is
 // refused: the engine never connects directly instead, and never sends a
@@ -130,6 +155,16 @@ func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 	// it (PROTOCOL), since its first bytes are not an SSLRequest. The pool
 	// cancels by deadline, which closes the connection instead.
 	cfg.DialFunc = r.dial
+	// Past READY the relay could still stall the SSLRequest, the
+	// handshake or the login; pgx bounds none of them unless the string
+	// sets connect_timeout, and a stalled connect would hold one of the
+	// grant's few connections.
+	if cfg.ConnectTimeout == 0 {
+		cfg.ConnectTimeout = relayConnectTimeout
+		if r.connectTimeout > 0 {
+			cfg.ConnectTimeout = r.connectTimeout
+		}
+	}
 	return nil
 }
 
@@ -183,7 +218,31 @@ const (
 // grant, the relay's challenge, the engine's signature, READY. The
 // returned conn carries the connection's raw bytes; pgx's own network and
 // address are not used.
-func (r *Relay) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+func (r *Relay) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	c, err := r.dialOnce(ctx, network, addr)
+	if r.Observe != nil {
+		r.Observe(err)
+	}
+	return c, err
+}
+
+// relayOpenTimeout bounds the socket's opening, from the dial to READY:
+// pgx sets no connect timeout of its own unless the connection string
+// names one, and a relay that accepts and then says nothing would hold
+// the pool's connect for good.
+const relayOpenTimeout = 15 * time.Second
+
+// relayConnectTimeout bounds a whole connect through the relay, opening,
+// TLS and login, when the connection string sets no connect_timeout.
+const relayConnectTimeout = 30 * time.Second
+
+func (r *Relay) dialOnce(ctx context.Context, _, _ string) (net.Conn, error) {
+	timeout := relayOpenTimeout
+	if r.openTimeout > 0 {
+		timeout = r.openTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	endpoint, dialed, err := r.endpoint()
 	if err != nil {
 		return nil, err
@@ -200,7 +259,7 @@ func (r *Relay) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		_ = ws.CloseNow()
 		return nil, err
 	}
-	return newRelayConn(ws, dialed), nil
+	return newRelayConn(ws, dialed, r.Observe), nil
 }
 
 // noRedirects fails the upgrade on a redirect: following one would send
@@ -224,9 +283,14 @@ func (r *Relay) endpoint() (endpoint, host string, err error) {
 	return r.url, u.Hostname(), nil
 }
 
+// loopback reports whether host is one of the loopback hosts relayUrl may
+// name: 127.0.0.1, ::1 or localhost, as config.CheckRelayURL accepts.
 func loopback(host string) bool {
-	ip := net.ParseIP(host)
-	return host == "localhost" || (ip != nil && ip.IsLoopback())
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	}
+	return false
 }
 
 // open runs the exchange before READY. A message out of place, a field the
@@ -277,11 +341,20 @@ var challengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var errRelayProtocol = errors.New("pgdial: the database relay sent a message out of place")
 
 // RelayClosedError is the relay closing the socket with one of its close
-// codes (CONTRACT.md, Database relay, Close codes). Only the code is kept:
-// the reason is the relay's text, and nothing reads it.
+// codes (CONTRACT.md, Database relay, Close codes). The reason is the
+// relay's text and decides nothing: it is kept only so a close
+// DATABASE_UNREACHABLE can name the address the relay dialed.
 type RelayClosedError struct {
 	Code int
+	// Reason is the close reason as the relay sent it.
+	Reason string
 }
+
+// The relay's close codes the engine acts on.
+const (
+	closeDatabaseUnreachable = 4105
+	closeAddressRefused      = 4107
+)
 
 // relayCloseNames are the relay's close codes.
 var relayCloseNames = map[int]string{
@@ -292,10 +365,53 @@ var relayCloseNames = map[int]string{
 	4104: "PROTOCOL",
 	4105: "DATABASE_UNREACHABLE",
 	4106: "RATE_LIMITED",
+	4107: "ADDRESS_REFUSED",
 }
 
 // Name is the close code's name, "" for a code the contract does not list.
 func (e *RelayClosedError) Name() string { return relayCloseNames[e.Code] }
+
+// The reach reasons a relay close maps to (CONTRACT.md, Connect, The reach
+// check).
+const (
+	reachAddressRefused = "ADDRESS_REFUSED"
+	reachNoRoute        = "NO_ROUTE"
+)
+
+// ReachReason is the reach reason of a close that says what the relay found
+// at the database: 4107 is ADDRESS_REFUSED and 4105 is NO_ROUTE. Any other
+// close is about the relay or the grant, not the database: "".
+func (e *RelayClosedError) ReachReason() string {
+	switch e.Code {
+	case closeAddressRefused:
+		return reachAddressRefused
+	case closeDatabaseUnreachable:
+		return reachNoRoute
+	}
+	return ""
+}
+
+// Address is the address the relay dialed, from a DATABASE_UNREACHABLE
+// reason of the form "DATABASE_UNREACHABLE <ip>:<port>" (or
+// "[<ipv6>]:<port>"). It is "" for any other close, for the plain reason
+// (the host did not resolve) and for a reason that is not an address: the
+// relay's text is never trusted.
+func (e *RelayClosedError) Address() string {
+	if e.Code != closeDatabaseUnreachable {
+		return ""
+	}
+	rest, ok := strings.CutPrefix(e.Reason, "DATABASE_UNREACHABLE ")
+	if !ok {
+		return ""
+	}
+	ap, err := netip.ParseAddrPort(rest)
+	// A zone is free text, port 0 is no port, and a non-global address is
+	// not one the relay dialed: none of it is shown.
+	if err != nil || ap.Addr().Zone() != "" || ap.Port() == 0 || !ap.Addr().IsGlobalUnicast() {
+		return ""
+	}
+	return ap.String()
+}
 
 func (e *RelayClosedError) Error() string {
 	if n := e.Name(); n != "" {
@@ -304,11 +420,114 @@ func (e *RelayClosedError) Error() string {
 	return "the database relay closed the connection with code " + strconv.Itoa(e.Code)
 }
 
-// relayError is err with a close from the relay as a RelayClosedError, its
-// reason dropped.
+// relayError is err with a close from the relay as a RelayClosedError.
 func relayError(err error) error {
-	if code := websocket.CloseStatus(err); code != -1 {
-		return &RelayClosedError{Code: int(code)}
+	var ce websocket.CloseError
+	if errors.As(err, &ce) {
+		return &RelayClosedError{Code: int(ce.Code), Reason: ce.Reason}
 	}
+	return err
+}
+
+// Pool settings on the relay path (CONTRACT.md, Database relay, Limits): the
+// relay closes a connection at its 30-minute lifetime and after 10 idle
+// minutes, so the pool retires its connections before either.
+const (
+	// RelayConnLifetime and RelayConnLifetimeJitter retire a connection
+	// after 25 to 27 minutes, below the relay's 30.
+	RelayConnLifetime       = 25 * time.Minute
+	RelayConnLifetimeJitter = 2 * time.Minute
+	// RelayConnIdleTime closes a connection idle for 5 minutes, below the
+	// relay's 10-minute idle timeout.
+	RelayConnIdleTime = 5 * time.Minute
+)
+
+// RelayMaxStatementTimeout is the longest statement timeout on the relay
+// path: below the relay's 10-minute idle timeout, which closes a connection
+// whose statement is still running with no bytes in either direction.
+const RelayMaxStatementTimeout = 9 * time.Minute
+
+// OnRelayPath reports whether a connection with cc's host and port goes
+// through relay's grant.
+func OnRelayPath(ctx context.Context, cc *pgx.ConnConfig, relay RelaySource) bool {
+	_, ok := relayFor(ctx, cc.Host, int(cc.Port), relay)
+	return ok
+}
+
+func relayFor(ctx context.Context, host string, port int, relay RelaySource) (*Relay, bool) {
+	if relay == nil {
+		return nil, false
+	}
+	r := relay(ctx)
+	if r == nil {
+		return nil, false
+	}
+	p, err := r.parsed()
+	if err != nil || !p.grant.Matches(host, port) {
+		return nil, false
+	}
+	return p, true
+}
+
+// ApplyRelayPool fits cfg, a pool config from PoolConfig, to the relay
+// when relay's grant names cfg's host and port: at most one connection
+// below the grant's open-connection limit (the engine's single connections
+// share the one it leaves, see Reserve; the pool never grows past the size
+// the caller set), and connections retired before the relay closes
+// them. It reports whether the pool is on the relay path; any other pool
+// (nil relay, no grant, another database) is left as it is.
+func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource) bool {
+	p, ok := relayFor(ctx, cfg.ConnConfig.Host, int(cfg.ConnConfig.Port), relay)
+	if !ok {
+		return false
+	}
+	if n := int32(p.grant.Limits.OpenConnections) - 1; n >= 1 && n < cfg.MaxConns {
+		cfg.MaxConns = n
+	}
+	if cfg.MinConns > cfg.MaxConns {
+		cfg.MinConns = cfg.MaxConns
+	}
+	cfg.MaxConnLifetime = RelayConnLifetime
+	cfg.MaxConnLifetimeJitter = RelayConnLifetimeJitter
+	cfg.MaxConnIdleTime = RelayConnIdleTime
+	return true
+}
+
+// Reserve is one agent's spare relay connection: ConnectEngine's single
+// connections take it one at a time, waiting with their context, so the
+// pool plus the singles never pass the grant's open-connection limit.
+type Reserve struct{ slot chan struct{} }
+
+// NewReserve is an agent's Reserve.
+func NewReserve() *Reserve { return &Reserve{slot: make(chan struct{}, 1)} }
+
+// wrap is dial that first takes the slot and gives it back when the
+// connection it opened closes, or when the dial fails.
+func (r *Reserve) wrap(dial pgconn.DialFunc) pgconn.DialFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		select {
+		case r.slot <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		var once sync.Once
+		release := func() { once.Do(func() { <-r.slot }) }
+		c, err := dial(ctx, network, addr)
+		if err != nil {
+			release()
+			return nil, err
+		}
+		return &slotConn{Conn: c, release: release}, nil
+	}
+}
+
+type slotConn struct {
+	net.Conn
+	release func()
+}
+
+func (c *slotConn) Close() error {
+	err := c.Conn.Close()
+	c.release()
 	return err
 }

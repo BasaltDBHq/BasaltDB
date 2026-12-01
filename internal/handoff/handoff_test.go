@@ -54,8 +54,9 @@ type fakeCollector struct {
 	err     error
 	calls   int
 	reports []report
-	// trustRoot is the certificate authority the hold carries.
-	trustRoot string
+	// trustRoot is the certificate authority the hold carries, relayGrant
+	// the database relay grant.
+	trustRoot, relayGrant string
 }
 
 type report struct {
@@ -74,7 +75,7 @@ func (c *fakeCollector) Collect(_ context.Context, id, fp string) (Collected, er
 	if phase == "" {
 		phase = HoldSetUp
 	}
-	return Collected{Address: c.addr, Phase: phase, TrustRoot: c.trustRoot}, c.err
+	return Collected{Address: c.addr, Phase: phase, TrustRoot: c.trustRoot, RelayGrant: c.relayGrant}, c.err
 }
 
 func (c *fakeCollector) Report(_ context.Context, id, fp string, a setupcode.Address, r Reach) error {
@@ -93,6 +94,8 @@ type fakeProber struct {
 	ip     netip.Addr
 	users  []string
 	probes int
+	// relayProbes counts the probes through the relay.
+	relayProbes int
 	// approved records every Approve; pin and approveErr are its answer.
 	approved   []string
 	pin        Pin
@@ -127,6 +130,19 @@ func (p *fakeProber) ProbeAt(_ context.Context, _ setupcode.Address, ip netip.Ad
 		return Probed{}, p.err
 	}
 	return Probed{IP: ip, ChannelBinding: true}, nil
+}
+
+// ProbeRelay answers as ProbeAt does, and counts in relayProbes: it never
+// resolves and never sends a login.
+func (p *fakeProber) ProbeRelay(_ context.Context, a setupcode.Address) (Probed, error) {
+	if err := a.Check(testProviders); err != nil {
+		return Probed{}, err
+	}
+	p.relayProbes++
+	if p.err != nil {
+		return Probed{}, p.err
+	}
+	return Probed{ChannelBinding: true}, nil
 }
 
 // fakeFiles keeps the agent's files in memory and records each use, so a
@@ -823,7 +839,7 @@ func TestSavedConnStringVerifiesSupabaseHost(t *testing.T) {
 	require.Equal(t, ReasonTLSNotVerified, reasonOf(login("db.otherprojectref000000.supabase.co")))
 
 	// In production the engine opens it with Supabase's real root.
-	pool, err := pgdial.PoolConfig(ConnString(a, fixtureRole, "pw", false))
+	pool, err := pgdial.PoolConfig(ConnString(a, fixtureRole, "pw", false), nil)
 	require.NoError(t, err)
 	cc := pool.ConnConfig.Copy()
 	require.NoError(t, pool.BeforeConnect(context.Background(), cc))

@@ -61,6 +61,9 @@ func (c *Client) CollectAddress(ctx context.Context, req connecthandoff.CollectR
 		Address:   setupcode.Address{Host: t.GetHost(), Port: int(t.GetPort()), Database: t.GetDatabase(), Tenant: t.GetTenant()},
 		Phase:     res.Msg.GetPhase(),
 		TrustRoot: res.Msg.GetTrustRoot(),
+		// Only a SET_UP hold carries one; the engine checks it before it
+		// stores it, and never logs it.
+		RelayGrant: res.Msg.GetRelayGrant(),
 	}, nil
 }
 

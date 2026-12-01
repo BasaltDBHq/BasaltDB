@@ -58,6 +58,9 @@ type Deps struct {
 	// Vault reports the engine's Vault connection for status; status leaves
 	// vault out when nil.
 	Vault VaultReporter
+	// Relay reports the database relay for status; nil when the agent's
+	// database is reached directly.
+	Relay RelayReporter
 	// Update gives the newer release the engine knows of, from its daily
 	// check (CONTRACT.md, Update notice); optional, nil or a nil result
 	// when none.

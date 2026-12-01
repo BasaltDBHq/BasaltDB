@@ -103,3 +103,23 @@ func TestLoadRefusesVault(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckRelayURL(t *testing.T) {
+	t.Parallel()
+	for _, ok := range []string{"", "ws://127.0.0.1:8788", "ws://[::1]:8788/v1/engines/x/database", "ws://localhost:1/"} {
+		require.NoError(t, config.CheckRelayURL(ok), ok)
+	}
+	for _, bad := range []string{
+		"wss://db-relay-us.basaltvault.app/v1/engines/x/database",
+		"ws://db-relay-us.basaltvault.app",
+		"ws://127.0.0.2:8788",
+		"ws://localhost.evil.io:8788",
+		"http://127.0.0.1:8788",
+		"wss://127.0.0.1:8788",
+		"ws://user@127.0.0.1:8788",
+		"ws://127.0.0.1:8788?x=1",
+		"ws://127.0.0.1:8788#x",
+	} {
+		require.Error(t, config.CheckRelayURL(bad), bad)
+	}
+}

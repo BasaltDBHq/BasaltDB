@@ -170,6 +170,10 @@ type Prober struct {
 	// Guard keeps the probes of one address from sending wrong passwords
 	// back to back; nil never limits. internal/app gives the engine's own.
 	Guard *ProbeGuard
+	// Relay is the reach probe through the agent's database relay
+	// (ProbeRelay); nil probes nothing through it. internal/app gives
+	// each connect-only agent its own, over that agent's grant.
+	Relay RelayReach
 	// Now is the clock certificates are checked at; nil is time.Now.
 	Now func() time.Time
 	// Errors reads the server's message of a refused login (Supabase's
@@ -354,6 +358,71 @@ func (p Prober) ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr,
 		}
 	}
 	return Probed{}, &ReachError{Reason: reasonOf(last)}
+}
+
+// RelayReach checks host and port through the agent's database relay
+// with the TLS handshake and the certificate check alone: no startup
+// message, no user, no password (CONTRACT.md, Database relay, Probing and
+// the first login). It reports whether the connection uses channel
+// binding, which the relay path decides from the host's built-in trust
+// profile. A host the relay path does not carry is
+// setupcode.ErrAddressInvalid, and a relay that could not reach the
+// database a *RelayDatabaseError.
+type RelayReach func(ctx context.Context, host string, port int) (channelBinding bool, err error)
+
+// RelayDatabaseError is a relay that answered but could not reach the
+// database (close code DATABASE_UNREACHABLE, problem
+// RELAY_DATABASE_UNREACHABLE): the database is down, or its host banned the
+// relay's shared address after wrong passwords.
+type RelayDatabaseError struct {
+	// Address is the database address the relay dialed (ip:port), ""
+	// when the relay named none.
+	Address string
+}
+
+func (e *RelayDatabaseError) Error() string {
+	return "the database relay could not reach the database"
+}
+
+// RelayUnavailableError is a probe through the relay that ended on the
+// relay's side, before the database's certificate was seen: the relay does
+// not answer, limits the account (RATE_LIMITED), refuses the grant, or
+// closed for another reason. It says nothing of the database, so the setup
+// keeps waiting and probes again later.
+type RelayUnavailableError struct{ Err error }
+
+func (e *RelayUnavailableError) Error() string {
+	return "the database relay did not carry the probe: " + e.Err.Error()
+}
+
+func (e *RelayUnavailableError) Unwrap() error { return e.Err }
+
+// ProbeRelay checks a's shape and probes it through the agent's database
+// relay (Relay): a TLS handshake whose certificate verifies for a's host,
+// and no login, so nothing it does can count as a wrong password. The host
+// is not resolved on this machine and no pin is used: the relay path
+// trusts the built-in profile alone. A certificate that does not verify,
+// or a plain-text answer, is a *ReachError (TLS_NOT_VERIFIED); a relay
+// that could not reach the database a *RelayDatabaseError; anything else
+// failed on the relay's side, a *RelayUnavailableError.
+func (p Prober) ProbeRelay(ctx context.Context, a setupcode.Address) (Probed, error) {
+	if err := a.Check(p.Providers); err != nil {
+		return Probed{}, err
+	}
+	if p.Relay == nil {
+		return Probed{}, errors.New("handoff: the prober has no relay probe")
+	}
+	binding, err := p.Relay(ctx, a.Host, a.Port)
+	var rd *RelayDatabaseError
+	switch {
+	case err == nil:
+		return Probed{ChannelBinding: binding}, nil
+	case errors.Is(err, setupcode.ErrAddressInvalid), errors.As(err, &rd):
+		return Probed{}, err
+	case errors.Is(err, pgtls.ErrNoTLS), reasonOf(err) == ReasonTLSNotVerified:
+		return Probed{}, &ReachError{Reason: ReasonTLSNotVerified}
+	}
+	return Probed{}, &RelayUnavailableError{Err: err}
 }
 
 // reasonOf is why a probe login that proved nothing failed: TIMEOUT for no

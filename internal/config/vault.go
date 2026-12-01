@@ -37,6 +37,22 @@ func CheckVaultURL(raw string) error {
 	return nil
 }
 
+// CheckRelayURL accepts an empty relayUrl, or a ws:// URL on a loopback
+// address (CONTRACT.md, Database relay, The socket): unlike vaultUrl it is
+// the whole URL, path included. Anything else is refused, so a config file
+// cannot send the database connection to another host.
+func CheckRelayURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "ws" || u.User != nil || u.Opaque != "" ||
+		!vaultLoopbackHosts[strings.ToLower(u.Hostname())] || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
+		return fmt.Errorf("relayUrl %q: it is for development and tests only and must be a ws:// URL on 127.0.0.1, [::1] or localhost; remove it to use the database relay", raw)
+	}
+	return nil
+}
+
 // VaultEnabled reports whether the engine dials out to the Vault: vault is
 // ON and the pages are the portal. A passkey with RP ID localhost cannot
 // sign on the portal, so local pages never use the Vault.

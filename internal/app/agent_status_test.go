@@ -271,6 +271,7 @@ func statusCasesFor(operatedBy string) map[string]statusCase {
 	}
 	maps.Copy(cases, trustStatusCases(operatedBy))
 	maps.Copy(cases, connectOnlyStatusCases(operatedBy))
+	maps.Copy(cases, relayStatusCases(operatedBy))
 	return cases
 }
 
@@ -926,3 +927,5 @@ func (failingFinisher) PendingRecorded(context.Context, uuid.UUID) (bool, bool, 
 }
 
 func (f failingFinisher) Finish(context.Context, string, bool) error { return f.err }
+
+func (failingFinisher) OwnFirst() bool { return false }

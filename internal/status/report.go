@@ -33,6 +33,7 @@ type statusDeps struct {
 	devLocalPages             bool
 	connectBudget             int
 	vault                     VaultReporter
+	relay                     RelayReporter
 	portal                    PortalReporter
 	plugins                   PluginReporter
 	crashDirs                 []string
@@ -59,7 +60,7 @@ type statusDeps struct {
 func (sc *Service) statusDeps() statusDeps {
 	return statusDeps{
 		name: sc.core.Name, operatedBy: sc.deps.OperatedBy, build: sc.deps.Build, startedBy: sc.deps.StartedBy, pagesBase: sc.core.PagesBase, pagesOrigin: sc.core.PagesOrigin,
-		sameUser: sc.deps.SameUser, devLocalPages: sc.deps.DevLocalPages, connectBudget: sc.deps.ConnectBudget, engineReachable: true, vault: sc.deps.Vault, portal: sc.deps.Portal, plugins: sc.deps.Plugins,
+		sameUser: sc.deps.SameUser, devLocalPages: sc.deps.DevLocalPages, connectBudget: sc.deps.ConnectBudget, engineReachable: true, vault: sc.deps.Vault, relay: sc.deps.Relay, portal: sc.deps.Portal, plugins: sc.deps.Plugins,
 		crashDirs: sc.deps.CrashDirs, linkBudget: sc.core.LinkBudget, access: sc.deps.Access,
 		engineRecord: sc.deps.EngineRecord, trust: sc.deps.Trust, cmds: sc.core.Commands, probe: sc.deps.Probe, watch: sc.setupWatch(),
 		errs: sc.core.Errors, latestGuard: sc.deps.LatestGuardVersion, crashReports: sc.deps.CrashReports, crashFile: sc.deps.CrashFile,
@@ -99,6 +100,11 @@ func (s statusDeps) report(ctx context.Context) (guidance.StatusReport, error) {
 		setup.AddProblem(&ps)
 	}
 
+	viaRelay := false
+	if s.relay != nil {
+		r.Relay = s.relay.Status()
+		viaRelay = s.relay.AddProblem(&ps)
+	}
 	st, err := s.probe.GuardStatus(ctx)
 	// A pending INSTALL code explains a role that cannot log in or a guard
 	// that is not there yet; any other failure is reported as it is.
@@ -107,7 +113,7 @@ func (s statusDeps) report(ctx context.Context) (guidance.StatusReport, error) {
 	case err != nil:
 		r.Guard = guidance.GuardStatus{State: guardmodel.GuardUnknown, Build: s.latestGuard()}
 		if !explained {
-			s.addUnreachable(ctx, &ps, err, trust)
+			s.addUnreachable(ctx, &ps, err, trust, viaRelay)
 		}
 	default:
 		r.Guard = guardStatusDTO(st)

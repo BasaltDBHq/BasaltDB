@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -132,39 +133,113 @@ func Connect(ctx context.Context, dsn string) (*pgx.Conn, error) {
 	return pgx.ConnectConfig(ctx, cfg)
 }
 
-// PoolConfig parses dsn for a pool and applies DefaultMode. Its
+// PingTimeout bounds the check a pool makes on a connection that sat idle
+// before handing it out. pgx pings a pooled connection idle for at least a
+// second and discards it when the ping fails, but waits for that ping with
+// no limit of its own. A connection that died while the machine slept or
+// was paused (a laptop, a bot's computer) can leave that ping waiting until
+// TCP gives up, which takes minutes; with the bound the pool discards it
+// and opens a fresh one.
+const PingTimeout = 5 * time.Second
+
+// PoolConfig parses dsn for a pool and applies DefaultMode and PingTimeout. Its
 // BeforeConnect trusts, on each new connection's copy of the config, the
 // roots of the profile that matches each host as Trust gives them then. A
 // caller that sets its own BeforeConnect calls the one it replaces first.
-func PoolConfig(dsn string) (*pgxpool.Config, error) {
-	return poolConfig(dsn, Trust, currentRelay)
+//
+// relay is one agent's database relay on the engine: a new connection to
+// the host and port its grant names goes through the relay, on its
+// stricter rules, or fails. nil relay (the CLI, tests) is always direct.
+func PoolConfig(dsn string, relay RelaySource) (*pgxpool.Config, error) {
+	return poolConfig(dsn, Trust, relay)
 }
 
 // poolConfig is PoolConfig with the trust profiles and the database relay
 // read from trust and relay on each new connection. A connection to the
 // host and port the relay's grant names goes through the relay, on its
 // stricter rules, or fails; every other connection is direct.
-func poolConfig(dsn string, trust func() *trustprofile.Set, relay func() *Relay) (*pgxpool.Config, error) {
+func poolConfig(dsn string, trust func() *trustprofile.Set, relay RelaySource) (*pgxpool.Config, error) {
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
 	}
 	apply(dsn, cfg.ConnConfig)
-	cfg.BeforeConnect = func(_ context.Context, cc *pgx.ConnConfig) error {
-		set := trust()
-		if r := relay(); r != nil {
-			p, err := r.parsed()
-			if err != nil {
-				return err
-			}
-			if p.grant.Matches(cc.Host, int(cc.Port)) {
-				return p.relayConfig(&cc.Config, set)
-			}
+	cfg.PingTimeout = PingTimeout
+	cfg.BeforeConnect = func(ctx context.Context, cc *pgx.ConnConfig) error {
+		rl, err := route(ctx, &cc.Config, trust(), relay)
+		if err == nil && rl != nil && rl.Logins != nil {
+			// The pool's logins through the relay: one at a time, and
+			// never again with a credential the database refused
+			// (CONTRACT.md, Database relay, Probing and the first login).
+			rl.Logins.install(&cc.Config, true)
 		}
-		trustConfig(&cc.Config, set)
-		return nil
+		return err
 	}
 	return cfg, nil
+}
+
+// route makes cfg, a new connection's config, go through the relay that
+// relay gives (one agent's) when its grant names cfg's host and port, on the relay's stricter
+// rules or not at all; any other connection is direct and trusts set's
+// profiles.
+func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay RelaySource) (*Relay, error) {
+	if relay == nil {
+		trustConfig(cfg, set)
+		return nil, nil //nolint:nilnil // a nil Relay is a direct connection
+	}
+	if r := relay(ctx); r != nil {
+		p, err := r.parsed()
+		if err != nil {
+			return nil, err
+		}
+		if p.grant.Matches(cfg.Host, int(cfg.Port)) {
+			err = p.relayConfig(cfg, set)
+			return p, err
+		}
+	}
+	trustConfig(cfg, set)
+	return nil, nil //nolint:nilnil // a nil Relay is a direct connection
+}
+
+// ConnectEngine is Connect for a connection the engine opens on an
+// agent's own credential outside its pool: it goes through the database
+// relay with that agent's relay, as the agent's pool does (PoolConfig);
+// nil relay is Connect. Never use it for a probe with a wrong password:
+// through the relay, a host may ban the address the relay uses.
+// Through the relay its login waits its turn at the agent's LoginGate and
+// a refusal is recorded there, as the pool's are.
+func ConnectEngine(ctx context.Context, dsn string, relay RelaySource) (*pgx.Conn, error) {
+	return connectEngine(ctx, dsn, Trust(), relay, true)
+}
+
+// ConnectPending is ConnectEngine for a credential the database is
+// expected to refuse until the person acts (a .pending credential, before
+// its code ran): through the relay its login waits its turn and is refused
+// at once for a credential the gate holds refused, but its own refusal is
+// not recorded. The caller limits how often it tries.
+func ConnectPending(ctx context.Context, dsn string, relay RelaySource) (*pgx.Conn, error) {
+	return connectEngine(ctx, dsn, Trust(), relay, false)
+}
+
+// connectEngine is ConnectEngine with set's profiles and relay's relay;
+// record says whether the gate records the login's refusal.
+func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay RelaySource, record bool) (*pgx.Conn, error) {
+	cfg, err := pgx.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	apply(dsn, cfg)
+	rl, err := route(ctx, &cfg.Config, set, relay)
+	if err != nil {
+		return nil, err
+	}
+	if rl != nil && rl.Logins != nil {
+		rl.Logins.install(&cfg.Config, record)
+	}
+	if rl != nil && rl.Reserve != nil {
+		cfg.DialFunc = rl.Reserve.wrap(cfg.DialFunc)
+	}
+	return pgx.ConnectConfig(ctx, cfg)
 }
 
 // TrustOfConfig is what verifies the certificate of cfg's first host, a

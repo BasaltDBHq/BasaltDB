@@ -5,6 +5,9 @@ package handoff
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,7 +16,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -206,6 +211,80 @@ func TestARefusedPendingLoginIsNotAnError(t *testing.T) {
 func pendingDSN(password string) []byte {
 	u := url.URL{Scheme: "postgres", User: url.UserPassword("bt_agent_bot", password), Host: "db:5432", Path: "/app"}
 	return []byte(u.String() + "\n")
+}
+
+// memRefusals is a PendingRefusals in memory, with a fixed key.
+type memRefusals struct {
+	mu  sync.Mutex
+	key string
+}
+
+func (m *memRefusals) Sum(b []byte) (string, error) {
+	h := hmac.New(sha256.New, []byte("test key"))
+	h.Write(b)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (m *memRefusals) Refused() (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.key, nil
+}
+
+func (m *memRefusals) SetRefused(key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.key = key
+	return nil
+}
+
+// A refused .pending credential is kept in Refusals: a new Finisher (an
+// engine restart or an agent rebuild) sends it no more, two concurrent
+// checks send it once, and a .pending file that is gone clears it.
+func TestARefusedPendingCredentialSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	id := uuid.Must(uuid.NewV7())
+	store := &memRefusals{}
+	var mu sync.Mutex
+	logins := 0
+	refusing := func(context.Context, string) (AgentLogin, error) {
+		mu.Lock()
+		logins++
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		return nil, fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: "28P01", Message: "password authentication failed"})
+	}
+	f, _, _ := fileFinisher(t, id)
+	f.RelayPath, f.Refusals, f.Connect = true, store, refusing
+	pending := f.CredFile + config.PendingSuffix
+	require.NoError(t, config.WriteFile(pending, pendingDSN("new")))
+
+	var wg sync.WaitGroup
+	errs, has := make([]error, 2), make([]bool, 2)
+	for i := range 2 {
+		wg.Go(func() { _, has[i], errs[i] = f.PendingRecorded(context.Background(), id) })
+	}
+	wg.Wait()
+	for i := range 2 {
+		require.NoError(t, errs[i])
+		require.False(t, has[i])
+	}
+	require.Equal(t, 1, logins, "two concurrent checks send one login")
+	require.NotEmpty(t, store.key)
+	require.NotContains(t, store.key, "new", "a keyed hash, never the password")
+
+	restarted := &Finisher{
+		ConfigPath: f.ConfigPath, Agent: f.Agent, CredFile: f.CredFile, Files: f.Files, Login: f.Login, Parse: f.Parse,
+		Password: f.Password, Reset: f.Reset, Connect: refusing, Errors: f.Errors, Log: f.Log, RelayPath: true, Refusals: store,
+	}
+	_, _, err := restarted.PendingRecorded(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, 1, logins, "after a restart the refused credential is not sent again")
+
+	require.NoError(t, os.Remove(pending))
+	_, _, err = restarted.PendingRecorded(context.Background(), id)
+	require.NoError(t, err)
+	require.Empty(t, store.key, "no .pending file: the refusal is gone")
 }
 
 func TestARefusedPendingCredentialIsSentOnceThroughTheRelay(t *testing.T) {

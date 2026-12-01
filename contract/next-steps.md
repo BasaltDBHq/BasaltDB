@@ -191,7 +191,7 @@ Status problems (`status` tool, every one +pm):
 | `ENGINE_UNREACHABLE` | `ERROR` | P `RUN_COMMAND` (start the engine), P `TELL_AGENT`, A `STOP` |
 | `DATABASE_UNREACHABLE` | `ERROR` | A `ASK_PERSON` (check the database is up) |
 | `TOO_MANY_CONNECTIONS` | `ERROR` | A `ASK_PERSON` (stop a second engine for the agent, or wait for stale sessions to close; the error's person message) |
-| `CREDENTIAL_REJECTED` | `ERROR` | A `RUN_COMMAND` (`basalt init`: its page sets a new password), P `TELL_AGENT`, A `STOP` |
+| `CREDENTIAL_REJECTED` | `ERROR` | A `RUN_COMMAND` (`basalt init`: its page sets a new password), P `TELL_AGENT`, A `STOP`. On the [database relay](database-relay.md#probing-and-the-first-login) the engine does not send a refused credential again until it changes; deleting `<stateDir>/<agent>.relay-refused.json` and restarting the engine lifts that by hand |
 | `GUARD_MISSING` | `ERROR` | A `RUN_COMMAND` (`basalt init`: its page installs the guard again), P `TELL_AGENT`, A `STOP` |
 | `GUARD_OUTDATED` | `ERROR` | P `OPEN_LINK` (the setup page's `UPDATE` link, when the engine serves it and the guard is not below the update floor; else A `RUN_COMMAND` `basalt init`, whose page updates the guard; below the floor, an install from 0.0.1, the `personMessage` says to remove the install first, with the link to [Remove an older install](../docs/remove-old-install.md), then set up again), P `TELL_AGENT`, A `STOP` |
 | `GUARD_UPGRADE_AVAILABLE` | `WARNING` | A `ASK_PERSON` (whether to update the guard now), then on the person's yes P `OPEN_LINK` (the setup page's `UPDATE` link, when the engine serves it; else A `RUN_COMMAND` `basalt init`, whose page updates the guard) |

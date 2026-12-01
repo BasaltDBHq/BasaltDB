@@ -2,11 +2,15 @@ package pgdial
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/binary"
+	"encoding/hex"
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -358,25 +362,72 @@ func (m *memLogins) Save(keys []string) error {
 	return nil
 }
 
-// A refused credential is kept in the agent's store, so a gate made after
-// a restart refuses it without dialing; the oldest goes past maxRefused,
-// and a login that succeeds clears them all (the credential changed).
+// Sum is a keyed hash with a fixed test key.
+func (m *memLogins) Sum(b []byte) (string, error) {
+	h := hmac.New(sha256.New, []byte("test key"))
+	h.Write(b)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// A refused credential is kept in the agent's store, as the store's keyed
+// hash and never the password, so a gate made after a restart refuses it
+// without dialing; the oldest goes past maxRefused, a pooler's unknown-user
+// answer stays in memory only, and a login that succeeds clears them all
+// (the credential changed).
 func TestRelayRefusedCredentialSurvivesARestart(t *testing.T) {
 	t.Parallel()
 	store := &memLogins{}
 	g := NewLoginGate(store)
-	key := loginKey("agent", "secret")
+	key := g.key("agent", "secret")
+	want, _ := store.Sum([]byte("basalt-relay-login\x00agent\x00secret"))
+	require.Equal(t, want, key, "the store's keyed hash")
 	g.record(key, loginRejected)
-	require.Len(t, store.keys, 1)
+	require.Equal(t, []string{key}, store.keys)
 	require.True(t, NewLoginGate(store).isRefused(key), "after a restart")
+
+	tenant := g.key("agent", "pooler")
+	g.record(tenant, loginRejectedForNow)
+	require.True(t, g.isRefused(tenant))
+	require.Equal(t, []string{key}, store.keys, "a pooler's unknown-user answer is not kept")
+	require.False(t, NewLoginGate(store).isRefused(tenant))
+
 	for i := range maxRefused {
-		g.record(loginKey("agent", strconv.Itoa(i)), loginRejected)
+		g.record(g.key("agent", strconv.Itoa(i)), loginRejected)
 	}
 	require.Len(t, store.keys, maxRefused)
 	require.False(t, NewLoginGate(store).isRefused(key), "the oldest went first")
-	g.record(loginKey("agent", "right"), loginOK)
+	g.record(g.key("agent", "right"), loginOK)
 	require.Empty(t, store.keys)
-	require.False(t, NewLoginGate(store).isRefused(loginKey("agent", "0")))
+	require.False(t, NewLoginGate(store).isRefused(g.key("agent", "0")))
+	require.True(t, strings.HasPrefix(NewLoginGate(nil).key("agent", "secret"), "mem:"), "no store: a hash in memory only")
+}
+
+// pgx's CancelRequest dials through the same config as the connection's
+// login. That dial is not a login: it never waits for a turn, even one
+// another login holds, and never records.
+func TestRelayCancelDialTakesNoTurn(t *testing.T) {
+	t.Parallel()
+	g := NewLoginGate(nil)
+	cfg, err := pgconn.ParseConfig(relayDSN("db.example.com", 5432, ""))
+	require.NoError(t, err)
+	dials := 0
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) {
+		dials++
+		c, _ := net.Pipe()
+		return c, nil
+	}
+	g.install(cfg, true)
+	c, err := cfg.DialFunc(context.Background(), "tcp", "db.example.com:5432")
+	require.NoError(t, err)
+	require.NoError(t, c.Close(), "the login ends; its turn is given back")
+	g.slot <- struct{}{} // another login holds the turn
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	c, err = cfg.DialFunc(ctx, "tcp", "db.example.com:5432")
+	require.NoError(t, err, "the cancel dial does not wait for the turn")
+	_ = c.Close()
+	require.Equal(t, 2, dials)
+	<-g.slot
 }
 
 // The engine's single connections take their turn at the gate too: one
@@ -423,7 +474,7 @@ func TestLoginAnswer(t *testing.T) {
 		"sasl step":          {authRequest(10, []byte("SCRAM-SHA-256\x00\x00")), -1},
 		"wrong password":     {pgError("28P01", "password authentication failed"), loginRejected},
 		"no such role":       {pgError("28000", "role does not exist"), loginRejected},
-		"pooler tenant":      {pgError("XX000", "Tenant or user not found"), loginRejected},
+		"pooler tenant":      {pgError("XX000", "Tenant or user not found"), loginRejectedForNow},
 		"other internal":     {pgError("XX000", "something broke"), loginUnknown},
 		"parameter":          {append([]byte{'S', 0, 0, 0, 8}, "a\x00b\x00"...), -1},
 		"bad length":         {[]byte{'R', 0, 0, 0, 1}, loginUnknown},
@@ -438,12 +489,13 @@ func TestLoginAnswer(t *testing.T) {
 	require.True(t, more, "a message split across reads waits for the rest")
 
 	// Split across reads, after a SASL step.
-	a := &loginAttempt{gate: NewLoginGate(nil), key: loginKey("u", "p"), record: true}
+	gate := NewLoginGate(nil)
+	a := &loginAttempt{gate: gate, key: gate.key("u", "p"), record: true}
 	w := &loginWatch{a: a}
 	stream := append(authRequest(10, []byte("SCRAM-SHA-256\x00\x00")), pgError("28P01", "password authentication failed")...)
 	for i := range stream {
 		w.see(stream[i : i+1])
 	}
-	rejected := a.gate.isRefused(loginKey("u", "p"))
+	rejected := a.gate.isRefused(gate.key("u", "p"))
 	require.True(t, rejected)
 }

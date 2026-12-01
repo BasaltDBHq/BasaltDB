@@ -30,10 +30,13 @@ const (
 // first.
 const maxRefused = 8
 
-// LoginStore keeps a gate's refused credentials, as hex loginKey hashes,
-// across engine restarts (internal/app gives the agent's file in the
-// engine's state directory). Load of a store with nothing is no error.
+// LoginStore keeps a gate's refused credentials, as keyed hashes, across
+// engine restarts (internal/app gives the agent's file in the engine's
+// state directory). Sum is the store's keyed hash (HMAC-SHA256 under a key
+// of the engine's own) of a credential; Load of a store with nothing is no
+// error.
 type LoginStore interface {
+	Sum(b []byte) (string, error)
 	Load() ([]string, error)
 	Save(keys []string) error
 }
@@ -46,9 +49,11 @@ type LoginStore interface {
 // got the database's answer; and a credential the database refused is
 // never sent again: every later connection with it fails at once with
 // 28P01, without dialing. A new password (the person's fix) logs in again.
-// The refused credentials are kept, as hashes, in the agent's LoginStore,
-// so an engine restart does not send one again either; a login that
-// succeeds clears them, since the credential changed.
+// A class 28 refusal is kept, as a keyed hash, in the agent's LoginStore,
+// so an engine restart does not send it again either; a pooler's
+// unknown-user answer, which a pooler may give for a moment, is kept in
+// memory only. A login that succeeds clears them all, since the credential
+// changed.
 //
 // The gate reads the login's answer from the server's messages after TLS,
 // through the connection's frontend, so it never needs pgx to say why a
@@ -60,9 +65,15 @@ type LoginGate struct {
 	store LoginStore
 
 	mu sync.Mutex
-	// refused are the credentials the database refused, as loginKey, the
-	// oldest first.
-	refused [][sha256.Size]byte
+	// refused are the credentials the database refused, the oldest first.
+	refused []refusal
+}
+
+// refusal is one refused credential: its key, and whether it is kept in
+// the store.
+type refusal struct {
+	key  string
+	kept bool
 }
 
 // NewLoginGate is an agent's LoginGate, with the refused credentials store
@@ -79,11 +90,7 @@ func NewLoginGate(store LoginStore) *LoginGate {
 		return g
 	}
 	for _, k := range keys {
-		var key [sha256.Size]byte
-		if raw, err := hex.DecodeString(k); err == nil && len(raw) == len(key) {
-			copy(key[:], raw)
-			g.refused = append(g.refused, key)
-		}
+		g.refused = append(g.refused, refusal{key: k, kept: true})
 	}
 	if len(g.refused) > maxRefused {
 		g.refused = g.refused[len(g.refused)-maxRefused:]
@@ -91,9 +98,18 @@ func NewLoginGate(store LoginStore) *LoginGate {
 	return g
 }
 
-// loginKey stands for user's password without holding it.
-func loginKey(user, password string) [sha256.Size]byte {
-	return sha256.Sum256([]byte("basalt-relay-login\x00" + user + "\x00" + password))
+// key stands for user's password without holding it: the store's keyed
+// hash, or, with no store or when it cannot hash, a hash kept in memory
+// only (an unsalted hash never reaches a file).
+func (g *LoginGate) key(user, password string) string {
+	b := []byte("basalt-relay-login\x00" + user + "\x00" + password)
+	if g.store != nil {
+		if sum, err := g.store.Sum(b); err == nil {
+			return sum
+		}
+	}
+	sum := sha256.Sum256(b)
+	return "mem:" + hex.EncodeToString(sum[:])
 }
 
 // errLoginRejected is a connection the gate refuses without dialing: the
@@ -108,32 +124,37 @@ func errLoginRejected() error {
 }
 
 // isRefused reports whether the database refused key's credential.
-func (g *LoginGate) isRefused(key [sha256.Size]byte) bool {
+func (g *LoginGate) isRefused(key string) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for _, k := range g.refused {
-		if k == key {
+	for _, r := range g.refused {
+		if r.key == key {
 			return true
 		}
 	}
 	return false
 }
 
-// record notes the database's answer to key's login, and saves the refused
-// credentials when they changed.
-func (g *LoginGate) record(key [sha256.Size]byte, answer int) {
+// record notes the database's answer to key's login, and saves the kept
+// refusals when they changed.
+func (g *LoginGate) record(key string, answer int) {
 	g.mu.Lock()
 	switch {
-	case answer == loginRejected:
-		for _, k := range g.refused {
-			if k == key {
+	case answer == loginRejected || answer == loginRejectedForNow:
+		for _, r := range g.refused {
+			if r.key == key {
 				g.mu.Unlock()
 				return
 			}
 		}
-		g.refused = append(g.refused, key)
+		kept := answer == loginRejected && !strings.HasPrefix(key, "mem:")
+		g.refused = append(g.refused, refusal{key: key, kept: kept})
 		if len(g.refused) > maxRefused {
 			g.refused = g.refused[1:]
+		}
+		if !kept {
+			g.mu.Unlock()
+			return
 		}
 	case answer == loginOK && len(g.refused) > 0:
 		g.refused = nil
@@ -141,9 +162,11 @@ func (g *LoginGate) record(key [sha256.Size]byte, answer int) {
 		g.mu.Unlock()
 		return
 	}
-	keys := make([]string, 0, len(g.refused))
-	for _, k := range g.refused {
-		keys = append(keys, hex.EncodeToString(k[:]))
+	var keys []string
+	for _, r := range g.refused {
+		if r.kept {
+			keys = append(keys, r.key)
+		}
 	}
 	g.mu.Unlock()
 	if g.store != nil {
@@ -162,7 +185,7 @@ func (g *LoginGate) install(cfg *pgconn.Config, record bool) {
 	a := &loginAttempt{gate: g, record: record}
 	dial := cfg.DialFunc
 	cfg.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return a.dial(ctx, dial, network, addr, loginKey(cfg.User, cfg.Password))
+		return a.dial(ctx, dial, network, addr, func() string { return g.key(cfg.User, cfg.Password) })
 	}
 	build := cfg.BuildFrontend
 	if build == nil {
@@ -177,20 +200,36 @@ func (g *LoginGate) install(cfg *pgconn.Config, record bool) {
 type loginAttempt struct {
 	gate   *LoginGate
 	record bool
-	key    [sha256.Size]byte
+	key    string
 	held   bool
 	once   sync.Once
+
+	mu sync.Mutex
+	// dialed: the login's own dial happened. A later dial through the same
+	// config (pgx's CancelRequest) is not a login and takes no turn.
+	dialed bool
 }
 
 // The answers a login can end with, as the gate reads them.
 const (
 	loginUnknown = iota
 	loginOK
+	// loginRejected: a class 28 refusal, kept in the store.
 	loginRejected
+	// loginRejectedForNow: a pooler's unknown-user answer, kept in memory.
+	loginRejectedForNow
 )
 
-func (a *loginAttempt) dial(ctx context.Context, dial pgconn.DialFunc, network, addr string, key [sha256.Size]byte) (net.Conn, error) {
-	g := a.gate
+func (a *loginAttempt) dial(ctx context.Context, dial pgconn.DialFunc, network, addr string, keyOf func() string) (net.Conn, error) {
+	a.mu.Lock()
+	again := a.dialed
+	a.dialed = true
+	a.mu.Unlock()
+	if again {
+		// Not a login: never wait for a turn the login itself may hold.
+		return dial(ctx, network, addr)
+	}
+	g, key := a.gate, keyOf()
 	if g.isRefused(key) {
 		return nil, errLoginRejected()
 	}
@@ -313,19 +352,23 @@ func loginAnswer(b []byte) (answer, used int, more bool) {
 		}
 		return -1, 1 + size, false
 	case 'E':
-		if refusesCredential(errorField(body, 'C'), errorField(body, 'M')) {
-			return loginRejected, 1 + size, false
-		}
-		return loginUnknown, 1 + size, false
+		return refusalOf(errorField(body, 'C'), errorField(body, 'M')), 1 + size, false
 	}
 	return -1, 1 + size, false
 }
 
-// refusesCredential reports whether an error with code and message refuses
-// the login's credential: any class 28 code, or a pooler that does not know
-// the user.
-func refusesCredential(code, message string) bool {
-	return strings.HasPrefix(code, sqlstateClassAuth) || (code == sqlstateInternal && strings.Contains(message, poolerNoTenant))
+// refusalOf is the answer an error with code and message gives the login:
+// loginRejected for any class 28 code, loginRejectedForNow for a pooler
+// that does not know the user (which it may say for a moment), and
+// loginUnknown for anything else.
+func refusalOf(code, message string) int {
+	switch {
+	case strings.HasPrefix(code, sqlstateClassAuth):
+		return loginRejected
+	case code == sqlstateInternal && strings.Contains(message, poolerNoTenant):
+		return loginRejectedForNow
+	}
+	return loginUnknown
 }
 
 // errorField is the field named field of an ErrorResponse's body.

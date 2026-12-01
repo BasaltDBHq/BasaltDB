@@ -48,7 +48,7 @@ func connectAgent(ctx context.Context, dsn string, relay pgdial.RelaySource) (ha
 // the Postgres adapter and reading a refused login's server message with
 // it.
 func agentFinisher(configPath, agent, credFile string, files handoff.FinishFiles, login handoff.LoginTarget,
-	password interface{ Set(string) }, reset func(), relay pgdial.RelaySource, onRelay bool, log *slog.Logger,
+	password interface{ Set(string) }, reset func(), relay pgdial.RelaySource, refusals handoff.PendingRefusals, log *slog.Logger,
 ) *handoff.Finisher {
 	return &handoff.Finisher{
 		ConfigPath: configPath, Agent: agent, CredFile: credFile, Files: files,
@@ -56,7 +56,7 @@ func agentFinisher(configPath, agent, credFile string, files handoff.FinishFiles
 		Connect: func(ctx context.Context, dsn string) (handoff.AgentLogin, error) {
 			return connectAgent(ctx, dsn, relay)
 		},
-		Errors: pgErrors{}, Log: log, RelayPath: onRelay,
+		Errors: pgErrors{}, Log: log, RelayPath: refusals != nil, Refusals: refusals,
 	}
 }
 

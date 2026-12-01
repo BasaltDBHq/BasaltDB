@@ -3,44 +3,89 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 )
 
-// pendingIDs counts the requests a connection handed the SDK that are not
-// answered yet, by id in the canonical JSON spelling, so the connection
-// does not end before they are answered.
+// maxCancelled bounds how many cancelled ids a connection remembers.
+const maxCancelled = 1024
+
+// pendingIDs holds the requests a connection handed the SDK that are not
+// answered yet, by id as the SDK decodes it (an integer id stays exact, a
+// fractional one is truncated, as jsonrpc.MakeID does), so the connection
+// does not end before they are answered. A cancelled request is no longer
+// waited for, but its id stays refused while the SDK may still hold it: on
+// 2026-07-28 the SDK never answers it.
 type pendingIDs struct {
-	mu   sync.Mutex
-	ids  map[string]int
-	none chan struct{} // closed while ids is empty
+	mu        sync.Mutex
+	ids       map[jsonrpc.ID]struct{}
+	cancelled map[jsonrpc.ID]struct{}
+	order     []jsonrpc.ID  // cancelled ids, oldest first
+	none      chan struct{} // closed while ids is empty
 }
 
 func newPendingIDs() *pendingIDs {
 	none := make(chan struct{})
 	close(none)
-	return &pendingIDs{ids: map[string]int{}, none: none}
+	return &pendingIDs{ids: map[jsonrpc.ID]struct{}{}, cancelled: map[jsonrpc.ID]struct{}{}, none: none}
 }
 
-func (p *pendingIDs) add(id string) {
+// errIDInUse refuses a request whose id is already in flight.
+var errIDInUse = errors.New("request id already in use")
+
+// add holds ids, the requests of one line, or holds none of them when one
+// is repeated in it or still in flight on the connection.
+func (p *pendingIDs) add(ids []jsonrpc.ID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if len(p.ids) == 0 {
+	seen := make(map[jsonrpc.ID]bool, len(ids))
+	for _, id := range ids {
+		_, pending := p.ids[id]
+		_, cancelled := p.cancelled[id]
+		if seen[id] || pending || cancelled {
+			return fmt.Errorf("%w: %v", errIDInUse, id.Raw())
+		}
+		seen[id] = true
+	}
+	if len(ids) > 0 && len(p.ids) == 0 {
 		p.none = make(chan struct{})
 	}
-	p.ids[id]++
+	for _, id := range ids {
+		p.ids[id] = struct{}{}
+	}
+	return nil
 }
 
-// remove forgets one request with id; it does nothing for an id it does
-// not hold.
-func (p *pendingIDs) remove(id string) {
+// done forgets the request with id: it was answered.
+func (p *pendingIDs) done(id jsonrpc.ID) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	n, ok := p.ids[id]
-	if !ok {
+	delete(p.cancelled, id)
+	p.removeLocked(id)
+}
+
+// cancel stops waiting for the request with id, which the client gave up
+// on, and keeps its id refused.
+func (p *pendingIDs) cancel(id jsonrpc.ID) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, ok := p.ids[id]; !ok {
 		return
 	}
-	if n > 1 {
-		p.ids[id] = n - 1
+	p.removeLocked(id)
+	if len(p.order) >= maxCancelled {
+		delete(p.cancelled, p.order[0])
+		p.order = p.order[1:]
+	}
+	p.cancelled[id] = struct{}{}
+	p.order = append(p.order, id)
+}
+
+func (p *pendingIDs) removeLocked(id jsonrpc.ID) {
+	if _, ok := p.ids[id]; !ok {
 		return
 	}
 	delete(p.ids, id)
@@ -50,35 +95,42 @@ func (p *pendingIDs) remove(id string) {
 }
 
 // answered forgets the requests line answers: a response, or a batch of
-// them.
-func (p *pendingIDs) answered(line []byte) {
+// them. It returns the responses it read.
+func (p *pendingIDs) answered(line []byte) []*jsonrpc.Response {
+	var out []*jsonrpc.Response
 	for _, m := range messagesOf(line) {
-		var r struct {
-			ID     json.RawMessage `json:"id"`
-			Method string          `json:"method"`
-		}
-		if json.Unmarshal(m, &r) != nil || r.Method != "" {
+		msg, err := jsonrpc.DecodeMessage(m)
+		if err != nil {
 			continue
 		}
-		if id, ok := canonicalID(r.ID); ok {
-			p.remove(id)
+		if r, ok := msg.(*jsonrpc.Response); ok {
+			p.done(r.ID)
+			out = append(out, r)
 		}
 	}
+	return out
+}
+
+// busy reports whether a request is pending.
+func (p *pendingIDs) busy() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return len(p.ids) > 0
 }
 
 // drain waits until no request is pending, ended is closed, or ctx is
-// done.
-func (p *pendingIDs) drain(ctx context.Context, ended <-chan struct{}) error {
+// done; true when none is pending.
+func (p *pendingIDs) drain(ctx context.Context, ended <-chan struct{}) bool {
 	p.mu.Lock()
 	none := p.none
 	p.mu.Unlock()
 	select {
 	case <-none:
-		return nil
+		return true
 	case <-ended:
-		return nil
+		return false
 	case <-ctx.Done():
-		return ctx.Err()
+		return false
 	}
 }
 
@@ -89,18 +141,4 @@ func messagesOf(line []byte) []json.RawMessage {
 		return batch
 	}
 	return []json.RawMessage{line}
-}
-
-// canonicalID is raw in its canonical JSON spelling; ok is false for a
-// missing or null id.
-func canonicalID(raw json.RawMessage) (string, bool) {
-	var v any
-	if len(raw) == 0 || json.Unmarshal(raw, &v) != nil || v == nil {
-		return "", false
-	}
-	out, err := json.Marshal(v)
-	if err != nil {
-		return "", false
-	}
-	return string(out), true
 }

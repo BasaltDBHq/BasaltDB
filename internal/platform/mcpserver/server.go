@@ -11,9 +11,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"runtime/debug"
 	"sync/atomic"
+
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/budget"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
@@ -73,6 +76,25 @@ type Server struct {
 	minShim int
 }
 
+// MCP methods the front reads, and the JSON-RPC version tag.
+const (
+	methodInitialize = "initialize"
+	methodPing       = "ping"
+	jsonrpcVersion   = "2.0"
+)
+
+// sdkMethods are the requests the go-sdk server answers (its
+// serverMethodInfos), which a method beside MCP's own may not shadow.
+var sdkMethods = map[string]bool{
+	methodInitialize: true, methodPing: true,
+	"tools/list": true, "tools/call": true,
+	"prompts/list": true, "prompts/get": true,
+	"resources/list": true, "resources/templates/list": true, "resources/read": true,
+	"resources/subscribe": true, "resources/unsubscribe": true,
+	"completion/complete": true, "logging/setLevel": true,
+	"server/discover": true, "subscriptions/listen": true,
+}
+
 // MethodFunc serves one JSON-RPC method beside MCP's own. An error that is
 // a *ToolError is answered as a server error carrying it as data; any other
 // error as a server error with its text.
@@ -83,8 +105,7 @@ type MethodFunc func(ctx context.Context, params json.RawMessage) (any, error)
 // A name that is one of MCP's methods panics.
 func (s *Server) WithMethods(methods map[string]MethodFunc) *Server {
 	for name := range methods {
-		switch name {
-		case "initialize", "ping", "tools/list", "tools/call", HelloMethod:
+		if sdkMethods[name] || name == HelloMethod {
 			panic("mcp: method " + name + " is MCP's own")
 		}
 	}
@@ -142,8 +163,9 @@ type RPCError struct {
 
 // Serve reads one JSON-RPC message per line from in and writes one response
 // per request to out, until in ends or ctx is done. Notifications get no
-// response. Every request read is answered before Serve returns. Callers
-// must keep logs off out.
+// response. When in ends, every request read is answered before Serve
+// returns; when ctx is done, the calls still running are cancelled and may
+// go unanswered. Callers must keep logs off out.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	return s.ServeGated(ctx, in, out, openGate{})
 }
@@ -151,16 +173,31 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 // ServeGated is Serve with every request admitted by gate: a request gate
 // refuses is answered with ErrCodeRestarting and not run. The hello and
 // notifications are not gated.
+//
+// A read of in that fails on its deadline while requests are pending waits
+// for their answers and then reads on, so a gate that sets a read deadline
+// each time it ends a request (an engine draining for a restart) keeps the
+// connection read for that long after its last answer.
 func (s *Server) ServeGated(ctx context.Context, in io.Reader, out io.Writer, gate Gate) error {
 	f := s.newFront(out, gate)
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, scannerInitSize), MaxMessageBytes)
-	for sc.Scan() {
+	lr := newLineReader(in, MaxMessageBytes)
+	for {
+		line, err := lr.next()
+		if err != nil {
+			if timedOut(err) && f.awaitAnswers(ctx) {
+				continue
+			}
+			f.close(ctx)
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
 		if err := ctx.Err(); err != nil {
 			f.close(ctx)
 			return err
 		}
-		line := bytes.TrimSpace(sc.Bytes())
+		line = bytes.TrimSpace(line)
 		if len(line) == 0 {
 			continue
 		}
@@ -169,21 +206,65 @@ func (s *Server) ServeGated(ctx context.Context, in io.Reader, out io.Writer, ga
 			return err
 		}
 	}
-	f.close(ctx)
-	return sc.Err()
+}
+
+// timedOut reports whether err is a read that failed on its deadline.
+func timedOut(err error) bool {
+	var t interface{ Timeout() bool }
+	return errors.As(err, &t) && t.Timeout()
+}
+
+// lineReader reads newline-ended lines of at most max bytes. Unlike
+// bufio.Scanner, an error does not end it: a read that failed on its
+// deadline keeps the part of the line read so far, and the next call reads
+// on.
+type lineReader struct {
+	r   *bufio.Reader
+	buf []byte
+	max int
+}
+
+func newLineReader(in io.Reader, maxLen int) *lineReader {
+	return &lineReader{r: bufio.NewReaderSize(in, scannerInitSize), max: maxLen}
+}
+
+// next returns the next line with its newline, or the last one without it
+// at the end of the input.
+func (l *lineReader) next() ([]byte, error) {
+	for {
+		chunk, err := l.r.ReadSlice('\n')
+		l.buf = append(l.buf, chunk...)
+		if len(l.buf) > l.max {
+			l.buf = nil
+			return nil, bufio.ErrTooLong
+		}
+		switch {
+		case err == nil, errors.Is(err, io.EOF) && len(l.buf) > 0:
+			line := l.buf
+			l.buf = nil
+			return line, nil
+		case errors.Is(err, bufio.ErrBufferFull):
+			continue
+		default:
+			return nil, err
+		}
+	}
 }
 
 // negotiate answers the hello request, and refuses every other request
 // while the connection's shim is older than the engine serves. handled is
 // true when line is done.
 func (s *Server) negotiate(out io.Writer, line []byte, shim *Hello) (handled bool, err error) {
-	req, ok := RequestOf(line)
-	if !ok {
-		return false, nil
-	}
 	engine := Hello{
 		Protocol: ShimProtocol, Build: s.info.Version, MinShimProtocol: &s.minShim,
 		OperatedBy: s.info.OperatedBy, PagesOrigin: s.info.PagesOrigin,
+	}
+	req, ok := RequestOf(line)
+	if !ok {
+		if line[0] == '[' && shim.Protocol < s.minShim {
+			return refuseBatch(out, line, ShimTooOldMessage(*shim, engine, s.minShim))
+		}
+		return false, nil
 	}
 	if req.Method == HelloMethod {
 		_ = json.Unmarshal(req.Params, shim) // malformed: stays version 0
@@ -196,6 +277,26 @@ func (s *Server) negotiate(out io.Writer, line []byte, shim *Hello) (handled boo
 		return true, WriteError(out, req.ID, ErrCodeVersionMismatch, ShimTooOldMessage(*shim, engine, s.minShim))
 	}
 	return false, nil
+}
+
+// refuseBatch answers every request of the batch line with
+// ErrCodeVersionMismatch, in one batch answer. handled is false for a line
+// that holds no request it can read, which is refused as any other.
+func refuseBatch(out io.Writer, line []byte, message string) (handled bool, err error) {
+	var resps []Response
+	for _, raw := range messagesOf(line) {
+		msg, derr := jsonrpc.DecodeMessage(raw)
+		if derr != nil {
+			continue
+		}
+		if req, ok := msg.(*jsonrpc.Request); ok && req.IsCall() {
+			resps = append(resps, Response{JSONRPC: jsonrpcVersion, ID: req.ID.Raw(), Error: &RPCError{Code: ErrCodeVersionMismatch, Message: message}})
+		}
+	}
+	if len(resps) == 0 {
+		return false, nil
+	}
+	return true, json.NewEncoder(out).Encode(resps)
 }
 
 // ServeLine answers one JSON-RPC message on out, on a session of its own
@@ -307,5 +408,5 @@ func WriteError(w io.Writer, id any, code int, message string) error {
 }
 
 func writeResponse(w io.Writer, id, result any, rpcErr *RPCError) error {
-	return json.NewEncoder(w).Encode(Response{JSONRPC: "2.0", ID: id, Result: result, Error: rpcErr})
+	return json.NewEncoder(w).Encode(Response{JSONRPC: jsonrpcVersion, ID: id, Result: result, Error: rpcErr})
 }

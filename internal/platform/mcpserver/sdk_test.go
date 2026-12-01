@@ -119,6 +119,8 @@ func TestTheMetaReachesTheTool(t *testing.T) {
 	require.JSONEq(t, `{"k":"v"}`, string(<-seen))
 	session(t, s, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{}}}`)
 	require.Nil(t, <-seen, "a call without _meta carries none")
+	session(t, s, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"echo","arguments":{},"_meta":{}}}`)
+	require.JSONEq(t, `{}`, string(<-seen), "an empty _meta reaches the tool as one")
 }
 
 func TestHelloIsAnsweredBeforeTheSDK(t *testing.T) {

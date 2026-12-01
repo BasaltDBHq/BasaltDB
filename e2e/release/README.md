@@ -2,7 +2,10 @@
 
 Walks the built `basalt` binary through the main path of a person-operated
 engine: install the engine service, set up on the setup page with a passkey,
-the agent's MCP session, a held write's approval, a revert, and removal: the
+the agent's MCP session (one client on the initialize handshake and one on
+MCP 2026-07-28, which sends no initialize), a held write's approval, a revert,
+the engine killed with SIGKILL in the middle of a session (the supervisor
+restarts it and the same client's `status` answers ready again), and removal: the
 page's one-press Remove, after which the install's removal job removes the
 engine from the computer (macOS keeps the `_basalt` account, Linux deletes
 it) and the agent's `status` answers `REMOVED`; then the install again, as a

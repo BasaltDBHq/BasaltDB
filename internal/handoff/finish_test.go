@@ -287,6 +287,41 @@ func TestARefusedPendingCredentialSurvivesARestart(t *testing.T) {
 	require.Empty(t, store.key, "no .pending file: the refusal is gone")
 }
 
+// An old and a new Finisher of the same agent (a rebuild) share the run's
+// PendingCheck: checking at the same time, they send one login. A pooler's
+// unknown-user answer is kept for the run, never in Refusals.
+func TestAPendingCheckIsSharedAndAPoolerAnswerIsNotKept(t *testing.T) {
+	t.Parallel()
+	id := uuid.Must(uuid.NewV7())
+	store, check := &memRefusals{}, NewPendingCheck()
+	var mu sync.Mutex
+	logins := 0
+	tenant := func(context.Context, string) (AgentLogin, error) {
+		mu.Lock()
+		logins++
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		return nil, fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: "XX000", Message: "Tenant or user not found"})
+	}
+	old, _, _ := fileFinisher(t, id)
+	old.RelayPath, old.Refusals, old.Check, old.Connect = true, store, check, tenant
+	require.NoError(t, config.WriteFile(old.CredFile+config.PendingSuffix, pendingDSN("new")))
+	rebuilt := &Finisher{
+		ConfigPath: old.ConfigPath, Agent: old.Agent, CredFile: old.CredFile, Files: old.Files, Login: old.Login, Parse: old.Parse,
+		Password: old.Password, Reset: old.Reset, Connect: tenant, Errors: old.Errors, Log: old.Log, RelayPath: true, Refusals: store, Check: check,
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, f := range []*Finisher{old, rebuilt} {
+		wg.Go(func() { _, _, errs[i] = f.PendingRecorded(context.Background(), id) })
+	}
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	require.Equal(t, 1, logins, "one login for both Finishers")
+	require.Empty(t, store.key, "a pooler's unknown-user answer is not kept across restarts")
+}
+
 func TestARefusedPendingCredentialIsSentOnceThroughTheRelay(t *testing.T) {
 	t.Parallel()
 	id := uuid.Must(uuid.NewV7())

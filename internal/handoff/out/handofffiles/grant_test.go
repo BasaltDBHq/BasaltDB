@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"os"
 	"path/filepath"
+	"strconv"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -84,6 +86,41 @@ func TestPendingRefusalsAreTheirOwnList(t *testing.T) {
 	keys, err := f.Load()
 	require.NoError(t, err)
 	require.Equal(t, []string{"bb"}, keys)
+}
+
+// Two agents' first logins race to make the key: both end with one key,
+// and a refusal hashed by one matches the other's hash. Once read, the key
+// is the process's for the run: a key file deleted or replaced meanwhile
+// does not change it. Making a key never replaces one another process made
+// first.
+func TestRefusedLoginKeyIsMadeOnce(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "state")
+	sums := make([]string, 8)
+	var wg sync.WaitGroup
+	for i := range sums {
+		wg.Go(func() {
+			sums[i], _ = RefusedLoginFile{Dir: dir, Agent: "bot" + strconv.Itoa(i%2)}.Sum([]byte("refused"))
+		})
+	}
+	wg.Wait()
+	for _, s := range sums {
+		require.Equal(t, sums[0], s)
+	}
+	require.NoError(t, os.Remove(filepath.Join(dir, LoginKeyFile)))
+	again, err := RefusedLoginFile{Dir: dir, Agent: "bot0"}.Sum([]byte("refused"))
+	require.NoError(t, err)
+	require.Equal(t, sums[0], again, "the run keeps its key")
+
+	other := filepath.Join(t.TempDir(), "state")
+	first, err := makeLoginKey(other, filepath.Join(other, LoginKeyFile))
+	require.NoError(t, err)
+	second, err := makeLoginKey(other, filepath.Join(other, LoginKeyFile))
+	require.NoError(t, err)
+	require.Equal(t, first, second, "the second maker reads the first's key")
+	left, err := filepath.Glob(filepath.Join(other, ".relay-login-*"))
+	require.NoError(t, err)
+	require.Empty(t, left, "no temporary file is left")
 }
 
 // Sum is HMAC-SHA256 under the engine's own random key, made once, 0600,

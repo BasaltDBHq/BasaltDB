@@ -125,6 +125,28 @@ type reserveSet struct {
 
 	mu sync.Mutex
 	m  map[string]agentRelayState
+	// checks are the agents' .pending checks for the run, kept across a
+	// rebuild like the gates.
+	checks map[string]*handoff.PendingCheck
+}
+
+// pendingCheck is agent's .pending check for the run; a nil set gives each
+// caller its own.
+func (s *reserveSet) pendingCheck(agent string) *handoff.PendingCheck {
+	if s == nil {
+		return handoff.NewPendingCheck()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.checks == nil {
+		s.checks = map[string]*handoff.PendingCheck{}
+	}
+	c, ok := s.checks[agent]
+	if !ok {
+		c = handoff.NewPendingCheck()
+		s.checks[agent] = c
+	}
+	return c
 }
 
 // gate is agent's first-login gate, with its refused credentials kept in

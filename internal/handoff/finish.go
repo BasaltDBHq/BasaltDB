@@ -68,6 +68,10 @@ type Finisher struct {
 	// Refusals keeps the refused .pending credential across engine
 	// restarts on the relay path; nil keeps it in memory only.
 	Refusals PendingRefusals
+	// Check is the agent's .pending check for the engine's run, shared by
+	// every Finisher built for the agent, so an old and a new one during a
+	// rebuild never check at the same time; nil is this Finisher's own.
+	Check *PendingCheck
 
 	mu sync.Mutex
 	// pending is the .pending credential last seen to log in and find the
@@ -79,13 +83,29 @@ type Finisher struct {
 	// warnedOtherDB is the setup the other-database warning was logged for,
 	// so it is logged once per setup, not on every call.
 	warnedOtherDB uuid.UUID
-	// pendingMu makes one .pending check at a time on the relay path, from
-	// the check of its refusal to the record of the login's answer, so two
-	// concurrent checks send one login.
-	pendingMu sync.Mutex
-	// refusedPending is the .pending credential the database refused on the
-	// relay path (pendingKey), "" when none: it is not tried again.
-	refusedPending string
+	// own is the .pending check when Check is nil.
+	own PendingCheck
+}
+
+// PendingCheck is one agent's .pending check on the relay path: one at a
+// time, from the check of a refusal to the record of the login's answer,
+// so two concurrent checks send one login, and the .pending credential
+// the database refused (pendingKey), "" when none, which is not tried
+// again. Make one per agent for the engine's run (NewPendingCheck).
+type PendingCheck struct {
+	mu      sync.Mutex
+	refused string
+}
+
+// NewPendingCheck is an agent's PendingCheck.
+func NewPendingCheck() *PendingCheck { return &PendingCheck{} }
+
+// check is the Finisher's PendingCheck.
+func (f *Finisher) check() *PendingCheck {
+	if f.Check != nil {
+		return f.Check
+	}
+	return &f.own
 }
 
 // PendingRefusals keeps the .pending credential the database refused
@@ -122,11 +142,10 @@ func (f *Finisher) pendingKey(fi os.FileInfo, password string) string {
 }
 
 // pendingRefused reports whether the .pending credential key was refused
-// before, in this process or, with Refusals, before a restart.
+// before, in this run or, with Refusals, before a restart. The check's lock
+// is held.
 func (f *Finisher) pendingRefused(key string) bool {
-	f.mu.Lock()
-	refused := f.refusedPending == key
-	f.mu.Unlock()
+	refused := f.check().refused == key
 	if refused || f.Refusals == nil {
 		return refused
 	}
@@ -135,14 +154,14 @@ func (f *Finisher) pendingRefused(key string) bool {
 }
 
 // setPendingRefused records key as the refused .pending credential, ""
-// for none, in memory and in Refusals.
-func (f *Finisher) setPendingRefused(key string) {
-	f.mu.Lock()
-	f.refusedPending = key
-	f.mu.Unlock()
-	if f.Refusals == nil || strings.HasPrefix(key, "mem:") {
-		// No store, or it could not hash: an unkeyed hash never reaches a
-		// file.
+// for none: in memory for the run, and in Refusals unless keep is unset (a
+// pooler's unknown-user answer, which a pooler may give for a moment). The
+// check's lock is held.
+func (f *Finisher) setPendingRefused(key string, keep bool) {
+	f.check().refused = key
+	if !keep || f.Refusals == nil || strings.HasPrefix(key, "mem:") {
+		// Not kept, no store, or it could not hash: an unkeyed hash never
+		// reaches a file.
 		return
 	}
 	if stored, err := f.Refusals.Refused(); err == nil && stored == key {
@@ -168,12 +187,18 @@ var errInvalidCredential = errors.New("the credential is not a valid Postgres UR
 // 0600, when it names the same database and role as the engine's own.
 func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded, has bool, err error) {
 	path := f.CredFile + config.PendingSuffix
+	if f.RelayPath {
+		// One check at a time, from the refusal's check to its record.
+		c := f.check()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+	}
 	dsn, fi, err := f.Files.ReadPending(maxPendingBytes)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if f.RelayPath {
 			// No .pending file: no refusal stands.
-			f.setPendingRefused("")
+			f.setPendingRefused("", true)
 		}
 		return false, false, nil
 	case err != nil:
@@ -191,9 +216,6 @@ func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded,
 	}
 	var key string
 	if f.RelayPath {
-		// One check at a time, from the refusal's check to its record.
-		f.pendingMu.Lock()
-		defer f.pendingMu.Unlock()
 		key = f.pendingKey(fi, password)
 		if f.pendingRefused(key) {
 			// Refused once through the relay: one wrong password per
@@ -207,7 +229,7 @@ func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded,
 	switch {
 	case setup.LoginRefused(f.Errors, err):
 		if f.RelayPath {
-			f.setPendingRefused(key)
+			f.setPendingRefused(key, setup.SQLStateOf(err) != setup.SQLStateInternal)
 		}
 		return false, false, nil // the person has not run the code yet
 	case err != nil:
@@ -216,7 +238,7 @@ func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded,
 	defer conn.Close(ctx)
 	if f.RelayPath {
 		// This .pending credential logs in: an older refusal is gone.
-		f.setPendingRefused("")
+		f.setPendingRefused("", true)
 	}
 	recorded, err = conn.SetupRecorded(ctx, id)
 	if err != nil {

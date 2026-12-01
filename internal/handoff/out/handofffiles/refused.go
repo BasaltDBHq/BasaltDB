@@ -131,34 +131,88 @@ func (f RefusedLoginFile) Sum(b []byte) (string, error) {
 	return hex.EncodeToString(m.Sum(nil)), nil
 }
 
-// key is the engine's hash key, made on first use.
+// loginKeys caches the engine's hash key per key file for the process: it
+// is read or made once, under keyLocks, and never read again in this run,
+// so a key file deleted or broken while the engine runs cannot change the
+// key a refusal was stored under.
+var (
+	loginKeys sync.Map
+	keyLocks  sync.Map
+)
+
+// key is the engine's hash key: the cached one, else the key file's, else
+// a new one written without replacing a file another agent's first login
+// made at the same moment.
 func (f RefusedLoginFile) key() ([]byte, error) {
 	path := filepath.Join(f.Dir, LoginKeyFile)
-	unlock := f.lock()
-	defer unlock()
-	raw, _, err := config.ReadOwnCredentialLimit(path, refusedMaxBytes)
-	if err == nil {
-		key, derr := hex.DecodeString(strings.TrimSpace(raw))
-		if derr == nil && len(key) == loginKeyBytes {
-			return key, nil
-		}
-		return nil, fmt.Errorf("%s is not a key", path)
+	if k, ok := loginKeys.Load(path); ok {
+		key, _ := k.([]byte)
+		return key, nil
 	}
-	if !errors.Is(err, fs.ErrNotExist) {
+	m, _ := keyLocks.LoadOrStore(path, &sync.Mutex{})
+	mu, _ := m.(*sync.Mutex)
+	mu.Lock()
+	defer mu.Unlock()
+	if k, ok := loginKeys.Load(path); ok {
+		key, _ := k.([]byte)
+		return key, nil
+	}
+	key, err := readLoginKey(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		key, err = makeLoginKey(f.Dir, path)
+	}
+	if err != nil {
 		return nil, err
 	}
+	loginKeys.Store(path, key)
+	return key, nil
+}
+
+// readLoginKey reads the key file at path, owned by this process's user.
+func readLoginKey(path string) ([]byte, error) {
+	raw, _, err := config.ReadOwnCredentialLimit(path, refusedMaxBytes)
+	if err != nil {
+		return nil, err
+	}
+	key, err := hex.DecodeString(strings.TrimSpace(raw))
+	if err != nil || len(key) != loginKeyBytes {
+		return nil, fmt.Errorf("%s is not a key", path)
+	}
+	return key, nil
+}
+
+// makeLoginKey writes fresh random bytes to a temporary file in dir and
+// links it to path, which never replaces a file already there: when
+// another process made the key first, its key is read and used.
+func makeLoginKey(dir, path string) ([]byte, error) {
 	key := make([]byte, loginKeyBytes)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(f.Dir, cacheDirMode); err != nil {
+	if err := os.MkdirAll(dir, cacheDirMode); err != nil {
 		return nil, err
 	}
-	if err := config.WriteFile(path, []byte(hex.EncodeToString(key)+"\n")); err != nil {
+	tmp, err := os.CreateTemp(dir, ".relay-login-*.tmp")
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, werr := tmp.WriteString(hex.EncodeToString(key) + "\n")
+	cerr := tmp.Close()
+	if err := errors.Join(werr, cerr, os.Chmod(tmp.Name(), keyFileMode)); err != nil {
+		return nil, err
+	}
+	switch err := os.Link(tmp.Name(), path); {
+	case errors.Is(err, fs.ErrExist):
+		return readLoginKey(path)
+	case err != nil:
 		return nil, err
 	}
 	return key, nil
 }
+
+// keyFileMode is the key file's mode.
+const keyFileMode = 0o600
 
 // PendingRefusals is the file's .pending list (handoff.PendingRefusals):
 // the .pending credential the database refused through the relay.

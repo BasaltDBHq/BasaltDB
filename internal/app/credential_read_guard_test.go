@@ -91,7 +91,7 @@ var uncheckedCredentialReads = map[string]string{
 	"internal/handoff/out/handofffiles/setupfiles.go:SetupFiles.ReadSecret:config.ReadOwnCredential":     "a password, not a connection string, read only on a YES, which an engine running as root never reaches (it never collects)",
 	"internal/handoff/out/handofffiles/grant.go:GrantFile.Load:config.ReadOwnCredentialLimit":            "the database relay grant, not a connection string, in the engine's own state directory; never as root (openRelayGrants opens no grants for a root engine)",
 	"internal/handoff/out/handofffiles/refused.go:RefusedLoginFile.read:config.ReadOwnCredentialLimit":   "keyed hashes of credentials the database refused through the relay, not a connection string, in the engine's own state directory; never as root (agentRelay makes no login gate without grants, and a root engine opens none)",
-	"internal/handoff/out/handofffiles/refused.go:RefusedLoginFile.key:config.ReadOwnCredentialLimit":    "the engine's key for those hashes, not a connection string, in its own state directory; never as root, for the same reason",
+	"internal/handoff/out/handofffiles/refused.go:readLoginKey:config.ReadOwnCredentialLimit":            "the engine's key for those hashes, not a connection string, in its own state directory; never as root, for the same reason",
 }
 
 // checkedCredentialReads are root's reads of another user's file, which call

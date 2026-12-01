@@ -699,6 +699,8 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	}
 	finisher := agentFinisher(env.configPath, a.Name, a.Store.CredentialFile, files,
 		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, refusals, log)
+	// One .pending check at a time for the agent across rebuilds.
+	finisher.Check = env.reserves.pendingCheck(a.Name)
 	// Every read a tool call makes on the agent's connection is charged to
 	// the call's result budget (CONTRACT.md, QUERY_TIMEOUT SIZE_LIMIT, one
 	// budget per call). Reads outside a call (upkeep, the person's socket)

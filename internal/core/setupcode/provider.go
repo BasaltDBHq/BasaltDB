@@ -39,15 +39,33 @@ type Providers []Provider
 // For is the provider that allows tenant at host, nil when none does or
 // tenant is "".
 func (ps Providers) For(tenant, host string) Provider {
-	if tenant == "" {
-		return nil
-	}
-	for _, p := range ps {
-		if p != nil && p.Allows(tenant, host) {
-			return p
-		}
+	if i := ps.index(tenant, host); i >= 0 {
+		return ps[i]
 	}
 	return nil
+}
+
+// index is the position of the provider that allows tenant at host, -1
+// when none does or tenant is "".
+func (ps Providers) index(tenant, host string) int {
+	if tenant == "" {
+		return -1
+	}
+	for i, p := range ps {
+		if p != nil && p.Allows(tenant, host) {
+			return i
+		}
+	}
+	return -1
+}
+
+// SameTenant reports whether a and b name one tenant of one provider: the
+// same tenant, which the same provider allows at each one's host. A tenant
+// no provider allows at its host is never the same as anything, so a
+// target cannot borrow another host's tenant.
+func (ps Providers) SameTenant(a, b Target) bool {
+	i := ps.index(a.Tenant, a.Host)
+	return i >= 0 && a.Tenant == b.Tenant && ps.index(b.Tenant, b.Host) == i
 }
 
 // Tenant is the tenant a provider reads from user and host and allows
@@ -114,4 +132,16 @@ func (ps Providers) NoChannelBinding(host string) string {
 		}
 	}
 	return ""
+}
+
+// CheckTenant refuses a code whose target names a tenant no provider of ps
+// allows at the target's host (INVALID): the person is shown the tenant in
+// place of the host, so a code must not pair a known tenant with a host of
+// its own choosing. Decode checks only the tenant's shape; whoever runs a
+// code calls this with the providers it knows.
+func CheckTenant(p Payload, ps Providers) error {
+	if p.Target == nil || p.Target.Tenant == "" || ps.For(p.Target.Tenant, p.Target.Host) != nil {
+		return nil
+	}
+	return invalid("target.tenant is not one a known provider allows at target.host")
 }

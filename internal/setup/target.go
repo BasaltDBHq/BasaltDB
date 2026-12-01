@@ -24,11 +24,12 @@ type ConnHost struct {
 }
 
 // CheckTarget refuses an admin connection whose database, got, is not the
-// code's target (step 3, CO-17): with a tenant, the same tenant and
-// database; otherwise the same host, port and database. prov names a
-// tenant's place (setupcode.Providers).
+// code's target (step 3, CO-17): with a tenant, the same tenant of the
+// same provider, allowed at both hosts, and the same database; otherwise
+// the same host, port and database. prov reads and names a tenant
+// (setupcode.Providers).
 func CheckTarget(p setupcode.Payload, got setupcode.Target, prov setupcode.Providers) error {
-	if p.Target == nil || SameDatabase(*p.Target, got) {
+	if p.Target == nil || SameDatabase(*p.Target, got, prov) {
 		// A connect-only code has no target: the database the connection
 		// names is the setup's (never TARGET_MISMATCH).
 		return nil
@@ -53,12 +54,13 @@ func CheckConnTarget(p setupcode.Payload, cfg ConnConfig, prov setupcode.Provide
 	return CheckTarget(p, setupcode.ConnTarget(prov, cfg.Host, int(cfg.Port), cfg.Database, cfg.User), prov)
 }
 
-// SameDatabase compares by database identity (CO-17): a tenant by itself
-// and the database name, so a provider's shared and own hosts match;
-// anything else by host, port and database.
-func SameDatabase(want, got setupcode.Target) bool {
+// SameDatabase compares by database identity (CO-17): a tenant by itself,
+// its provider and the database name, so a provider's shared and own hosts
+// match; anything else by host, port and database. A tenant no provider
+// of prov allows at its host matches nothing (setupcode.Providers.SameTenant).
+func SameDatabase(want, got setupcode.Target, prov setupcode.Providers) bool {
 	if want.Tenant != "" {
-		return got.Tenant == want.Tenant && got.Database == want.Database
+		return prov.SameTenant(want, got) && got.Database == want.Database
 	}
 	return strings.EqualFold(got.Host, want.Host) && got.Port == want.Port && got.Database == want.Database
 }

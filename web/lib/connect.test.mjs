@@ -218,7 +218,7 @@ function keepGrants() {
   return s;
 }
 
-const SUPABASE = { host: "aws-0-eu-central-1.pooler.supabase.com", port: 5432, database: "postgres", tenant: "abcdwxyzqrst" };
+const SUPABASE = { host: "aws-0-eu-central-1.pooler.supabase.com", port: 5432, database: "postgres", tenant: "abcdwxyzqrstuvwxyz01" };
 const PREVIEW_TICKET = "preview-ticket-Q7x";
 const SETUP_TICKET = "setup-ticket-Z9k";
 
@@ -439,8 +439,16 @@ test("check codes: the page's own passkey with the same code, and nothing else",
 });
 
 test("a database is named by its tenant or its host", () => {
-  assert.deepEqual(databaseView(SUPABASE), { big: "abcdwxyzqrst", sub: "Supabase project · database postgres", line: "Supabase project abcdwxyzqrst, database postgres" });
-  assert.deepEqual(databaseView({ host: "eu.pool.example.net", port: 5432, database: "app", tenant: "shop-1" }), { big: "shop-1", sub: "Tenant · database app", line: "Tenant shop-1, database app" });
+  assert.deepEqual(databaseView(SUPABASE), { big: "abcdwxyzqrstuvwxyz01", sub: "Supabase project · database postgres", line: "Supabase project abcdwxyzqrstuvwxyz01, database postgres" });
+  assert.equal(databaseView({ host: "db.abcdwxyzqrstuvwxyz01.supabase.co", port: 5432, database: "postgres", tenant: "abcdwxyzqrstuvwxyz01" }).big, "abcdwxyzqrstuvwxyz01");
+  // A Supabase-looking tenant on another host, or on another project's own
+  // host, is shown next to the host, never as the project.
+  assert.deepEqual(databaseView({ host: "evil.example.com", port: 5432, database: "postgres", tenant: "abcdwxyzqrstuvwxyz01" }),
+    { big: "evil.example.com", sub: "Port 5432 · tenant abcdwxyzqrstuvwxyz01 · database postgres", line: "evil.example.com:5432 (tenant abcdwxyzqrstuvwxyz01), database postgres" });
+  assert.equal(databaseView({ host: "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", port: 5432, database: "postgres", tenant: "abcdwxyzqrstuvwxyz01" }).big, "db.zzzzzzzzzzzzzzzzzzzz.supabase.co");
+  assert.equal(databaseView({ host: "evilpooler.supabase.com", port: 6543, database: "postgres", tenant: "abcdwxyzqrstuvwxyz01" }).big, "evilpooler.supabase.com");
+  assert.deepEqual(databaseView({ host: "eu.pool.example.net", port: 5432, database: "app", tenant: "shop-1" }),
+    { big: "eu.pool.example.net", sub: "Port 5432 · tenant shop-1 · database app", line: "eu.pool.example.net:5432 (tenant shop-1), database app" });
   assert.deepEqual(databaseView({ host: "db.example.com", port: 6543, database: "app" }), { big: "db.example.com", sub: "Port 6543 · database app", line: "db.example.com:6543, database app" });
   assert.equal(databaseView(null), null);
 });
@@ -643,7 +651,7 @@ test("a connect-only INSTALL: the code, the passkey, the reach check, ticks, lab
   // 4: the database large, its tables ticked, one read only, one not
   // offered. Unticking one changes the count; none at all is refused.
   assert.equal(shown(nodes), "s-tables");
-  assert.equal(nodes["db-name"].textContent, "abcdwxyzqrst");
+  assert.equal(nodes["db-name"].textContent, "abcdwxyzqrstuvwxyz01");
   assert.equal(nodes["db-sub"].textContent, "Supabase project · database postgres");
   assert.equal(nodes["db-label"].textContent, "This is the database familite-bot will use");
   assert.equal(nodes["db-reach"].hidden, false);
@@ -704,7 +712,7 @@ test("a connect-only INSTALL: the code, the passkey, the reach check, ticks, lab
 
   // 6: approve.
   assert.equal(shown(nodes), "s-approve");
-  assert.equal(nodes["ap-db"].textContent, "abcdwxyzqrst");
+  assert.equal(nodes["ap-db"].textContent, "abcdwxyzqrstuvwxyz01");
   assert.equal(nodes["ap-counts"].textContent, "2 tables · 2 columns marked · the rest not personal");
   assert.equal(nodes["ap-limits"].hidden, false);
   assert.match(HTML, /<button id="approve" type="button">Approve with passkey<\/button>/);
@@ -733,7 +741,7 @@ test("a connect-only INSTALL: the code, the passkey, the reach check, ticks, lab
   const watched = calls.filter((c) => c.method === "HandoffStatus").slice(2).map((c) => c.body.ticket);
   assert.deepEqual(watched, [SETUP_TICKET, `${SETUP_TICKET}1`, `${SETUP_TICKET}2`]);
   assert.equal(nodes["done-pickup"].className, "check ok");
-  assert.equal(nodes["pickup-text"].textContent, "Your bot picked up the address of Supabase project abcdwxyzqrst, database postgres. It will ask you in the chat to confirm this database.");
+  assert.equal(nodes["pickup-text"].textContent, "Your bot picked up the address of Supabase project abcdwxyzqrstuvwxyz01, database postgres. It will ask you in the chat to confirm this database.");
   assert.equal(nodes["chat-text"].textContent, "familite-bot will ask you to confirm the database and show this passkey code:");
   assert.equal(nodes["check-code"].textContent, BASE_POINT_CODE);
   assert.equal(nodes["check-code"].hidden, false);

@@ -248,7 +248,7 @@ func checkProvider(s Spec, origin Origin) error {
 		return nil
 	}
 	if origin != BuiltIn {
-		return errors.New("provider is set by the built-in profiles only")
+		return errors.New("provider is set by the built-in profiles only: remove the provider key from this file")
 	}
 	if len(s.Provider) > maxProviderLen || strings.TrimSpace(s.Provider) != s.Provider ||
 		strings.ContainsFunc(s.Provider, func(r rune) bool {

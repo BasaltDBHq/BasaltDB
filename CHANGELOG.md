@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The setup code's `target.supabaseRef` is now `target.tenant`, and so is the field in the connect service's `Target` (proto field 4), the reach report's signed address and the `database` of `status` and `confirm_database`. A tenant is the name that picks a database on a provider's shared server: for Supabase it is still the project ref, read and checked as before. The setup code schema allows any tenant of 1 to 63 lowercase letters, digits and `-`; Supabase's adapter still requires its 20-character ref. A code made before this change that names a Supabase project is refused as `INVALID`: make a new one with `basalt init`.
+- The setup code's `target.supabaseRef` is now `target.tenant`, and so is the field in the connect service's `Target` (proto field 4), the reach report's signed address and the `database` of `status` and `confirm_database`. A tenant is the name that picks a database on a provider's shared server: for Supabase it is still the project ref, read and checked as before. The setup code schema allows any tenant of 1 to 63 lowercase letters, digits and `-`; Supabase's adapter still requires its 20-character ref. A code whose tenant no provider allows at its host is now refused `INVALID`, and the target check matches a tenant only when the same provider allows it at both hosts, so a code can no longer name a project's ref next to another host. A code made before this change that names a Supabase project is refused as `INVALID`: make a new one with `basalt init`.
 - A built-in trust profile names its provider in its JSON (`provider`); an operator profile in `trust.d` that sets it is refused.
 
 ### Fixed

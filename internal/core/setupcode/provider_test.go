@@ -170,3 +170,35 @@ func TestAddressEndpoint(t *testing.T) {
 	a.Database = "other"
 	require.Equal(t, "pool.example.com:6543|shop-1", a.Endpoint())
 }
+
+// One tenant string at two providers is two databases, and a tenant on a
+// host its provider does not serve is no tenant at all.
+func TestSameTenantNeedsTheSameProvider(t *testing.T) {
+	t.Parallel()
+	shared := setupcode.Target{Host: "eu.pool.acme.test", Port: 6543, Database: "app", Tenant: "crm"}
+	own := setupcode.Target{Host: "crm.db.acme.test", Port: 5432, Database: "app", Tenant: "crm"}
+	globexCRM := setupcode.Target{Host: "x.router.globex.test", Port: 5432, Database: "app", Tenant: "crm"}
+	evil := setupcode.Target{Host: "evil.example.com", Port: 5432, Database: "app", Tenant: "crm"}
+	require.True(t, both.SameTenant(shared, own))
+	require.True(t, both.SameTenant(own, shared))
+	require.False(t, both.SameTenant(shared, globexCRM), "the same string at another provider")
+	require.False(t, both.SameTenant(evil, shared), "a tenant on a host no provider serves")
+	require.False(t, both.SameTenant(shared, evil))
+	require.False(t, setupcode.Providers(nil).SameTenant(shared, own), "no provider knows no tenant")
+}
+
+// A code whose target pairs a tenant with a host no provider allows it on
+// is INVALID before anything shows it.
+func TestCheckTenant(t *testing.T) {
+	t.Parallel()
+	p := setupcode.Payload{Target: &setupcode.Target{Host: "eu.pool.acme.test", Port: 6543, Database: "app", Tenant: "crm"}}
+	require.NoError(t, setupcode.CheckTenant(p, both))
+	require.NoError(t, setupcode.CheckTenant(setupcode.Payload{}, both), "a connect-only code has no target")
+	require.NoError(t, setupcode.CheckTenant(setupcode.Payload{Target: &setupcode.Target{Host: "db.example.com", Port: 5432, Database: "app"}}, both))
+	p.Target.Host = "evil.example.com"
+	err := setupcode.CheckTenant(p, both)
+	require.ErrorContains(t, err, "target.tenant")
+	var e *setupcode.Error
+	require.ErrorAs(t, err, &e)
+	require.Equal(t, setupcode.RefusalInvalid, e.Refusal)
+}

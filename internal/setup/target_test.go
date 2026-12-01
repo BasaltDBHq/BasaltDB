@@ -81,3 +81,24 @@ func TestTargetWordsAskTheTenantsProvider(t *testing.T) {
 	require.Equal(t, "Other tenant shop", setup.TargetWords(setupcode.Target{Host: "eu.other.test", Port: 5432, Database: "app", Tenant: "shop"}, prov))
 	require.Equal(t, "db.example.com:5432", setup.TargetWords(setupcode.Target{Host: "db.example.com", Port: 5432, Database: "app", Tenant: "shop"}, prov))
 }
+
+// A code that pairs a real project's ref with a host of its own matches no
+// admin connection: the person would read the project's name while the
+// agent connects to the other host.
+func TestCheckConnTargetRefusesATenantOnAForeignHost(t *testing.T) {
+	t.Parallel()
+	prov := setupcode.Providers{supabase.Provider{}, otherProvider{}}
+	const ref = "abcdefghijklmnopqrst"
+	evil := setupcode.Payload{Target: &setupcode.Target{Host: "evil.example.com", Port: 5432, Database: "postgres", Tenant: ref}}
+	admin := setup.ConnConfig{Host: "db." + ref + ".supabase.co", Port: 5432, Database: "postgres", User: "postgres"}
+	var refusal *setup.SetuprunRefusalError
+	require.True(t, errors.As(setup.CheckConnTarget(evil, admin, prov), &refusal))
+	require.Equal(t, setup.SetuprunCodeTargetMismatch, refusal.Code)
+
+	// The same tenant string at two providers is two databases.
+	other := setupcode.Target{Host: "eu.other.test", Port: 5432, Database: "postgres", Tenant: ref}
+	supa := setupcode.Target{Host: "db." + ref + ".supabase.co", Port: 5432, Database: "postgres", Tenant: ref}
+	require.False(t, setup.SameDatabase(other, supa, prov))
+	require.False(t, setup.SameDatabase(supa, other, prov))
+	require.True(t, setup.SameDatabase(supa, setupcode.Target{Host: "aws-0-eu-central-1.pooler.supabase.com", Port: 6543, Database: "postgres", Tenant: ref}, prov))
+}

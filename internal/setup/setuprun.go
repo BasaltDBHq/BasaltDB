@@ -180,10 +180,14 @@ func errTablesChanged() error {
 
 // NewSetuprun decodes code and applies the checks that need no database, in the
 // contract's order (step 1): the codec (a code without target is
-// accepted), then this clock and this binary's guard (setupcode.CheckLocal).
+// accepted) and a target's tenant against its host (setupcode.CheckTenant),
+// then this clock and this binary's guard (setupcode.CheckLocal).
 func NewSetuprun(b SetuprunBackend, prov setupcode.Providers, code string, now time.Time) (*Setup, error) {
 	p, err := setupcode.Decode(code)
 	if err != nil {
+		return nil, err
+	}
+	if err := setupcode.CheckTenant(p, prov); err != nil {
 		return nil, err
 	}
 	if err := setupcode.CheckLocal(p, now, b.LatestVersion()); err != nil {

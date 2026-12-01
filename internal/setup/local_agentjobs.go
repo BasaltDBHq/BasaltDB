@@ -187,7 +187,7 @@ func (s *LocalService) validateAgentJob(req Request, run bool) (agentJob, error)
 	case err != nil:
 		return agentJob{}, refuse(CodeSetupFailed, "This engine cannot read the agent's credential, so it cannot tell which database is the agent's. Nothing changed.")
 	}
-	if !SameDatabase(want, got) {
+	if !SameDatabase(want, got, s.opts.Providers) {
 		return agentJob{}, refuse(CodeTargetMismatch, fmt.Sprintf("This admin connection string is for another database than the agent %s uses. Use the admin connection string of the agent's own database; nothing changed.", req.Agent))
 	}
 	j := agentJob{req: req, agent: a, role: role, names: guardmodel.Names{Prefix: s.opts.Prefix}, target: want, host: host, missing: missing}
@@ -204,7 +204,7 @@ func (s *LocalService) validateAgentJob(req Request, run bool) (agentJob, error)
 		}
 		// An agent whose credential cannot be read cannot be served
 		// either: it goes with the removal rather than stay behind.
-		if t, err := s.credentialTarget(o); err != nil || SameDatabase(want, t) {
+		if t, err := s.credentialTarget(o); err != nil || SameDatabase(want, t, s.opts.Providers) {
 			j.others = append(j.others, o.Name)
 		}
 	}

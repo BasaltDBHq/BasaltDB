@@ -69,6 +69,7 @@ export const SENTENCES = Object.freeze({
   egressLimit: "It says it connects only to <hosts>. That is not enforced on the computer BasaltDB runs on.",
   nameCue: "It also sees values from your database that appear in that text.",
   usedFor: "Used for database access: <agents>.",
+  usedForMany: "Used for database accesses: <agents>.",
   askedBy: "Asked by <agent>.",
   fingerprint: "Plugin fingerprint: <fingerprint>",
   portalSameUser: "BasaltDB runs on the agent's own computer, as the same user as the agent. Your approval decides whether BasaltDB runs this plugin. It cannot stop the agent from reading what BasaltDB can.",
@@ -193,7 +194,7 @@ export function pluginView(b, { portal = false } = {}) {
     where: whereLines(b, level, portal),
     sees: seesLines(b),
     who: [
-      fill(SENTENCES.usedFor, { agents: agents(b.agents) }),
+      fill(b.agents.length === 1 ? SENTENCES.usedFor : SENTENCES.usedForMany, { agents: agents(b.agents) }),
       fill(SENTENCES.askedBy, { agent: agentName(b.requestedBy) }),
       fill(SENTENCES.fingerprint, { fingerprint: fingerprint(b.manifestSha256) }),
     ],

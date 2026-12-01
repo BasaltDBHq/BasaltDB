@@ -687,6 +687,7 @@ const (
 	sentEgressLimit     = "It says it connects only to <hosts>. That is not enforced on the computer BasaltDB runs on."
 	sentNameCue         = "It also sees values from your database that appear in that text."
 	sentUsedFor         = "Used for database access: <agents>."
+	sentUsedForMany     = "Used for database accesses: <agents>."
 	sentAskedBy         = "Asked by <agent>."
 	sentFingerprint     = "Plugin fingerprint: <fingerprint>"
 	// sentPortalSameUser is the portal page's one sentence not derived
@@ -776,6 +777,14 @@ func pageLevel(b approvalBinding) int {
 // (CONTRACT.md, Stores, Agent names).
 func shortAgent(agent string) string {
 	return strings.TrimPrefix(agent, "agent:")
+}
+
+// usedForSentence is the singular line for one name and the plural for more.
+func usedForSentence(roles []string) string {
+	if len(roles) == 1 {
+		return sentUsedFor
+	}
+	return sentUsedForMany
 }
 
 func shortAgents(roles []string) string {
@@ -905,7 +914,7 @@ func pageSentences(t *testing.T, b approvalBinding) []string {
 	}
 	m := b.ManifestSHA256
 	return append(out,
-		fill(sentUsedFor, "<agents>", shortAgents(b.Agents)),
+		fill(usedForSentence(b.Agents), "<agents>", shortAgents(b.Agents)),
 		fill(sentAskedBy, "<agent>", shortAgent(b.RequestedBy)),
 		fill(sentFingerprint, "<fingerprint>", m[0:4]+" "+m[4:8]+" "+m[8:12]+" "+m[12:16]),
 	)
@@ -1198,7 +1207,7 @@ func TestPluginApprovalVectors(t *testing.T) {
 		sentChangeIsolation, sentHooksAdded, sentHooksRemoved, sentNamesAdded, sentValuesAdded, sentNamesRemoved,
 		sentValuesRemoved, sentEgressAdded, sentEgressRemoved, sentAgentsAdded, sentAgentsRemoved, sentSettingsChanged,
 		sentLevel1, sentLevel2, sentLevel3, sentTick, sentRemote, sentRemoteOnward, sentOwnUser, sentSameAccess,
-		sentNoNetwork, sentEgressLimit, sentNameCue, sentUsedFor, sentAskedBy, sentFingerprint, sentPortalSameUser,
+		sentNoNetwork, sentEgressLimit, sentNameCue, sentUsedFor, sentUsedForMany, sentAskedBy, sentFingerprint, sentPortalSameUser,
 	}
 	for _, m := range []map[string]string{hookSentence, hookLabel} {
 		for _, s := range m {

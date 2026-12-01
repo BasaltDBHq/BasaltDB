@@ -125,7 +125,7 @@ GET /reverts/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8"
 GET /reverts/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 10855 bytes sha256:5ab90d3e4c6f8280676397dcf4ef8d1e56196fc311cae14db35eb956b8b6aae3
 POST /reverts/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 GET /plugins/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /plugins/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 6508 bytes sha256:3ba7f477ffe00259a9c6981c79527a61394fc72f1db25822e8a4f83b57634fff
+GET /plugins/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 6508 bytes sha256:17639c1c10d4d7da3c515c731ed02c1e2c8e04f404dc9e9faabca3d56463e92d
 POST /plugins/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 GET /passkeys/register origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 4092 bytes sha256:abb61c72b5ebe9a3e2ee6148b89eed97cf1b3685167060bed63d7641e5f38159
 POST /passkeys/register origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
@@ -256,7 +256,7 @@ GET /reverts/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8"
 GET /reverts/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 10855 bytes sha256:5ab90d3e4c6f8280676397dcf4ef8d1e56196fc311cae14db35eb956b8b6aae3
 POST /reverts/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 GET /plugins/x origin="" type="" body="" -> 404 type="text/plain; charset=utf-8" cache="" allow="" 404 page not found
-GET /plugins/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 6508 bytes sha256:3ba7f477ffe00259a9c6981c79527a61394fc72f1db25822e8a4f83b57634fff
+GET /plugins/{id} origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 6508 bytes sha256:17639c1c10d4d7da3c515c731ed02c1e2c8e04f404dc9e9faabca3d56463e92d
 POST /plugins/{id} origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed
 GET /passkeys/register origin="" type="" body="" -> 200 type="text/html; charset=utf-8" cache="no-store" allow="" 4092 bytes sha256:abb61c72b5ebe9a3e2ee6148b89eed97cf1b3685167060bed63d7641e5f38159
 POST /passkeys/register origin="http://localhost:8787" type="application/json" body="{}" -> 405 type="text/plain; charset=utf-8" cache="" allow="GET, HEAD" Method Not Allowed

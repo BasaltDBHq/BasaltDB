@@ -148,7 +148,7 @@ func TestHardenedCredential(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var seen []string
-			got, p := HardenedCredential(context.Background(), fakeProbe(t, tc.answers, &seen), pgErrors{}, tc.dsn)
+			got, p := HardenedCredential(context.Background(), fakeProbe(t, tc.answers, &seen), pgErrors{}, testProviders, tc.dsn)
 			require.Equal(t, tc.want, got)
 			require.Equal(t, tc.probes, seen)
 			line := p.Line()
@@ -164,7 +164,7 @@ func TestHardenedCredentialStopsAtAnUnreachableDatabase(t *testing.T) {
 	dsn := "postgres://basalt_agent_bot:pw@db.example.com/postgres"
 	for _, err := range []error{context.DeadlineExceeded, &net.OpError{Op: "dial", Err: errors.New("connection refused")}} {
 		probes := 0
-		got, p := HardenedCredential(context.Background(), func(context.Context, string) error { probes++; return err }, pgErrors{}, dsn)
+		got, p := HardenedCredential(context.Background(), func(context.Context, string) error { probes++; return err }, pgErrors{}, testProviders, dsn)
 		require.Equal(t, dsn, got)
 		require.Equal(t, 1, probes, "one probe that cannot reach the server is enough")
 		require.Contains(t, p.Line(), "could not be reached")
@@ -191,7 +191,7 @@ func TestHardenedCredentialProbesOnWhenOneAddressIsReached(t *testing.T) {
 	// A multi-host URL: the live server (untrusted certificate, channel
 	// binding) and a closed port.
 	dsn := "postgres://basalt_agent_bot:pw@db.example.test:" + strconv.Itoa(port) + ",db.example.test:" + strconv.Itoa(deadPort) + "/postgres?sslmode=prefer"
-	got, p := HardenedCredential(context.Background(), loopbackProbe, pgErrors{}, dsn)
+	got, p := HardenedCredential(context.Background(), loopbackProbe, pgErrors{}, testProviders, dsn)
 	u, err := url.Parse(got)
 	require.NoError(t, err)
 	require.Equal(t, sslRequire, u.Query().Get(paramSSLMode), got)
@@ -363,7 +363,7 @@ func TestHardenedCredentialOverTLS(t *testing.T) {
 			t.Parallel()
 			port := startFakePostgres(t, ca, tc.kind)
 			dsn := "postgres://basalt_agent_bot" + tc.user + ":pw@" + tc.host + ":" + strconv.Itoa(port) + "/postgres?" + tc.params
-			got, p := HardenedCredential(context.Background(), loopbackProbe, pgErrors{}, dsn)
+			got, p := HardenedCredential(context.Background(), loopbackProbe, pgErrors{}, testProviders, dsn)
 			require.Contains(t, p.Line(), tc.line)
 			if tc.mode == "" {
 				require.Equal(t, dsn, got, "unchanged")

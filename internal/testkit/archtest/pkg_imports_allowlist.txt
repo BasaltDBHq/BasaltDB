@@ -4,4 +4,5 @@ pkg/setup: internal/core/passkey
 pkg/setup: internal/core/setupcode
 pkg/setup: internal/handoff
 pkg/setup: internal/platform/postgres/setupstore
+pkg/setup: internal/platform/provider/supabase
 pkg/setup: internal/setup

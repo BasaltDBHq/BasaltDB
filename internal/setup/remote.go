@@ -90,7 +90,7 @@ func URLUser(u *url.URL) string {
 
 // ReadCredentialIfAny reads a credential file with the no-follow checks,
 // or nil when there is none.
-func ReadCredentialIfAny(files CredFiles, path string) (*Credential, error) {
+func ReadCredentialIfAny(files CredFiles, path string, prov setupcode.Providers) (*Credential, error) {
 	dsn, fi, err := files.Read(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil //nolint:nilnil // no file is no credential
@@ -102,7 +102,7 @@ func ReadCredentialIfAny(files CredFiles, path string) (*Credential, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the credential file %s does not hold a connection URL", path)
 	}
-	t, err := setupcode.TargetOf(u)
+	t, err := setupcode.TargetOf(u, prov)
 	var pe *setupcode.TargetParamError
 	if errors.As(err, &pe) {
 		// basalt init keeps these parameters; --remote can't target them.
@@ -160,18 +160,17 @@ func ConnectOnlyCode(code string) bool {
 }
 
 // CredentialPrefix is the role prefix of the credential this machine holds
-// for the agent: its user is <prefix>_agent_<name> (with .<ref> through
-// Supabase's pooler). The credential names the role, so a code for it names
-// that role, never a saved copy; "" when its user is not such a role (the
-// fixed default prefix then).
-func CredentialPrefix(u *url.URL, agent, supabaseRef string) string {
+// for the agent: its user is <prefix>_agent_<name>, or the login user a
+// provider of prov makes of it for t's tenant (setupcode.Providers). The
+// credential names the role, so a code for it names that role, never a
+// saved copy; "" when its user is not such a role (the fixed default prefix
+// then).
+func CredentialPrefix(u *url.URL, agent string, t setupcode.Target, prov setupcode.Providers) string {
 	if u == nil || u.User == nil {
 		return ""
 	}
 	user := u.User.Username()
-	if supabaseRef != "" {
-		user = strings.TrimSuffix(user, "."+supabaseRef)
-	}
+	user = prov.Role(user, t.Tenant, t.Host)
 	prefix, ok := strings.CutSuffix(user, "_agent_"+agent)
 	if !ok || (guardmodel.Names{Prefix: prefix}).Validate() != nil {
 		return ""

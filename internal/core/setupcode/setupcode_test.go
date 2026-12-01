@@ -137,7 +137,7 @@ func TestChecksFixtures(t *testing.T) {
 			err = runChecks(t, p, l, now)
 			if l.Refusal == "" {
 				require.NoError(t, err)
-				shown := strings.Join(setupcode.Summary(p, setupcode.SummaryState{GuardVersion: l.Database.GuardVersion}), "\n")
+				shown := strings.Join(setupcode.Summary(p, setupcode.SummaryState{GuardVersion: l.Database.GuardVersion}, nil), "\n")
 				for _, line := range l.Summary {
 					require.Contains(t, shown, line)
 				}
@@ -224,8 +224,8 @@ func TestDecodeRefusesPayloads(t *testing.T) {
 		"format 2 with unknown key": {replace(`"format":1`, `"format":2,"engine":{}`), setupcode.RefusalUnsupportedFormat},
 		"key in another case":       {replace(`"setupId"`, `"SetupId"`), setupcode.RefusalInvalid},
 		"null write list":           {replace(`"write":["public.leads"]`, `"write":null`), setupcode.RefusalInvalid},
-		"null supabase ref":         {replace(`"supabaseRef":"abcdefghijklmnopqrst"`, `"supabaseRef":null`), setupcode.RefusalInvalid},
-		"empty supabase ref":        {replace(`"supabaseRef":"abcdefghijklmnopqrst"`, `"supabaseRef":""`), setupcode.RefusalInvalid},
+		"null tenant":               {replace(`"tenant":"abcdefghijklmnopqrst"`, `"tenant":null`), setupcode.RefusalInvalid},
+		"empty tenant":              {replace(`"tenant":"abcdefghijklmnopqrst"`, `"tenant":""`), setupcode.RefusalInvalid},
 		"port as a float":           {replace(`"port":6543`, `"port":6543.5`), setupcode.RefusalInvalid},
 		"port out of range":         {replace(`"port":6543`, `"port":70000`), setupcode.RefusalInvalid},
 		"timeout of zero":           {replace(`"statementTimeoutMs":30000`, `"statementTimeoutMs":0`), setupcode.RefusalInvalid},

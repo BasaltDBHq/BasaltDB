@@ -489,7 +489,7 @@ func summary(d setup.Description) *connectv1.SetupSummary {
 }
 
 func target(t setup.Target) *connectv1.Target {
-	return &connectv1.Target{Host: t.Host, Port: int32(t.Port), Database: t.Database, SupabaseRef: t.SupabaseRef}
+	return &connectv1.Target{Host: t.Host, Port: int32(t.Port), Database: t.Database, Tenant: t.Tenant}
 }
 
 // PasskeyChallenge is the decoded challenge.

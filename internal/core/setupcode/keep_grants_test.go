@@ -28,7 +28,7 @@ func TestAgentCodeWithNoTablesKeepsTheGrants(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(raw), `"write":[],"read":[]`, "both lists are present and empty")
 
-	lines := setupcode.Summary(got, setupcode.SummaryState{})
+	lines := setupcode.Summary(got, setupcode.SummaryState{}, nil)
 	require.Equal(t, "This changes nothing for the existing agent lead_bot (role basalt_agent_lead_bot): its password and its tables stay.", lines[0])
 	require.Equal(t, "lead_bot keeps the tables it can use now: this setup grants and revokes none.", lines[len(lines)-1])
 
@@ -39,13 +39,13 @@ func TestAgentCodeWithNoTablesKeepsTheGrants(t *testing.T) {
 	require.True(t, withVerifier.KeepsGrants())
 	_, err = setupcode.Encode(withVerifier)
 	require.NoError(t, err)
-	lines = setupcode.Summary(withVerifier, setupcode.SummaryState{})
+	lines = setupcode.Summary(withVerifier, setupcode.SummaryState{}, nil)
 	require.Contains(t, lines[0], "This replaces the password of the existing agent lead_bot")
 	require.Equal(t, "lead_bot keeps the tables it can use now: this setup grants and revokes none.", lines[len(lines)-1])
 
 	// The role is gone: it runs as an INSTALL and the person ticks tables
 	// in schema public, never every one of them unasked.
-	lines = setupcode.Summary(withVerifier, setupcode.SummaryState{RunsAsInstall: true, Tables: []string{"public.leads"}, ReadOnly: []string{}})
+	lines = setupcode.Summary(withVerifier, setupcode.SummaryState{RunsAsInstall: true, Tables: []string{"public.leads"}, ReadOnly: []string{}}, nil)
 	require.Contains(t, lines[0], "This creates the agent lead_bot")
 	require.Contains(t, lines[len(lines)-1], "change rows in public.leads")
 

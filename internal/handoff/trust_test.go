@@ -142,7 +142,7 @@ func TestServiceCannotAddTrustWithoutTheEnginesCheck(t *testing.T) {
 		clk := &clock{now: fixtureMade.Add(time.Minute)}
 		p, err := New(Options{
 			Agent: "lead_bot", Setup: setup, Collector: &fakeCollector{addr: db, trustRoot: trustRoot(s)}, Prober: s.prober, Files: files,
-			Changed: func() {}, Log: slog.New(slog.DiscardHandler), Now: clk.Now,
+			Changed: func() {}, Log: slog.New(slog.DiscardHandler), Now: clk.Now, Providers: testProviders,
 		})
 		require.NoError(t, err)
 		p.Step(ctx)

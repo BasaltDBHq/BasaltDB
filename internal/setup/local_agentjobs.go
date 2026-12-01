@@ -292,7 +292,7 @@ func (s *LocalService) credentialTarget(a config.Agent) (setupcode.Target, error
 	if err != nil {
 		return setupcode.Target{}, err
 	}
-	return setupcode.ConnTarget(pc.Host, pc.Port, pc.Database, pc.User), nil
+	return setupcode.ConnTarget(s.opts.Providers, pc.Host, pc.Port, pc.Database, pc.User), nil
 }
 
 // adminTarget is the database the admin connection string connects to, as
@@ -308,7 +308,7 @@ func (s *LocalService) adminTarget(admin string) (setupcode.Target, error) {
 			return setupcode.Target{}, refuse(CodeConnectionStringRefused, "The admin connection string names more than one host; give the one database host the agent connects to.")
 		}
 	}
-	return setupcode.ConnTarget(pc.Host, pc.Port, pc.Database, pc.User), nil
+	return setupcode.ConnTarget(s.opts.Providers, pc.Host, pc.Port, pc.Database, pc.User), nil
 }
 
 // agentPlan is what an UPDATE or REMOVE runs, read in the job's

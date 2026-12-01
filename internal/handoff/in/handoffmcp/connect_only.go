@@ -95,7 +95,7 @@ func (c ConnectOnly) refused(tool string) func(context.Context, json.RawMessage)
 		st := c.Handoff.State()
 		var err error = &guidance.SetupError{Code: st.Setup.Code, Fingerprint: st.Setup.Fingerprint, Expired: st.Expired, ConnectOnly: !st.Expired}
 		if st.Phase == handoff.PhaseConfirm && st.Database != nil {
-			err = &guidance.DatabaseNotConfirmedError{SetupID: st.Setup.SetupID, Database: *st.Database}
+			err = &guidance.DatabaseNotConfirmedError{SetupID: st.Setup.SetupID, Database: *st.Database, Name: st.DatabaseName}
 		}
 		return nil, c.guide().Failure(tool, guidance.CallArgs(raw), err)
 	}

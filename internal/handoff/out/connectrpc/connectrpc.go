@@ -58,7 +58,7 @@ func (c *Client) CollectAddress(ctx context.Context, req connecthandoff.CollectR
 		return connecthandoff.Collected{}, errors.New("the connect service answered without an address")
 	}
 	return connecthandoff.Collected{
-		Address:   setupcode.Address{Host: t.GetHost(), Port: int(t.GetPort()), Database: t.GetDatabase(), SupabaseRef: t.GetSupabaseRef()},
+		Address:   setupcode.Address{Host: t.GetHost(), Port: int(t.GetPort()), Database: t.GetDatabase(), Tenant: t.GetTenant()},
 		Phase:     res.Msg.GetPhase(),
 		TrustRoot: res.Msg.GetTrustRoot(),
 	}, nil
@@ -69,7 +69,7 @@ func (c *Client) ReportReach(ctx context.Context, req connecthandoff.ReachReport
 	a := req.Address
 	_, err := c.rpc.ReportReach(ctx, connect.NewRequest(&connectv1.ReportReachRequest{
 		SetupId: req.SetupID, EnginePublicKey: req.EnginePublicKey, Time: req.Time,
-		Address: &connectv1.Target{Host: a.Host, Port: int32(a.Port), Database: a.Database, SupabaseRef: a.SupabaseRef},
+		Address: &connectv1.Target{Host: a.Host, Port: int32(a.Port), Database: a.Database, Tenant: a.Tenant},
 		Result:  req.Result, Reason: req.Reason, Signature: req.Signature,
 	}))
 	if err != nil {

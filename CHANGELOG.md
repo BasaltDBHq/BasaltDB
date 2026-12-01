@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The setup code's `target.supabaseRef` is now `target.tenant`, and so is the field in the connect service's `Target` (proto field 4), the reach report's signed address and the `database` of `status` and `confirm_database`. A tenant is the name that picks a database on a provider's shared server: for Supabase it is still the project ref, read and checked as before. The setup code schema allows any tenant of 1 to 63 lowercase letters, digits and `-`; Supabase's adapter still requires its 20-character ref. A code made before this change that names a Supabase project is refused as `INVALID`: make a new one with `basalt init`.
+- A built-in trust profile names its provider in its JSON (`provider`); an operator profile in `trust.d` that sets it is refused.
+
 ### Fixed
 
 - The engine's reach probe sends at most one wrong-password login to a database, and answers a repeat probe of the same address from the first one's result for 30 minutes. Before, a probe could send two wrong passwords in a row, which Supabase bans an address for.

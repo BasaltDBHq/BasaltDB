@@ -9,22 +9,22 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"github.com/basaltdbhq/basaltdb/internal/core/supabase"
 )
 
 // Address is a collected database address: never a password.
 type Address struct {
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Database    string `json:"database"`
-	SupabaseRef string `json:"supabaseRef,omitempty"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Database string `json:"database"`
+	// Tenant picks the database when the host is a provider's shared
+	// server (Provider), "" otherwise.
+	Tenant string `json:"tenant,omitempty"`
 }
 
 // The shape limits of a collected address (CONTRACT.md, The engine and a
 // connect-only code, Checking the address itself). The host's and port's
-// limits (maxHostLen, maxPort) and the Supabase ref's shape
-// (supabaseRefPattern) are the same as a setup code's target.
+// limits (maxHostLen, maxPort) and the tenant's shape (tenantPattern) are
+// the same as a setup code's target.
 var (
 	hostShape     = regexp.MustCompile(`^[A-Za-z0-9.-]{1,253}$`)
 	databaseShape = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,63}$`)
@@ -36,44 +36,45 @@ var (
 // ran the setup chose.
 var ErrAddressInvalid = errors.New("the address the connect service handed over was refused")
 
-// Check refuses an address whose host, port, database or Supabase ref is
-// not of the contract's shape, before anything of it is shown or used.
-func (a Address) Check() error {
+// Check refuses an address whose host, port, database or tenant is not of
+// the contract's shape, or whose tenant no provider of p allows at its
+// host, before anything of it is shown or used.
+func (a Address) Check(p Providers) error {
 	switch {
 	case !hostShape.MatchString(a.Host) || len(a.Host) > maxHostLen || strings.HasPrefix(a.Host, "-") || strings.Contains(a.Host, ".."),
 		a.Port < 1 || a.Port > maxPort,
 		!databaseShape.MatchString(a.Database),
-		a.SupabaseRef != "" && !supabaseRefPattern.MatchString(a.SupabaseRef):
+		a.Tenant != "" && !tenantPattern.MatchString(a.Tenant):
 		return ErrAddressInvalid
 	}
-	if err := a.checkRef(); err != nil {
+	if err := a.checkTenant(p); err != nil {
 		return err
 	}
-	return a.checkAsDatabaseURL()
+	return a.checkAsDatabaseURL(p)
 }
 
 // checkAsDatabaseURL applies the rules of basalt init --remote's
 // --database-url (step 1) to the connection string the agent would log in
 // with at a: the database that string names, as init reads it, must be
-// exactly a, Supabase ref included. So the engine accepts no address that
-// would read as another database.
-func (a Address) checkAsDatabaseURL() error {
+// exactly a, tenant included. So the engine accepts no address that would
+// read as another database.
+func (a Address) checkAsDatabaseURL(p Providers) error {
 	u := &url.URL{
-		Scheme: "postgres", User: url.User(LoginUser(a, "basalt")),
+		Scheme: "postgres", User: url.User(LoginUser(p, a, "basalt")),
 		Host: net.JoinHostPort(a.Host, strconv.Itoa(a.Port)), Path: "/" + a.Database,
 	}
-	t, err := TargetOf(u)
-	if err != nil || t.Host != a.Host || t.Port != a.Port || t.Database != a.Database || t.SupabaseRef != a.SupabaseRef {
+	t, err := TargetOf(u, p)
+	if err != nil || t.Host != a.Host || t.Port != a.Port || t.Database != a.Database || t.Tenant != a.Tenant {
 		return ErrAddressInvalid
 	}
 	return nil
 }
 
-// Canonical is a as a reach report names it: the host and the Supabase ref
-// in lowercase (CONTRACT.md, Connect, The reach check). The port and the
+// Canonical is a as a reach report names it: the host and the tenant in
+// lowercase (CONTRACT.md, Connect, The reach check). The port and the
 // database are as given.
 func (a Address) Canonical() Address {
-	a.Host, a.SupabaseRef = strings.ToLower(a.Host), strings.ToLower(a.SupabaseRef)
+	a.Host, a.Tenant = strings.ToLower(a.Host), strings.ToLower(a.Tenant)
 	return a
 }
 
@@ -81,7 +82,7 @@ func (a Address) Canonical() Address {
 // this, never the address.
 func (a Address) Key() string {
 	c := a.Canonical()
-	sum := sha256.Sum256([]byte(c.Host + "\n" + strconv.Itoa(c.Port) + "\n" + c.Database + "\n" + c.SupabaseRef))
+	sum := sha256.Sum256([]byte(c.Host + "\n" + strconv.Itoa(c.Port) + "\n" + c.Database + "\n" + c.Tenant))
 	return hex.EncodeToString(sum[:])
 }
 
@@ -91,44 +92,31 @@ func (a Address) Key() string {
 // changes which server a login reaches, so a caller that remembers a result
 // per server shares one entry across agents.
 func (a Address) Endpoint() string {
-	return strings.ToLower(a.Host) + ":" + strconv.Itoa(a.Port) + "|" + strings.ToLower(a.SupabaseRef)
+	return strings.ToLower(a.Host) + ":" + strconv.Itoa(a.Port) + "|" + strings.ToLower(a.Tenant)
 }
 
-// checkRef ties a Supabase ref to the host, since Name shows the ref in
-// place of the host and the person confirms what Name says: the project's
-// own host db.<ref>.supabase.co, or Supabase's pooler, where the agent logs
-// in as <role>.<ref> and the pooler routes the login to that project.
-func (a Address) checkRef() error {
-	if a.SupabaseRef == "" {
-		return nil
-	}
-	host := strings.ToLower(a.Host)
-	if host == "db."+a.SupabaseRef+supabaseDirect || supabase.PoolerHost(host) {
+// checkTenant ties a tenant to the host, since Name shows the tenant in
+// place of the host and the person confirms what Name says: a provider of
+// p must allow the tenant there.
+func (a Address) checkTenant(p Providers) error {
+	if a.Tenant == "" || p.For(a.Tenant, a.Host) != nil {
 		return nil
 	}
 	return ErrAddressInvalid
 }
 
-// supabaseDirect is the host suffix of a Supabase project's own database.
-const supabaseDirect = ".supabase.co"
-
-// Name is the database as the agent names it to the person: "Supabase
-// project <ref>, database <db>" or "<host>:<port>, database <db>".
-func (a Address) Name() string {
-	if a.SupabaseRef != "" {
-		return "Supabase project " + a.SupabaseRef + ", database " + a.Database
+// Name is the database as the agent names it to the person: "<the
+// provider's name for the tenant>, database <db>" or "<host>:<port>,
+// database <db>".
+func (a Address) Name(p Providers) string {
+	if n := p.TenantName(a.Tenant, a.Host); n != "" {
+		return n + ", database " + a.Database
 	}
 	return net.JoinHostPort(a.Host, strconv.Itoa(a.Port)) + ", database " + a.Database
 }
 
-// String names the database, as Name.
-func (a Address) String() string { return a.Name() }
-
-// LoginUser is the user the agent's role logs in as at a: <role>.<ref>
-// through Supabase's pooler, the role otherwise.
-func LoginUser(a Address, role string) string {
-	if a.SupabaseRef != "" && supabase.PoolerHost(a.Host) {
-		return role + "." + a.SupabaseRef
-	}
-	return role
+// LoginUser is the user the agent's role logs in as at a: the provider's
+// form when a's tenant is one of p's, the role otherwise.
+func LoginUser(p Providers, a Address, role string) string {
+	return p.LoginUser(role, a.Tenant, a.Host)
 }

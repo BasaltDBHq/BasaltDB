@@ -203,6 +203,7 @@ func TestParseRefuses(t *testing.T) {
 		"source not https":   {Name: "mine", Match: ok.Match, Roots: ok.Roots, Source: []string{"http://example.com/ca.pem"}},
 		"source count":       {Name: "mine", Match: ok.Match, Roots: ok.Roots, Source: []string{"https://a/1", "https://a/2"}},
 		"roots listed twice": {Name: "mine", Match: ok.Match, Roots: []trustprofile.RootSpec{ok.Roots[0], ok.Roots[0]}},
+		"operator provider":  {Name: "mine", Match: ok.Match, Roots: ok.Roots, Provider: "Example"},
 	} {
 		_, err := trustprofile.Parse(spec(t, s), trustprofile.Operator, read)
 		require.Error(t, err, why)
@@ -220,6 +221,13 @@ func TestParseRefuses(t *testing.T) {
 	apex := trustprofile.Spec{Name: "aws", Match: []string{"amazonaws.com"}, Roots: ok.Roots}
 	_, err = trustprofile.Parse(spec(t, apex), trustprofile.BuiltIn, read)
 	require.NoError(t, err, "the public suffix rule is the operator's")
+
+	named := trustprofile.Spec{Name: "example", Match: ok.Match, Roots: ok.Roots, Provider: "Example Cloud"}
+	_, err = trustprofile.Parse(spec(t, named), trustprofile.BuiltIn, read)
+	require.NoError(t, err, "a built-in profile names its provider")
+	named.Provider = "Example\nCloud"
+	_, err = trustprofile.Parse(spec(t, named), trustprofile.BuiltIn, read)
+	require.Error(t, err, "a provider name is letters, digits and spaces")
 }
 
 func upperColons(h string) string {

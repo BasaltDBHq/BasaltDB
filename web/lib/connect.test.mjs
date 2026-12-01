@@ -218,7 +218,7 @@ function keepGrants() {
   return s;
 }
 
-const SUPABASE = { host: "aws-0-eu-central-1.pooler.supabase.com", port: 5432, database: "postgres", supabaseRef: "abcdwxyzqrst" };
+const SUPABASE = { host: "aws-0-eu-central-1.pooler.supabase.com", port: 5432, database: "postgres", tenant: "abcdwxyzqrst" };
 const PREVIEW_TICKET = "preview-ticket-Q7x";
 const SETUP_TICKET = "setup-ticket-Z9k";
 
@@ -438,8 +438,9 @@ test("check codes: the page's own passkey with the same code, and nothing else",
   assert.match(compareCheckCodes(null, [{ credentialId: "other" }]), /did not create/);
 });
 
-test("a database is named by its Supabase project or its host", () => {
+test("a database is named by its tenant or its host", () => {
   assert.deepEqual(databaseView(SUPABASE), { big: "abcdwxyzqrst", sub: "Supabase project · database postgres", line: "Supabase project abcdwxyzqrst, database postgres" });
+  assert.deepEqual(databaseView({ host: "eu.pool.example.net", port: 5432, database: "app", tenant: "shop-1" }), { big: "shop-1", sub: "Tenant · database app", line: "Tenant shop-1, database app" });
   assert.deepEqual(databaseView({ host: "db.example.com", port: 6543, database: "app" }), { big: "db.example.com", sub: "Port 6543 · database app", line: "db.example.com:6543, database app" });
   assert.equal(databaseView(null), null);
 });

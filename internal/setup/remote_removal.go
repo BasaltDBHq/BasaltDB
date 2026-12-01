@@ -73,7 +73,7 @@ func (r *remoteInit) runRemoval() (RemoteInitResult, error) {
 	if err := ConnectOnlyAllowed(r.settings, r.prev, r.existed); err != nil {
 		return RemoteInitResult{}, err
 	}
-	cred, err := ReadCredentialIfAny(r.files, r.credFile)
+	cred, err := ReadCredentialIfAny(r.files, r.credFile, r.host.Providers())
 	if err != nil {
 		return RemoteInitResult{}, err
 	}
@@ -81,7 +81,7 @@ func (r *remoteInit) runRemoval() (RemoteInitResult, error) {
 		return RemoteInitResult{}, ErrNothingToRemove
 	}
 	r.base, r.target = cred.URL, cred.Target
-	if prefix := CredentialPrefix(r.base, r.f.Agent, r.target.SupabaseRef); prefix != "" && prefix != r.f.Prefix {
+	if prefix := CredentialPrefix(r.base, r.f.Agent, r.target, r.host.Providers()); prefix != "" && prefix != r.f.Prefix {
 		if err := r.setPrefix(prefix); err != nil {
 			return RemoteInitResult{}, err
 		}

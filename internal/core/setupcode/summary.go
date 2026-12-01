@@ -20,10 +20,6 @@ const AgentConnectionLimit = 8
 // publicSchema is the schema whose tables the summary does not flag.
 const publicSchema = "public"
 
-// supabaseSchemas are Supabase's own schemas: a table there is flagged more
-// strongly when the target is a Supabase project.
-var supabaseSchemas = map[string]bool{"auth": true, "storage": true}
-
 // SummaryState is what the summary needs from the database, read with the
 // admin connection string.
 type SummaryState struct {
@@ -67,9 +63,10 @@ type ExcludedTable struct {
 // per item (CONTRACT.md, The setup checks, step 5): what the code
 // does to the agent's role, in fixed words; the prefix and statement
 // timeout; the fingerprint to compare with the agent's; what the agent
-// gets, in words; and a flag per table outside public. A Payload that
+// gets, in words; and a flag per table outside public, a stronger one in
+// a schema of the target's provider (prov) itself. A Payload that
 // passed Decode is displayable: names and tables are plain identifiers.
-func Summary(p Payload, s SummaryState) []string {
+func Summary(p Payload, s SummaryState, prov Providers) []string {
 	name, role := p.agentWord(), p.Role()
 	var out []string
 	switch {
@@ -115,9 +112,13 @@ func Summary(p Payload, s SummaryState) []string {
 	out = append(out, grantsSentence(p.Agent))
 	for _, t := range append(append([]string{}, p.Agent.Write...), p.Agent.Read...) {
 		schema, _, _ := strings.Cut(t, ".")
+		warning := ""
+		if p.Target != nil {
+			warning = prov.SchemaWarning(p.Target.Tenant, p.Target.Host, t, schema)
+		}
 		switch {
-		case p.Target != nil && p.Target.SupabaseRef != "" && supabaseSchemas[schema]:
-			out = append(out, fmt.Sprintf("Warning: %s is in Supabase's own %s schema. An agent there can reach your users' accounts or files: run this only if you are sure.", t, schema))
+		case warning != "":
+			out = append(out, warning)
 		case schema != publicSchema:
 			out = append(out, fmt.Sprintf("Note: %s is not in schema %s: check you meant this table.", t, publicSchema))
 		}

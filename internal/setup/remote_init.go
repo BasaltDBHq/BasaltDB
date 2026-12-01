@@ -294,11 +294,11 @@ func (r *remoteInit) paths() error {
 // a connect-only code, whose engine collects the address. It logs in as the
 // agent with the credentials for that database, .pending first.
 func (r *remoteInit) connection() error {
-	cred, err := ReadCredentialIfAny(r.files, r.credFile)
+	cred, err := ReadCredentialIfAny(r.files, r.credFile, r.host.Providers())
 	if err != nil {
 		return err
 	}
-	pending, err := ReadCredentialIfAny(r.files, r.credFile+config.PendingSuffix)
+	pending, err := ReadCredentialIfAny(r.files, r.credFile+config.PendingSuffix, r.host.Providers())
 	if err != nil {
 		return err
 	}
@@ -317,7 +317,7 @@ func (r *remoteInit) connection() error {
 		return nil
 	}
 	r.credExists = cred != nil
-	if prefix := CredentialPrefix(r.base, r.f.Agent, r.target.SupabaseRef); prefix != "" && prefix != r.f.Prefix {
+	if prefix := CredentialPrefix(r.base, r.f.Agent, r.target, r.host.Providers()); prefix != "" && prefix != r.f.Prefix {
 		if err := r.setPrefix(prefix); err != nil {
 			return err
 		}
@@ -666,7 +666,7 @@ func (r *remoteInit) writeCredential(p Plan) error {
 	if err != nil {
 		return err
 	}
-	dsn, applied := HardenedCredential(r.ctx, r.env.Probe, r.host, dsn)
+	dsn, applied := HardenedCredential(r.ctx, r.env.Probe, r.host, r.host.Providers(), dsn)
 	fmt.Fprint(r.env.Stderr(), applied.Line())
 	path := r.credFile
 	if r.credExists {

@@ -302,15 +302,23 @@ export function isConnectOnly(summary) {
   return !summary?.target;
 }
 
-// databaseView is how a database is named: large (the Supabase project ref,
-// else the host), the line under it, and the one-line form of the contract
+// tenantPlace is what a tenant is called at host, as the engine's provider
+// names it (CONTRACT.md, Setup, Tenants): a Supabase project on Supabase's
+// hosts, a tenant anywhere else.
+function tenantPlace(host) {
+  return /(^|\.)supabase\.(co|com)\.?$/i.test(host) ? "Supabase project" : "Tenant";
+}
+
+// databaseView is how a database is named: large (the tenant, else the
+// host), the line under it, and the one-line form of the contract
 // (`Supabase project <ref>, database <db>` or `<host>:<port>, database <db>`).
 export function databaseView(t) {
   if (!t || typeof t !== "object") return null;
   const db = String(t.database ?? "");
-  if (t.supabaseRef) {
-    const ref = String(t.supabaseRef);
-    return { big: ref, sub: `Supabase project · database ${db}`, line: `Supabase project ${ref}, database ${db}` };
+  if (t.tenant) {
+    const tenant = String(t.tenant);
+    const place = tenantPlace(String(t.host ?? ""));
+    return { big: tenant, sub: `${place} · database ${db}`, line: `${place} ${tenant}, database ${db}` };
   }
   const host = String(t.host ?? "");
   const port = Number.isInteger(t.port) && t.port > 0 ? t.port : 5432;

@@ -336,6 +336,8 @@ type Machine interface {
 // a link anyone but root or the file's owner controls.
 type RemoteHost interface {
 	DBErrors
+	// Providers read and name a database's tenant (setupcode.Providers).
+	Providers() setupcode.Providers
 	// TrustProfileFor is the profile in the trust.d next to the config at
 	// configPath that names host, or nil.
 	TrustProfileFor(configPath, host string) *trustprofile.Profile

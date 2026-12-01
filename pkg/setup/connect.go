@@ -89,10 +89,10 @@ func ConnectCollectBody(setupID, fingerprint, at string) []byte {
 
 // ConnectReachBody is what follows ConnectReachContext in a ReportReach
 // signature: the collect body's lines, then a's host, port, database and
-// Supabase ref, the result and the reason. The engine signs a.Canonical();
-// an absent ref and the reason of a REACHABLE report are empty lines.
+// tenant, the result and the reason. The engine signs a.Canonical(); an
+// absent tenant and the reason of a REACHABLE report are empty lines.
 func ConnectReachBody(setupID, fingerprint, at string, a Target, result, reason string) []byte {
-	return channel.ConnectReachBody(setupID, fingerprint, at, a.Host, a.Port, a.Database, a.SupabaseRef, result, reason)
+	return channel.ConnectReachBody(setupID, fingerprint, at, a.Host, a.Port, a.Database, a.Tenant, result, reason)
 }
 
 // VerifyConnectCollect checks a CollectAddress signature (64 bytes r || s)
@@ -107,7 +107,7 @@ func VerifyConnectCollect(engineKey, signature []byte, setupID, fingerprint, at 
 // valid signature.
 func VerifyConnectReach(engineKey, signature []byte, setupID, fingerprint, at string, a Target, result, reason string) error {
 	return channel.VerifyKeySignature(engineKey, channel.ContextConnectReach,
-		channel.ConnectReachBody(setupID, fingerprint, at, a.Host, a.Port, a.Database, a.SupabaseRef, result, reason), signature)
+		channel.ConnectReachBody(setupID, fingerprint, at, a.Host, a.Port, a.Database, a.Tenant, result, reason), signature)
 }
 
 // PasskeyRegistrationPrefix starts the code the passkey registration page
@@ -119,14 +119,14 @@ const PasskeyRegistrationPrefix = passkey.RegistrationResponsePrefix
 // lowercase hex digits.
 func CheckCode(x, y []byte) string { return passkey.CheckCode(x, y) }
 
-// SupabaseRef is the Supabase project ref a connection to host as user
-// names, or "": the ref of a direct host db.<ref>.supabase.co, or of a
+// Tenant is the tenant a connection to host as user names, or "": for
+// Supabase, the project ref of a direct host db.<ref>.supabase.co, or of a
 // pooler user <role>.<ref> on Supabase's pooler.
-func SupabaseRef(host, user string) string {
-	return setupcode.ConnTarget(host, 0, "", user).SupabaseRef
+func Tenant(host, user string) string {
+	return setupcode.ConnTarget(providers, host, 0, "", user).Tenant
 }
 
 // Canonical is t as a reach report names and compares it (CONTRACT.md,
-// Connect, The reach check): the host and the Supabase ref in lowercase,
+// Connect, The reach check): the host and the tenant in lowercase,
 // the port and the database as given.
 func (t Target) Canonical() Target { return Target(setupcode.Address(t).Canonical()) }

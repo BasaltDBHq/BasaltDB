@@ -129,10 +129,10 @@ func TestCheckCode(t *testing.T) {
 	require.Equal(t, "basalt-passkey.1.", setup.PasskeyRegistrationPrefix)
 }
 
-// The Supabase ref is the engine's: the direct host db.<ref>.supabase.co, or
-// the text after the first dot of a pooler user, and only a 20-character
-// lowercase ref.
-func TestSupabaseRef(t *testing.T) {
+// The tenant is the engine's: for Supabase, the direct host
+// db.<ref>.supabase.co, or the text after the first dot of a pooler user,
+// and only a 20-character lowercase ref.
+func TestTenant(t *testing.T) {
 	t.Parallel()
 	const ref = "abcdefghijklmnopqrst"
 	for _, c := range []struct{ host, user, want string }{
@@ -145,15 +145,15 @@ func TestSupabaseRef(t *testing.T) {
 		{"db.short.supabase.co", "postgres", ""},
 		{"db.example.com", "postgres." + ref, ""},
 	} {
-		require.Equal(t, c.want, setup.SupabaseRef(c.host, c.user), "%s %s", c.host, c.user)
+		require.Equal(t, c.want, setup.Tenant(c.host, c.user), "%s %s", c.host, c.user)
 	}
 }
 
-// Canonical lowercases the host and the ref, and nothing else.
+// Canonical lowercases the host and the tenant, and nothing else.
 func TestTargetCanonical(t *testing.T) {
 	t.Parallel()
-	got := setup.Target{Host: "DB.Example.COM.", Port: 6543, Database: "MyDB", SupabaseRef: "ABC"}.Canonical()
-	require.Equal(t, setup.Target{Host: "db.example.com.", Port: 6543, Database: "MyDB", SupabaseRef: "abc"}, got)
+	got := setup.Target{Host: "DB.Example.COM.", Port: 6543, Database: "MyDB", Tenant: "ABC"}.Canonical()
+	require.Equal(t, setup.Target{Host: "db.example.com.", Port: 6543, Database: "MyDB", Tenant: "abc"}, got)
 }
 
 // The connect signed texts and their checks agree with the engine's shared
@@ -197,7 +197,7 @@ func TestConnectSignatureVectors(t *testing.T) {
 		case c.Context == "CONNECT_REACH" && len(lines) == 10:
 			port, err := strconv.Atoi(lines[5])
 			require.NoError(t, err, c.Name)
-			a := setup.Target{Host: lines[4], Port: port, Database: lines[6], SupabaseRef: lines[7]}
+			a := setup.Target{Host: lines[4], Port: port, Database: lines[6], Tenant: lines[7]}
 			require.Equal(t, message, append([]byte(context), setup.ConnectReachBody(lines[1], lines[2], lines[3], a, lines[8], lines[9])...), c.Name)
 			verr = setup.VerifyConnectReach(key, sig, lines[1], lines[2], lines[3], a, lines[8], lines[9])
 		default:

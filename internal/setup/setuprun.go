@@ -72,6 +72,7 @@ const upgradeLinePrefix = "This upgrades BasaltDB's guard"
 // Setup is one setup code that passed the checks needing no database.
 type Setup struct {
 	be      SetuprunBackend
+	prov    setupcode.Providers
 	P       setupcode.Payload
 	Names   guardmodel.Names
 	ID      uuid.UUID
@@ -180,7 +181,7 @@ func errTablesChanged() error {
 // NewSetuprun decodes code and applies the checks that need no database, in the
 // contract's order (step 1): the codec (a code without target is
 // accepted), then this clock and this binary's guard (setupcode.CheckLocal).
-func NewSetuprun(b SetuprunBackend, code string, now time.Time) (*Setup, error) {
+func NewSetuprun(b SetuprunBackend, prov setupcode.Providers, code string, now time.Time) (*Setup, error) {
 	p, err := setupcode.Decode(code)
 	if err != nil {
 		return nil, err
@@ -188,7 +189,12 @@ func NewSetuprun(b SetuprunBackend, code string, now time.Time) (*Setup, error) 
 	if err := setupcode.CheckLocal(p, now, b.LatestVersion()); err != nil {
 		return nil, err
 	}
-	return forPayload(b, p)
+	s, err := forPayload(b, p)
+	if err != nil {
+		return nil, err
+	}
+	s.prov = prov
+	return s, nil
 }
 
 // forPayload is the Setup of a decoded payload, without checks.
@@ -284,7 +290,7 @@ type Prepared struct {
 // and reads the row-level security questions. Every refusal leaves the
 // database as it was.
 func (s *Setup) Prepare(ctx context.Context, q Querier, at ConnConfig) (*Prepared, error) {
-	if err := CheckConnTarget(s.P, at); err != nil {
+	if err := CheckConnTarget(s.P, at, s.prov); err != nil {
 		return nil, err
 	}
 	db, state, err := s.readDatabase(ctx, q)
@@ -547,7 +553,7 @@ func printableLabel(s string) string {
 // An UPGRADE code that only records its engine says "No guard change."
 // instead of its upgrade line.
 func (p *Prepared) Summary() []string {
-	lines := setupcode.Summary(p.P, p.State)
+	lines := setupcode.Summary(p.P, p.State, p.prov)
 	if !p.EngineOnly {
 		return lines
 	}

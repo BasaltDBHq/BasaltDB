@@ -5,7 +5,7 @@
   "description": "The claims of a database relay grant: a JWT in compact JWS form whose header is {\"alg\":\"ES256\",\"typ\":\"basalt-db-relay-grant.v1+jwt\"} (CONTRACT.md, Database relay, The grant). Signed ES256 by the connect service; the relay checks the signature with alg pinned to ES256, the typ exactly and aud equal to its own host. The engine only reads the claims to compare them with the address it collected. Closed: an unknown claim is refused. It holds no database name, user, password or email.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["aud", "sub", "jti", "iat", "exp", "accountId", "protocol", "host", "port", "limits"],
+  "required": ["aud", "sub", "jti", "iat", "exp", "accountId", "agent", "protocol", "host", "port", "limits"],
   "properties": {
     "aud": {
       "type": "string",
@@ -30,6 +30,13 @@
       "maxLength": 64,
       "pattern": "^[A-Za-z0-9_-]+$",
       "description": "An opaque account id. Not an email address."
+    },
+    "agent": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50,
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "The name of the agent whose database access the grant is for (the engine's agent-name rules, CONTRACT.md, Agents). The relay counts open connections per engine and agent. A renewed grant keeps it; the engine refuses a grant stored for another agent."
     },
     "protocol": {
       "type": "string",

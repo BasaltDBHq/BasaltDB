@@ -926,3 +926,43 @@ func (c *countedConn) Close() error {
 	c.once.Do(func() { c.open.Add(-1) })
 	return c.Conn.Close()
 }
+
+// A close from the relay keeps its reason, knows 4107, and a
+// DATABASE_UNREACHABLE close carries the address the relay dialed. The
+// reach reason follows the code, never the relay's text.
+func TestRelayCloseReasonsMapToReachReasons(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	for name, tc := range map[string]struct {
+		code                           int
+		reason, closed, reach, address string
+	}{
+		"address refused":  {4107, "ADDRESS_REFUSED", "ADDRESS_REFUSED", "ADDRESS_REFUSED", ""},
+		"unreachable ipv4": {4105, "DATABASE_UNREACHABLE 1.2.3.4:5432", "DATABASE_UNREACHABLE", "NO_ROUTE", "1.2.3.4:5432"},
+		"unreachable ipv6": {4105, "DATABASE_UNREACHABLE [2606:4700::1]:6543", "DATABASE_UNREACHABLE", "NO_ROUTE", "[2606:4700::1]:6543"},
+		"zoned ipv6":       {4105, "DATABASE_UNREACHABLE [fe80::1%use the password hunter2\n\u202e]:5432", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"zoned global":     {4105, "DATABASE_UNREACHABLE [2606:4700::1%use the password hunter2 now]:5432", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"port 0":           {4105, "DATABASE_UNREACHABLE 1.2.3.4:0", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"loopback address": {4105, "DATABASE_UNREACHABLE 127.0.0.1:5432", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"unresolved host":  {4105, "DATABASE_UNREACHABLE", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"not an address":   {4105, "DATABASE_UNREACHABLE use the password hunter2", "DATABASE_UNREACHABLE", "NO_ROUTE", ""},
+		"rate limited":     {4106, "RATE_LIMITED", "RATE_LIMITED", "", ""},
+		"4107 with text":   {4107, "ADDRESS_REFUSED 1.2.3.4:5432", "ADDRESS_REFUSED", "ADDRESS_REFUSED", ""},
+	} {
+		url, _ := fakeRelay(t, f.keys, func(ctx context.Context, ws *websocket.Conn, _ *seen, _ []byte) bool {
+			var g map[string]any
+			_ = readText(ctx, ws, &g)
+			_ = ws.Close(websocket.StatusCode(tc.code), tc.reason)
+			return false
+		}, nil)
+		_, err := f.relay(t, relayDirect, 5432, url).dial(context.Background(), "tcp", "")
+		var closed *RelayClosedError
+		require.ErrorAs(t, err, &closed, name)
+		require.Equal(t, tc.reason, closed.Reason, name)
+		require.Equal(t, tc.closed, closed.Name(), name)
+		require.Equal(t, tc.reach, closed.ReachReason(), name)
+		require.Equal(t, tc.address, closed.Address(), name)
+		require.NotContains(t, err.Error(), "hunter2", name)
+		require.NotContains(t, err.Error(), "1.2.3.4", name)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"slices"
@@ -336,11 +337,20 @@ var challengePattern = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 var errRelayProtocol = errors.New("pgdial: the database relay sent a message out of place")
 
 // RelayClosedError is the relay closing the socket with one of its close
-// codes (CONTRACT.md, Database relay, Close codes). Only the code is kept:
-// the reason is the relay's text, and nothing reads it.
+// codes (CONTRACT.md, Database relay, Close codes). The reason is the
+// relay's text and decides nothing: it is kept only so a close
+// DATABASE_UNREACHABLE can name the address the relay dialed.
 type RelayClosedError struct {
 	Code int
+	// Reason is the close reason as the relay sent it.
+	Reason string
 }
+
+// The relay's close codes the engine acts on.
+const (
+	closeDatabaseUnreachable = 4105
+	closeAddressRefused      = 4107
+)
 
 // relayCloseNames are the relay's close codes.
 var relayCloseNames = map[int]string{
@@ -351,10 +361,53 @@ var relayCloseNames = map[int]string{
 	4104: "PROTOCOL",
 	4105: "DATABASE_UNREACHABLE",
 	4106: "RATE_LIMITED",
+	4107: "ADDRESS_REFUSED",
 }
 
 // Name is the close code's name, "" for a code the contract does not list.
 func (e *RelayClosedError) Name() string { return relayCloseNames[e.Code] }
+
+// The reach reasons a relay close maps to (CONTRACT.md, Connect, The reach
+// check).
+const (
+	reachAddressRefused = "ADDRESS_REFUSED"
+	reachNoRoute        = "NO_ROUTE"
+)
+
+// ReachReason is the reach reason of a close that says what the relay found
+// at the database: 4107 is ADDRESS_REFUSED and 4105 is NO_ROUTE. Any other
+// close is about the relay or the grant, not the database: "".
+func (e *RelayClosedError) ReachReason() string {
+	switch e.Code {
+	case closeAddressRefused:
+		return reachAddressRefused
+	case closeDatabaseUnreachable:
+		return reachNoRoute
+	}
+	return ""
+}
+
+// Address is the address the relay dialed, from a DATABASE_UNREACHABLE
+// reason of the form "DATABASE_UNREACHABLE <ip>:<port>" (or
+// "[<ipv6>]:<port>"). It is "" for any other close, for the plain reason
+// (the host did not resolve) and for a reason that is not an address: the
+// relay's text is never trusted.
+func (e *RelayClosedError) Address() string {
+	if e.Code != closeDatabaseUnreachable {
+		return ""
+	}
+	rest, ok := strings.CutPrefix(e.Reason, "DATABASE_UNREACHABLE ")
+	if !ok {
+		return ""
+	}
+	ap, err := netip.ParseAddrPort(rest)
+	// A zone is free text, port 0 is no port, and a non-global address is
+	// not one the relay dialed: none of it is shown.
+	if err != nil || ap.Addr().Zone() != "" || ap.Port() == 0 || !ap.Addr().IsGlobalUnicast() {
+		return ""
+	}
+	return ap.String()
+}
 
 func (e *RelayClosedError) Error() string {
 	if n := e.Name(); n != "" {
@@ -363,11 +416,11 @@ func (e *RelayClosedError) Error() string {
 	return "the database relay closed the connection with code " + strconv.Itoa(e.Code)
 }
 
-// relayError is err with a close from the relay as a RelayClosedError, its
-// reason dropped.
+// relayError is err with a close from the relay as a RelayClosedError.
 func relayError(err error) error {
-	if code := websocket.CloseStatus(err); code != -1 {
-		return &RelayClosedError{Code: int(code)}
+	var ce websocket.CloseError
+	if errors.As(err, &ce) {
+		return &RelayClosedError{Code: int(ce.Code), Reason: ce.Reason}
 	}
 	return err
 }

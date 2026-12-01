@@ -93,7 +93,7 @@ func newGrantsFixture(t *testing.T, stored string, next func(string) (string, er
 	t.Helper()
 	f := grantsFixture{file: &memGrantFile{token: stored}, renewer: &fakeRenewer{next: next}, clock: newFakeClock(time.Unix(1_800_000_000, 0)), logs: &bytes.Buffer{}}
 	f.g = NewRelayGrants(RelayGrantOptions{
-		File: f.file, Renewer: f.renewer, EngineID: grantEngine, Now: f.clock.now,
+		File: f.file, Renewer: f.renewer, EngineID: grantEngine, Agent: "bot", Now: f.clock.now,
 		Log: slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	return f
@@ -131,6 +131,7 @@ func TestAdoptStoresOnlyAGrantForThisEngineAndAddress(t *testing.T) {
 		"another engine": grantTokenFor(t, "BBBBBBBBBBBBBBBBBBBBBB", grantHost, grantPort, now),
 		"another host":   grantTokenFor(t, grantEngine, "aws-0-us-east-1.pooler.supabase.com", grantPort, now),
 		"another port":   grantTokenFor(t, grantEngine, grantHost, 5432, now),
+		"another agent":  grantForAgent(t, "other_bot", now),
 		"not a grant":    "eyJhbGciOiJub25lIn0.e30.",
 	} {
 		require.ErrorIs(t, f.g.Adopt(token, grantAddr), ErrGrantNotOurs, name)
@@ -455,4 +456,27 @@ func TestRenewalThatChangesTheLimitRebuildsTheAgent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func grantForAgent(t *testing.T, agent string, issued time.Time) string {
+	t.Helper()
+	c := relaygranttest.For(grantEngine, grantHost, grantPort)
+	c.Iat, c.Exp = issued.Unix(), issued.Add(24*time.Hour).Unix()
+	c.Agent = agent
+	return relaygranttest.Token(t, c)
+}
+
+// A stored grant for another agent is not used, and a renewal that comes
+// back for another agent is not stored: the old grant stays.
+func TestGrantIsForTheAgentItIsStoredFor(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	f := newGrantsFixture(t, grantForAgent(t, "other_bot", issued), nil)
+	require.Empty(t, f.g.Token(context.Background()), "a stored grant for another agent is ignored")
+
+	old := grantToken(t, issued)
+	f = newGrantsFixture(t, old, func(string) (string, error) { return grantForAgent(t, "other_bot", issued.Add(12*time.Hour)), nil })
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	require.Equal(t, old, f.file.token, "a renewal for another agent is not stored")
 }

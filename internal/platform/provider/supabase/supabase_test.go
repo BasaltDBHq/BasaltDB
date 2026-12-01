@@ -119,3 +119,11 @@ func TestSchemaWarningAndPooler(t *testing.T) {
 	require.Equal(t, "the Supabase pooler", p.NoChannelBinding(pooler))
 	require.Empty(t, p.NoChannelBinding(direct))
 }
+
+func TestUnreachableHint(t *testing.T) {
+	t.Parallel()
+	want := "open the same link again and paste your Supabase project's pooler connection string (Connect, Session pooler) instead"
+	require.Equal(t, want, supabase.Provider{}.UnreachableHint(ref, direct))
+	require.Equal(t, want, prov.UnreachableHint(ref, pooler))
+	require.Empty(t, prov.UnreachableHint(ref, "db.example.com"))
+}

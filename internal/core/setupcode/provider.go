@@ -28,6 +28,11 @@ type Provider interface {
 	// NoChannelBinding is the name of host's shared server when it offers
 	// no channel binding, such as "the Example pooler"; "" otherwise.
 	NoChannelBinding(host string) string
+	// UnreachableHint is what the person does when the bot's machine
+	// cannot reach a database of tenant at host, as the end of the
+	// sentence "To fix it, ...", such as "use the Example pooler string
+	// instead"; "" when the provider has no advice for it.
+	UnreachableHint(tenant, host string) string
 }
 
 // Providers are the providers the engine knows. Every question about a
@@ -130,6 +135,16 @@ func (ps Providers) NoChannelBinding(host string) string {
 		if n := p.NoChannelBinding(host); n != "" {
 			return n
 		}
+	}
+	return ""
+}
+
+// UnreachableHint is the hint of tenant's provider at host for a database
+// the bot's machine cannot reach, "" when no provider allows tenant there
+// or it has none.
+func (ps Providers) UnreachableHint(tenant, host string) string {
+	if p := ps.For(tenant, host); p != nil {
+		return p.UnreachableHint(tenant, host)
 	}
 	return ""
 }

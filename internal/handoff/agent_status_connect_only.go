@@ -145,11 +145,11 @@ func engineAsRootSteps(b *guidance.Steps) string {
 
 // unreachableFromBotSteps: the bot's machine cannot reach the collected
 // database; the person runs the same link with a string it can reach.
-func unreachableFromBotSteps(b *guidance.Steps, code string, budget int, db setupcode.Address, name string) string {
+func unreachableFromBotSteps(b *guidance.Steps, code string, budget int, hint, name string) string {
 	url := guidance.ConnectLink(code, budget)
 	fix := "allow the agent's machine in your database's firewall, or run the same link again with a connection string the agent's machine can reach"
-	if db.Tenant != "" {
-		fix = "open the same link again and paste your Supabase project's pooler connection string (Connect, Session pooler) instead"
+	if hint != "" {
+		fix = hint
 	}
 	text := "Open the same link again and approve once more with a connection string the agent's machine can reach, or open the database's firewall to it."
 	if url == "" {
@@ -251,10 +251,9 @@ func ConnectOnlyProblems(st State, ps *guidance.Problems, now time.Time) guidanc
 		ps.Add(ProblemRelayDatabaseUnreachable, RelayDatabaseMessage(dialed),
 			func(b *guidance.Steps) string { return RelayDatabaseSteps(b, dialed) })
 	case st.Problem == ProblemUnreachable && st.Database != nil:
-		db := *st.Database
 		ps.Add(problemUnreachableFromBot, "this machine cannot reach "+st.DatabaseName,
 			func(b *guidance.Steps) string {
-				return unreachableFromBotSteps(b, s.Code, ps.ConnectBudget, db, st.DatabaseName)
+				return unreachableFromBotSteps(b, s.Code, ps.ConnectBudget, st.UnreachableHint, st.DatabaseName)
 			})
 	default:
 		v.AddProblem(ps)

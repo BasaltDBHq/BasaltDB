@@ -130,6 +130,10 @@ func (Provider) SchemaWarning(table, schema string) string {
 }
 
 // NoChannelBinding names the pooler, which offers no channel binding.
+func (Provider) UnreachableHint(string, string) string {
+	return "open the same link again and paste your Supabase project's pooler connection string (Connect, Session pooler) instead"
+}
+
 func (Provider) NoChannelBinding(host string) string {
 	if PoolerHost(host) {
 		return "the Supabase pooler"

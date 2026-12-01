@@ -24,12 +24,13 @@
 package connectv1
 
 import (
-	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
-	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
-	descriptorpb "google.golang.org/protobuf/types/descriptorpb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
+
+	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
+	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	descriptorpb "google.golang.org/protobuf/types/descriptorpb"
 )
 
 const (
@@ -330,8 +331,9 @@ type Target struct {
 	Host     string                 `protobuf:"bytes,1,opt,name=host,proto3" json:"host,omitempty"`
 	Port     int32                  `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
 	Database string                 `protobuf:"bytes,3,opt,name=database,proto3" json:"database,omitempty"`
-	// Set when the code names a Supabase project.
-	SupabaseRef   string `protobuf:"bytes,4,opt,name=supabase_ref,json=supabaseRef,proto3" json:"supabase_ref,omitempty"`
+	// Set when the host is a provider's shared server and a tenant picks the
+	// database there (CONTRACT.md, The setup code, target.tenant).
+	Tenant        string `protobuf:"bytes,4,opt,name=tenant,proto3" json:"tenant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -387,9 +389,9 @@ func (x *Target) GetDatabase() string {
 	return ""
 }
 
-func (x *Target) GetSupabaseRef() string {
+func (x *Target) GetTenant() string {
 	if x != nil {
-		return x.SupabaseRef
+		return x.Tenant
 	}
 	return ""
 }
@@ -1836,7 +1838,7 @@ type ReportReachRequest struct {
 	// RFC 3339 UTC, whole seconds: when the engine signed.
 	Time string `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
 	// The address the engine probed, in its canonical form: lowercase host,
-	// port, database, Supabase ref.
+	// port, database, tenant.
 	Address *Target `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
 	// REACHABLE or UNREACHABLE.
 	Result string `protobuf:"bytes,5,opt,name=result,proto3" json:"result,omitempty"`
@@ -3063,12 +3065,12 @@ const file_basalt_connect_v1_connect_proto_rawDesc = "" +
 	"\x12engine_fingerprint\x18\x0e \x01(\tR\x11engineFingerprint\x12\x14\n" +
 	"\x05lines\x18\x0f \x03(\tR\x05lines\x12,\n" +
 	"\x12all_tables_schemas\x18\x10 \x03(\tR\x10allTablesSchemas\x12\x1b\n" +
-	"\ttrust_pin\x18\x11 \x01(\tR\btrustPin\"o\n" +
+	"\ttrust_pin\x18\x11 \x01(\tR\btrustPin\"d\n" +
 	"\x06Target\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x1a\n" +
-	"\bdatabase\x18\x03 \x01(\tR\bdatabase\x12!\n" +
-	"\fsupabase_ref\x18\x04 \x01(\tR\vsupabaseRef\"\xba\x01\n" +
+	"\bdatabase\x18\x03 \x01(\tR\bdatabase\x12\x16\n" +
+	"\x06tenant\x18\x04 \x01(\tR\x06tenant\"\xba\x01\n" +
 	"\x10PasskeyChallenge\x12\x1c\n" +
 	"\tchallenge\x18\x01 \x01(\tR\tchallenge\x12\x17\n" +
 	"\auser_id\x18\x02 \x01(\tR\x06userId\x12\x1b\n" +

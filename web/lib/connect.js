@@ -302,18 +302,32 @@ export function isConnectOnly(summary) {
   return !summary?.target;
 }
 
-// databaseView is how a database is named: large (the Supabase project ref,
-// else the host), the line under it, and the one-line form of the contract
-// (`Supabase project <ref>, database <db>` or `<host>:<port>, database <db>`).
+// supabaseTenant reports whether the engine's Supabase provider allows
+// tenant at host (CONTRACT.md, Setup, Tenants): a 20-character project ref
+// on Supabase's pooler, or on the project's own host db.<ref>.supabase.co.
+function supabaseTenant(tenant, host) {
+  if (!/^[a-z0-9]{20}$/.test(tenant)) return false;
+  const h = host.toLowerCase().replace(/\.$/, "");
+  return /\.pooler\.supabase\.(com|co)$/.test(h) || host.toLowerCase() === `db.${tenant}.supabase.co`;
+}
+
+// databaseView is how a database is named: large (a Supabase project's
+// ref, else the host), the line under it, and the one-line form of the
+// contract (`Supabase project <ref>, database <db>` or `<host>:<port>,
+// database <db>`). A tenant the page does not know as Supabase's is shown
+// next to the host, never in its place.
 export function databaseView(t) {
   if (!t || typeof t !== "object") return null;
   const db = String(t.database ?? "");
-  if (t.supabaseRef) {
-    const ref = String(t.supabaseRef);
-    return { big: ref, sub: `Supabase project · database ${db}`, line: `Supabase project ${ref}, database ${db}` };
-  }
   const host = String(t.host ?? "");
+  const tenant = t.tenant ? String(t.tenant) : "";
+  if (tenant && supabaseTenant(tenant, host)) {
+    return { big: tenant, sub: `Supabase project · database ${db}`, line: `Supabase project ${tenant}, database ${db}` };
+  }
   const port = Number.isInteger(t.port) && t.port > 0 ? t.port : 5432;
+  if (tenant) {
+    return { big: host, sub: `Port ${port} · tenant ${tenant} · database ${db}`, line: `${host}:${port} (tenant ${tenant}), database ${db}` };
+  }
   return { big: host, sub: `Port ${port} · database ${db}`, line: `${host}:${port}, database ${db}` };
 }
 

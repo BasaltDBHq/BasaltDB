@@ -137,7 +137,7 @@ func TestGuardKeysOnHostAndProjectNotAddress(t *testing.T) {
 		_, err := p.ProbeAt(context.Background(), a, netip.MustParseAddr(ip), user, Pin{})
 		require.NoError(t, err)
 	}
-	pooler := setupcode.Address{Host: "aws-0-eu-central-1.pooler.supabase.com", Port: 5432, Database: "postgres", SupabaseRef: "abcdefghijklmnopqrst"}
+	pooler := setupcode.Address{Host: "aws-0-eu-central-1.pooler.supabase.com", Port: 5432, Database: "postgres", Tenant: "abcdefghijklmnopqrst"}
 	probe(pooler, "203.0.113.7", "bot_a.abcdefghijklmnopqrst")
 	probe(pooler, "203.0.113.9", "bot_a.abcdefghijklmnopqrst")
 	other := pooler
@@ -146,7 +146,7 @@ func TestGuardKeysOnHostAndProjectNotAddress(t *testing.T) {
 	require.Equal(t, 1, s.checked)
 
 	another := pooler
-	another.SupabaseRef = "tsrqponmlkjihgfedcba"
+	another.Tenant = "tsrqponmlkjihgfedcba"
 	probe(another, "203.0.113.7", "bot_a.tsrqponmlkjihgfedcba")
 	require.Equal(t, 2, s.checked)
 }

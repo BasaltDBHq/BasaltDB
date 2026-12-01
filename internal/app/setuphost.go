@@ -8,9 +8,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/basaltdbhq/basaltdb/internal/app/setupbackend"
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
+	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	coretrust "github.com/basaltdbhq/basaltdb/internal/core/trustprofile"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
 	"github.com/basaltdbhq/basaltdb/internal/lib/certroots"
@@ -65,6 +67,9 @@ func (setupHost) GuardAgentVersion(ctx context.Context, q setup.Querier) (int, e
 }
 
 func (setupHost) GuardLatestVersion() int { return guard.LatestVersion() }
+
+// Providers read and name a database's tenant (setupbackend.Providers).
+func (setupHost) Providers() setupcode.Providers { return setupbackend.Providers() }
 
 func (setupHost) GuardSetupRecorded(ctx context.Context, q setup.Querier, id uuid.UUID) (bool, error) {
 	return guard.SetupRecorded(ctx, pgquerier.Of(q), id)

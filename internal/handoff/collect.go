@@ -131,7 +131,7 @@ func (c *Client) Report(ctx context.Context, setupID, fingerprint string, a setu
 	if r.Reason != "" {
 		result = ResultUnreachable
 	}
-	body := channel.ConnectReachBody(setupID, fingerprint, at, canon.Host, canon.Port, canon.Database, canon.SupabaseRef, result, r.Reason)
+	body := channel.ConnectReachBody(setupID, fingerprint, at, canon.Host, canon.Port, canon.Database, canon.Tenant, result, r.Reason)
 	sig, err := c.signer.Sign(channel.ContextConnectReach, body)
 	if err != nil {
 		return err

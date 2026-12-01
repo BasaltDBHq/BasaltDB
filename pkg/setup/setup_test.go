@@ -39,7 +39,7 @@ func newCode(t *testing.T, d *guardtest.DB, edit func(p *setupcode.Payload)) str
 	t.Helper()
 	u, err := url.Parse(d.URL)
 	require.NoError(t, err)
-	target, err := setupcode.TargetOf(u)
+	target, err := setupcode.TargetOf(u, nil)
 	require.NoError(t, err)
 	id, expires, err := setupcode.NewSetupID(time.Now(), rand.Reader)
 	require.NoError(t, err)

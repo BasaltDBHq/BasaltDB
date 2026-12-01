@@ -69,7 +69,7 @@ func useSetupConnect(ctx context.Context) {
 	_ = setup.VerifyConnectCollect(nil, nil, "", "", "")
 	_ = setup.VerifyConnectReach(nil, nil, "", "", "", t, "", "")
 	_ = setup.CheckCode(nil, nil)
-	_ = setup.SupabaseRef("", "")
+	_ = setup.Tenant("", "")
 }
 
 func useTrustpin() {

@@ -76,7 +76,7 @@ func newSelfRemove(env agentEnv, a config.Agent, cc *pgx.ConnConfig, readCredent
 		return nil
 	}
 	files := handofffiles.SetupFiles{ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Pins: trustPins{}}
-	t := setupcode.ConnTarget(cc.Host, int(cc.Port), cc.Database, cc.User)
+	t := setupcode.ConnTarget(env.handoff.Prober.Providers, cc.Host, int(cc.Port), cc.Database, cc.User)
 	r := handoff.NewSelfRemove(handoff.SelfRemoveOptions{
 		Agent: a.Name, Credential: setupcode.Address(t),
 		Collector: handoff.NewClient(connectrpc.New(env.handoff.HTTP, env.handoff.serviceURL()), env.keys, env.handoff.now()),

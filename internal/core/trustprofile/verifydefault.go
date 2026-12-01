@@ -10,7 +10,7 @@ const sslModeVerifyFull = "sslmode=verify-full"
 
 // VerifyFullByDefault is dsn with sslmode=verify-full when it names no
 // sslmode and its one host is one a built-in profile of set covers
-// (Supabase, Amazon RDS): the provider's roots are known, so the
+// (such as Amazon RDS): the provider's roots are known, so the
 // certificate is checked without the person asking for it. The parameter
 // is appended and the rest of the string kept byte for byte. Anything
 // else is returned as given: an explicit sslmode (whatever its value), a
@@ -43,7 +43,7 @@ func VerifyFullByDefault(dsn string, set *Set) string {
 }
 
 // BuiltInProvider is the provider whose built-in profile of set is the one
-// that applies to host ("Supabase", "Amazon RDS"), "" when none does: no
+// that applies to host ("Amazon RDS"), "" when none does: no
 // profile covers it, or an operator's profile decides for it (a pin, a
 // replaced or disabled built-in). It is the condition VerifyFullByDefault
 // adds verify-full on, and the one the setup page offers to check the

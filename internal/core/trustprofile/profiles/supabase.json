@@ -1,5 +1,6 @@
 {
   "name": "supabase",
+  "provider": "Supabase",
   "match": ["supabase.co", "supabase.com"],
   "roots": [
     {"file": "supabase-2021.pem", "sha256": "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7"},

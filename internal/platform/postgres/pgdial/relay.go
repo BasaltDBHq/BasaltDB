@@ -23,8 +23,8 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
-	"github.com/basaltdbhq/basaltdb/internal/core/supabase"
 	coretrust "github.com/basaltdbhq/basaltdb/internal/core/trustprofile"
+	"github.com/basaltdbhq/basaltdb/internal/platform/provider/supabase"
 	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
 )
 

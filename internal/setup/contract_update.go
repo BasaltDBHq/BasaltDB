@@ -33,14 +33,14 @@ const msgPasskeyNotActive = "This passkey is not active any more. Nothing change
 // INVALID. Then, in one transaction, revoke_passkey(credentialID, true). A
 // credentialID that is not an active passkey is ANSWERS_INVALID.
 func (c Contract) RevokePasskey(ctx context.Context, conn Querier, at ConnConfig, req ContractRequest, credentialID []byte) (ContractRevoked, error) {
-	s, err := NewSetuprun(c.be, req.Code, req.Now)
+	s, err := NewSetuprun(c.be, c.prov, req.Code, req.Now)
 	if err != nil {
 		return ContractRevoked{}, err
 	}
 	if s.P.Target == nil {
 		return ContractRevoked{}, &SetuprunRefusalError{Code: string(setupcode.RefusalInvalid), Message: "a connect-only setup code names no database to remove a passkey from; ask your agent for a new one"}
 	}
-	if err := CheckConnTarget(s.P, at); err != nil {
+	if err := CheckConnTarget(s.P, at, c.prov); err != nil {
 		return ContractRevoked{}, err
 	}
 	installed, err := c.be.InstalledPrefix(ctx, conn)

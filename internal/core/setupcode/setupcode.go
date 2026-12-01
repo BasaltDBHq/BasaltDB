@@ -121,10 +121,12 @@ type Engine struct {
 
 // Target is the database the bot's engine connects to.
 type Target struct {
-	Host        string `json:"host"`
-	Port        int    `json:"port"`
-	Database    string `json:"database"`
-	SupabaseRef string `json:"supabaseRef,omitempty"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Database string `json:"database"`
+	// Tenant picks the database when the host is a provider's shared
+	// server (Provider), "" otherwise.
+	Tenant string `json:"tenant,omitempty"`
 }
 
 // Guard is the basalt_meta version the bot read (From, 0 when none) and

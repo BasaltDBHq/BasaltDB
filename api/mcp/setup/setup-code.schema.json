@@ -118,10 +118,10 @@
         },
         "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
         "database": { "type": "string", "minLength": 1, "maxLength": 63 },
-        "supabaseRef": {
+        "tenant": {
           "type": "string",
-          "pattern": "^[a-z0-9]{20}$",
-          "description": "The Supabase project ref when the connection string names one: the pooler user postgres.<ref> or the direct host db.<ref>.supabase.co. Absent otherwise. With it, the project ref and database decide identity, so the pooler and the direct host of one project match."
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "description": "The name that picks the database when the host is a provider's shared server, which a provider the engine knows reads from the connection string: for Supabase, the project ref, from the pooler user postgres.<ref> or the direct host db.<ref>.supabase.co (twenty lowercase letters and digits). Absent otherwise. With it, the tenant and database decide identity, so a provider's shared and own hosts for one tenant match. The provider checks its own shape and its hosts; this pattern is the bound every tenant keeps."
         }
       }
     },
@@ -164,7 +164,7 @@
           "maxItems": 1,
           "uniqueItems": true,
           "items": { "type": "string", "pattern": "^public$" },
-          "description": "public only. Supabase's auth and storage schemas are never included."
+          "description": "public only. A provider's own schemas (Supabase's auth and storage) are never included."
         }
       }
     },

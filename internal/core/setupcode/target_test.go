@@ -29,7 +29,7 @@ func TestTargetOfRefusesTargetParams(t *testing.T) {
 	t.Parallel()
 	u, err := url.Parse("postgres://app:pw@10.0.0.5/crm?dbname=other")
 	require.NoError(t, err)
-	_, err = TargetOf(u)
+	_, err = TargetOf(u, nil)
 	require.ErrorContains(t, err, "dbname=")
 	var pe *TargetParamError
 	require.ErrorAs(t, err, &pe)

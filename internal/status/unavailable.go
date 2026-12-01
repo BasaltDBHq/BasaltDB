@@ -41,7 +41,7 @@ func (sc *Service) UnavailableSteps(b *guidance.Steps, te *toolresult.ToolError,
 			b.Fail(errors.New("a database waiting for confirmation needs its setup and address"))
 			return ""
 		}
-		return handoff.ConfirmDatabaseSteps(b, dn.SetupID, dn.Database)
+		return handoff.ConfirmDatabaseSteps(b, dn.SetupID, dn.Database, dn.Name)
 	case guidance.ReasonPagesOff:
 		b.CallTool(guidance.ToolListPending, map[string]any{}, "Read the held writes: each has the link the person opens, since this engine serves no pages.")
 		return ""

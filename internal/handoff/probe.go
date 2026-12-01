@@ -128,6 +128,10 @@ func ReachOf(err error) (Reach, bool) {
 // every login it makes sends a random one (CONTRACT.md, The engine and a
 // connect-only code, The probe, with a wrong password).
 type Prober struct {
+	// Providers answer for an address's tenant (setupcode.Providers): Resolve
+	// refuses a tenant none of it allows at the host. nil knows none;
+	// internal/app gives the engine's.
+	Providers setupcode.Providers
 	// Resolver resolves the host once; internal/app gives
 	// sysdns.Resolver. It is required to resolve.
 	Resolver Resolver
@@ -143,7 +147,7 @@ type Prober struct {
 	ReadChain func(ctx context.Context, dial pgtls.Dial, ip netip.Addr, host string, port int) ([]*x509.Certificate, error)
 	// Roots, when set, replace every root the server's certificate is
 	// verified against; nil uses the system's, plus the roots of the trust
-	// profile that matches the host (Supabase, Amazon RDS, the operator's).
+	// profile that matches the host (a built-in one or the operator's).
 	Roots *x509.CertPool
 	// PinRoots are the system's and the public roots Approve's pin check
 	// reads; it is required to approve. internal/app gives certroots.Store.
@@ -293,7 +297,7 @@ func (p Prober) Probe(ctx context.Context, a setupcode.Address, user string) (Pr
 // that resolves to nothing is NO_ROUTE. It returns the address to connect
 // to.
 func (p Prober) Resolve(ctx context.Context, a setupcode.Address) (netip.Addr, error) {
-	if err := a.Check(); err != nil {
+	if err := a.Check(p.Providers); err != nil {
 		return netip.Addr{}, err
 	}
 	if p.Resolver == nil {
@@ -402,7 +406,7 @@ func (e *RelayUnavailableError) Unwrap() error { return e.Err }
 // that could not reach the database a *RelayDatabaseError; anything else
 // failed on the relay's side, a *RelayUnavailableError.
 func (p Prober) ProbeRelay(ctx context.Context, a setupcode.Address) (Probed, error) {
-	if err := a.Check(); err != nil {
+	if err := a.Check(p.Providers); err != nil {
 		return Probed{}, err
 	}
 	if p.Relay == nil {

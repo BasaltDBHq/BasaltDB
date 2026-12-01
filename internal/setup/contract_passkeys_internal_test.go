@@ -29,10 +29,10 @@ func (listsPasskeys) ActivePasskeys(context.Context, Querier) ([]guardmodel.Regi
 func TestContractPasskeysTellNoGuardFromNone(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	none, err := NewContract(listsPasskeys{}).activePasskeys(ctx, nil)
+	none, err := NewContract(listsPasskeys{}, nil).activePasskeys(ctx, nil)
 	require.NoError(t, err)
 	require.Nil(t, none)
-	empty, err := NewContract(listsPasskeys{installed: true}).activePasskeys(ctx, nil)
+	empty, err := NewContract(listsPasskeys{installed: true}, nil).activePasskeys(ctx, nil)
 	require.NoError(t, err)
 	require.NotNil(t, empty)
 	require.Empty(t, empty)

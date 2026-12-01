@@ -108,7 +108,7 @@ func (b blocking) tool(name string) mcpserver.Tool {
 	}}
 }
 
-func waitFor(t *testing.T, c <-chan struct{}, what string) {
+func waitSignal(t *testing.T, c <-chan struct{}, what string) {
 	t.Helper()
 	select {
 	case <-c:
@@ -125,7 +125,7 @@ func TestACallInFlightWhenInputEndsIsAnswered(t *testing.T) {
 	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, b.tool("slow"))
 	l := serveLive(t, s, admitAll{})
 	l.send(t, callLine(2, "slow"))
-	waitFor(t, b.started, "the call never started")
+	waitSignal(t, b.started, "the call never started")
 	require.NoError(t, l.in.Close())
 
 	select {
@@ -153,8 +153,8 @@ func TestConcurrentCallsAreAnsweredByID(t *testing.T) {
 	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, first.tool("first"), second.tool("second"))
 	l := serveLive(t, s, admitAll{})
 	l.send(t, callLine(10, "first"), callLine(11, "second"))
-	waitFor(t, first.started, "the first call never started")
-	waitFor(t, second.started, "the second call never started while the first was in flight")
+	waitSignal(t, first.started, "the first call never started")
+	waitSignal(t, second.started, "the second call never started while the first was in flight")
 
 	close(second.release)
 	r := l.next(t)
@@ -256,8 +256,8 @@ func TestTheGateCountsEveryCallInFlight(t *testing.T) {
 	g := &inFlightGate{}
 	l := serveLive(t, s, g)
 	l.send(t, callLine(2, "first"), callLine(3, "second"))
-	waitFor(t, first.started, "the first call never started")
-	waitFor(t, second.started, "the second call never started")
+	waitSignal(t, first.started, "the first call never started")
+	waitSignal(t, second.started, "the second call never started")
 	require.Equal(t, 2, g.held(), "both calls hold the gate")
 
 	close(first.release)
@@ -301,9 +301,9 @@ func TestACancelledCallCancelsTheToolContext(t *testing.T) {
 	}})
 	l := serveLive(t, s, admitAll{})
 	l.send(t, callLine(7, "held"))
-	waitFor(t, started, "the call never started")
+	waitSignal(t, started, "the call never started")
 	l.send(t, `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7,"reason":"the person gave up"}}`)
-	waitFor(t, ended, "the tool's context was not cancelled")
+	waitSignal(t, ended, "the tool's context was not cancelled")
 	require.True(t, cancelled.Load())
 	require.False(t, wroteAfter.Load(), "nothing is written after the cancel")
 

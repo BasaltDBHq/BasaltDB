@@ -132,7 +132,7 @@ func TestTooManyConnectionsMessageWords(t *testing.T) {
 	cmds, err := newCommands("lead_bot", "", "linux", osservice.Manager())
 	require.NoError(t, err)
 	require.Equal(t, "The database access lead_bot has used all 8 database connections BasaltDB allows it. "+
-		"Another engine for the same agent may be running, or a stopped engine left sessions open. "+
+		"Another engine for the same database access may be running, or a stopped engine left sessions open. "+
 		"Stop any second engine; stale sessions close on their own within a few minutes.",
 		guidance.TooManyConnectionsMessage(cmds))
 	require.Equal(t, 8, setupcode.AgentConnectionLimit, "the message above and the role SQL state the same limit")

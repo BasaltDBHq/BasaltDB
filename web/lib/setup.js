@@ -49,14 +49,14 @@ export const JOB_TEXT = {
     intro: (agent) => `Your agent ${agent} asked to connect to a database. This page sets it up on this computer.`,
     hint: "Used once, on this computer, to set up the database."+KEPT,
     run: "Set up",
-    done: (agent) => `The database access ${agent} is set up. Tell it to go on; it connects with:`,
+    done: (agent) => `The database access ${agent} is set up. Tell your agent to go on; it connects with:`,
   },
   UPDATE: {
     title: "Update BasaltDB's guard",
     intro: (agent) => `Your agent ${agent} found that the guard in its database is older than BasaltDB on this computer. This page adds the guard's missing migrations, and nothing else.`,
     hint: "Used once, on this computer, to update the guard in the database."+KEPT,
     run: "Update the guard",
-    done: (agent) => `The guard is updated. Tell the database access ${agent} to go on; it needs no restart.`,
+    done: (agent) => `The guard is updated. Tell your agent to go on; the database access ${agent} needs no restart.`,
   },
   CHANGE: {
     title: "Change BasaltDB on this computer",
@@ -169,7 +169,7 @@ export const REMOVAL_TEXT = {
   kept: "This computer: the engine stays, serving your other database accesses.",
   notAsked: "This computer: the engine stays, serving no database access (the warning below says why).",
   agent: "Agent connection: your agent drops it the next time you talk to it.",
-  agentKept: "Database access connection: this access's calls to that database now fail; your other database accesses go on.",
+  agentKept: "Agent connection: your agent's calls through this database access now fail; your other database accesses go on.",
   done: (db) => (db ? `From the database ${db} and from this computer. You can close this tab.` : "From the database and from this computer. You can close this tab."),
 };
 

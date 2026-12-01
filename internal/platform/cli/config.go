@@ -43,7 +43,7 @@ func (e *AgentConfigsError) Error() string {
 		return fmt.Sprintf("database access %q is in both engine configs, %s and %s: remove it from the one you do not use", e.Agent, e.System, e.User)
 	}
 	if e.SystemUnreadable {
-		return fmt.Sprintf("database access %q is not in %s, and the service config %s cannot be read by this user and its engine is not running for that agent (no socket)", e.Agent, e.User, e.System)
+		return fmt.Sprintf("database access %q is not in %s, and the service config %s cannot be read by this user and its engine is not running for that database access (no socket)", e.Agent, e.User, e.System)
 	}
 	return fmt.Sprintf("database access %q is in neither engine config, %s or %s", e.Agent, e.System, e.User)
 }

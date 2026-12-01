@@ -6,19 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Changed
-
-- The named thing inside an engine (a name, its own database role and one database) is a "database access" in everything a person reads: the portal pages, the setup, revert and status texts, the CLI help and the contract's prose. "Agent" alone keeps meaning the AI. The `--agent` flag, `engine.json`'s `agents`, and every field, key and claim name keep `agent`.
-- The plugin approval page says "Used for database accesses: <names>." when a plugin is used for more than one, and "Used for database access: <name>." for one. The docs quote the revert page button as "Include other database accesses' changes".
-- The MCP instructions and tool descriptions tell the AI to say "other database accesses' changes" (not "other agents' changes"), the setup summary says "This creates the database access <name>", and the plugin approval page says "Used for database access: <names>.". The `agent` names in code, flags, config and wire values do not change. The revert contract now says "runs or resources" where the engine already did.
-- The engine's connection to the hosted page relay is now called the page relay, not the Vault: the log line `vault socket ready` is `page relay connected`, and the contract and docs say page relay socket and page relay channel. The `vault` setting in `engine.json` and the protocol are unchanged.
-- The setup code's `target.supabaseRef` is now `target.tenant`, and so is the field in the connect service's `Target` (proto field 4), the reach report's signed address and the `database` of `status` and `confirm_database`. A tenant is the name that picks a database on a provider's shared server: for Supabase it is still the project ref, read and checked as before. The setup code schema allows any tenant of 1 to 63 lowercase letters, digits and `-`; Supabase's adapter still requires its 20-character ref. A code whose tenant no provider allows at its host is now refused `INVALID`, and the target check matches a tenant only when the same provider allows it at both hosts, so a code can no longer name a project's ref next to another host. A code made before this change that names a Supabase project is refused as `INVALID`: make a new one with `basalt init`.
-- A built-in trust profile names its provider in its JSON (`provider`); an operator profile in `trust.d` that sets it is refused.
-
-### Fixed
-
-- When the key for the refused-login hashes cannot be made or read (no hard links, an unreadable or corrupt `relay-login.key`), the engine logs one warning that refusals are kept in memory only until it restarts, and keeps that in-memory fallback for the rest of the run, so a refusal recorded under it keeps matching and its credential is not sent again.
-- The engine's reach probe sends at most one wrong-password login to a database, and answers a repeat probe of the same address from the first one's result for 30 minutes. Before, a probe could send two wrong passwords in a row, which Supabase bans an address for.
+## [0.2.0-alpha] - 2026-12-01
 
 ### Added
 
@@ -27,8 +15,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `basalt init --remote` and the engine tell a web-only network (a bot computer that reaches the web but answers every name with an address in `198.18.0.0/15`, so no database is reachable) from a refused address. A connect-only setup code made there carries `network: WEB_ONLY`, covered by its fingerprint, and a preview probe on such a network reports the reach reason `WEB_ONLY_NETWORK` instead of `ADDRESS_REFUSED`.
 - The engine keeps the database relay grant that comes with a web-only setup in `<agent>.relay-grant.json` in its state directory, one per agent (`0600`, never logged), sends its database connections through the relay only for the host and port the grant names, and renews the grant at half its life (the connect service has no renewal call yet, so for now a grant runs out after its day). `status` reports `relay` (state, region, when the grant runs out) and the problems `RELAY_GRANT_REVOKED`, `RELAY_PLAN_LIMIT` and `RELAY_BYTE_LIMIT`. `relayUrl` in `engine.json` points the engine at a relay on a loopback address, for development and tests only. The hosted relay is not live yet.
 
+### Changed
+
+- The named thing inside an engine (a name, its own database role and one database) is a "database access" in everything a person reads: the portal pages, the setup, revert and status texts, the CLI help and the contract's prose. "Agent" alone keeps meaning the AI. The `--agent` flag, `engine.json`'s `agents`, and every field, key and claim name keep `agent`.
+- The MCP instructions and tool descriptions tell the AI to say "other database accesses' changes" (not "other agents' changes"), the setup summary says "This creates the database access <name>", and the plugin approval page says "Used for database access: <name>." for one and "Used for database accesses: <names>." for several. The docs quote the revert page button as "Include other database accesses' changes". The `agent` names in code, flags, config and wire values do not change. The revert contract now says "runs or resources" where the engine already did.
+- The engine's connection to the hosted page relay is now called the page relay, not the Vault: the log line `vault socket ready` is `page relay connected`, and the contract and docs say page relay socket and page relay channel. The `vault` setting in `engine.json` and the protocol are unchanged.
+- The setup code's `target.supabaseRef` is now `target.tenant`, and so is the field in the connect service's `Target` (proto field 4), the reach report's signed address and the `database` of `status` and `confirm_database`. A tenant is the name that picks a database on a provider's shared server: for Supabase it is still the project ref, read and checked as before. The setup code schema allows any tenant of 1 to 63 lowercase letters, digits and `-`; Supabase's adapter still requires its 20-character ref. A code whose tenant no provider allows at its host is now refused `INVALID`, and the target check matches a tenant only when the same provider allows it at both hosts, so a code can no longer name a project's ref next to another host. A code made before this change that names a Supabase project is refused as `INVALID`: make a new one with `basalt init`.
+- A built-in trust profile names its provider in its JSON (`provider`); an operator profile in `trust.d` that sets it is refused.
+
 ### Fixed
 
+- The MCP server answers `initialize` with the client's protocol version only when it speaks it (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25), and with 2025-11-25 otherwise. Before, it echoed any version a client sent.
+- When the key for the refused-login hashes cannot be made or read (no hard links, an unreadable or corrupt `relay-login.key`), the engine logs one warning that refusals are kept in memory only until it restarts, and keeps that in-memory fallback for the rest of the run, so a refusal recorded under it keeps matching and its credential is not sent again.
+- The engine's reach probe sends at most one wrong-password login to a database, and answers a repeat probe of the same address from the first one's result for 30 minutes. Before, a probe could send two wrong passwords in a row, which Supabase bans an address for.
 - The engine survives a laptop's sleep and a paused bot computer on every database connection: the pool checks an idle connection with a ping that waits at most 5 seconds, so a connection that died in sleep is replaced within seconds instead of when TCP gives up, and an agent's read whose connection was lost before any row arrived runs once more on a fresh connection. A write is never run again.
 
 ## [0.1.0-alpha] - 2026-11-29

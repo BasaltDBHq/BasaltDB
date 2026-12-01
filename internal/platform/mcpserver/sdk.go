@@ -13,11 +13,18 @@ import (
 )
 
 // sdkServer is the go-sdk server of one connection: the tools with their
-// hand-written schemas, the restart gate and the update notice.
+// hand-written schemas, the restart gate and the update notice. It
+// advertises only {"tools":{}}: the tool list never changes, so a
+// subscriptions/listen for tool-list changes is agreed to nothing and
+// answered at once instead of holding the gate, and the engine sends no
+// MCP logs.
 func (s *Server) sdkServer(sess *session, gate Gate) *mcp.Server {
 	srv := mcp.NewServer(
 		&mcp.Implementation{Name: s.info.Name, Version: s.info.Version},
-		&mcp.ServerOptions{Instructions: s.info.Instructions},
+		&mcp.ServerOptions{
+			Instructions: s.info.Instructions,
+			Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+		},
 	)
 	for _, t := range s.tools {
 		schema := t.InputSchema

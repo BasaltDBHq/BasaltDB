@@ -472,3 +472,42 @@ func TestAMethodBesideMCPCannotShadowTheSDKs(t *testing.T) {
 		}, name)
 	}
 }
+
+func TestAListenForToolListChangesIsAnsweredAtOnce(t *testing.T) {
+	t.Parallel()
+	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, mcpserver.Tool{Name: "q", Call: noop})
+	c := startConn(t, s, nil)
+	meta := `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
+	c.send(`{"jsonrpc":"2.0","id":7,"method":"subscriptions/listen","params":{"notifications":{"toolsListChanged":true},` + meta + `}}`)
+	var ack struct {
+		Method string `json:"method"`
+		Params struct {
+			Notifications map[string]any `json:"notifications"`
+		} `json:"params"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(c.recv()), &ack))
+	require.Equal(t, "notifications/subscriptions/acknowledged", ack.Method)
+	require.Empty(t, ack.Params.Notifications, "the tools never change, so nothing is agreed")
+	r := c.recvResponse()
+	require.InDelta(t, 7, r.ID, 0)
+	require.Nil(t, r.Error)
+	require.NoError(t, c.end(), "close does not wait for the listen")
+}
+
+func TestInitializeAdvertisesOnlyTools(t *testing.T) {
+	t.Parallel()
+	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, mcpserver.Tool{Name: "q", Call: noop})
+	resps := serve(t, s, initializeAt("2025-11-25"))
+	require.Len(t, resps, 1)
+	require.JSONEq(t, `{"tools":{}}`, mustJSON(t, resultMap(t, resps[0])["capabilities"]))
+}
+
+func TestAResponseBeforeTheSessionIsDropped(t *testing.T) {
+	t.Parallel()
+	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, mcpserver.Tool{Name: "q", Call: noop})
+	resps := serveWithin(t, s, `{"jsonrpc":"2.0","id":9,"result":{}}`, initialize, initialized,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"q"}}`)
+	require.Len(t, resps, 2)
+	require.Equal(t, "2025-06-18", resultMap(t, resps[0])["protocolVersion"])
+	require.Nil(t, resps[1].Error)
+}

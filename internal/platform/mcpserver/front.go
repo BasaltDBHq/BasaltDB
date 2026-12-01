@@ -196,12 +196,16 @@ func callIDs(msgs []jsonrpc.Message) []jsonrpc.ID {
 }
 
 // beforeSession handles a line read before the connection's session is
-// made: it answers a ping and holds a notification, so that the request
-// that follows decides how the session starts. done is false for a line
-// that makes the session.
+// made: it answers a ping, holds a notification and drops a client
+// response (no request of ours is out yet), so that the request that
+// follows decides how the session starts. done is false for a line that
+// makes the session.
 func (f *front) beforeSession(line []byte, msgs []jsonrpc.Message) (done bool, err error) {
 	if len(msgs) != 1 {
 		return false, nil
+	}
+	if _, ok := msgs[0].(*jsonrpc.Response); ok {
+		return true, nil
 	}
 	req, ok := msgs[0].(*jsonrpc.Request)
 	if !ok {

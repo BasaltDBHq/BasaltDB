@@ -1,9 +1,9 @@
 package mcpserver_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -22,20 +22,25 @@ func TestNoticeOncePerConnectionAndNotOnErrors(t *testing.T) {
 			return nil, &toolresult.ToolError{Code: "X", Message: "m"}
 		}},
 	)
-	call := func(name string) string {
-		return `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + name + `"}}` + "\n"
+	call := func(id int, name string) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q}}`, id, name)
 	}
-	run := func(lines ...string) []string {
-		var out bytes.Buffer
-		require.NoError(t, srv.Serve(context.Background(), strings.NewReader(strings.Join(lines, "")), &out))
-		return strings.Split(strings.TrimSpace(out.String()), "\n")
+	noticed := func(resps []mcpserver.Response) []bool {
+		got := make([]bool, 0, len(resps))
+		for _, r := range resps {
+			m, ok := r.Result.(map[string]any)
+			require.True(t, ok)
+			content, ok := m["content"].([]any)
+			require.True(t, ok)
+			got = append(got, strings.Contains(fmt.Sprint(content), notice) && len(content) == 2)
+		}
+		return got
 	}
-	got := run(call("bad"), call("ok"), call("ok"))
-	require.NotContains(t, got[0], "WARNING")
-	require.Contains(t, got[1], "WARNING: x")
-	require.NotContains(t, got[2], "WARNING")
+	got := noticed(session(t, srv, call(1, "bad"), call(2, "ok"), call(3, "ok")))
+	require.False(t, got[0], "never on an error")
+	require.True(t, got[1] != got[2], "exactly one successful result carries it: %v", got)
 	// A new connection is a new session.
-	require.Contains(t, run(call("ok"))[0], "WARNING: x")
+	require.Equal(t, []bool{true}, noticed(session(t, srv, call(1, "ok"))))
 	notice = ""
-	require.NotContains(t, run(call("ok"))[0], "WARNING")
+	require.Equal(t, []bool{false}, noticed(session(t, srv, call(1, "ok"))))
 }

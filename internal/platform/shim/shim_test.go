@@ -62,7 +62,8 @@ func (c *client) call(t *testing.T, tool string) (map[string]any, bool) {
 	text := res["content"].([]any)[0].(map[string]any)["text"].(string)
 	var body map[string]any
 	require.NoError(t, json.Unmarshal([]byte(text), &body), text)
-	return body, res["isError"].(bool)
+	isError, _ := res["isError"].(bool) // a successful result leaves it out
+	return body, isError
 }
 
 func socketDir(t *testing.T) string {

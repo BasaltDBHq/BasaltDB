@@ -3,6 +3,10 @@ package mcpserver_test
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,7 +37,7 @@ func TestToolPanicEndsTheCallNotTheEngine(t *testing.T) {
 		gotTool, gotValue, gotStack = tool, v, stack
 		return "error-id-1", "report-id-1"
 	}}, boomTool())
-	resps := serve(t, s, callBoom, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
+	resps := session(t, s, callBoom, `{"jsonrpc":"2.0","id":2,"method":"ping"}`)
 	require.Len(t, resps, 2, "the server answered the next request")
 
 	text, isError := toolText(t, resps[0].Result)
@@ -56,7 +60,7 @@ func TestToolPanicEndsTheCallNotTheEngine(t *testing.T) {
 func TestToolPanicWithoutAReportStillAnswersInternal(t *testing.T) {
 	t.Parallel()
 	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "1", OnPanic: func(string, any, []byte) (string, string) { return "error-id-2", "" }}, boomTool())
-	text, isError := toolText(t, serve(t, s, callBoom)[0].Result)
+	text, isError := toolText(t, session(t, s, callBoom)[0].Result)
 	require.True(t, isError)
 	var te toolresult.ToolError
 	require.NoError(t, json.Unmarshal([]byte(text), &te))
@@ -66,13 +70,19 @@ func TestToolPanicWithoutAReportStillAnswersInternal(t *testing.T) {
 	stepcatalogtest.RequireObeysCatalog(t, stepcatalogtest.Case{Tool: "boom"}, &te, mcpcontract.OperatedByPerson)
 }
 
-// TestToolPanicIsNotRecoveredWithoutOnPanic: no hook, no change in behavior.
+// TestToolPanicIsNotRecoveredWithoutOnPanic: no hook, no change in
+// behavior: the panic ends the process. The tool runs on a goroutine of the
+// SDK, so the test runs the server in a child process.
 func TestToolPanicIsNotRecoveredWithoutOnPanic(t *testing.T) {
 	t.Parallel()
-	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "1"}, boomTool())
-	require.Panics(t, func() { _ = s.ServeLine(context.Background(), discard{}, []byte(callBoom)) })
+	if os.Getenv("MCPSERVER_PANIC_CHILD") == "1" {
+		s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "1"}, boomTool())
+		_ = s.Serve(context.Background(), strings.NewReader(initialize+"\n"+initialized+"\n"+callBoom+"\n"), io.Discard)
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestToolPanicIsNotRecoveredWithoutOnPanic$")
+	cmd.Env = append(os.Environ(), "MCPSERVER_PANIC_CHILD=1")
+	out, err := cmd.CombinedOutput()
+	require.Error(t, err, "the panic ends the process: %s", out)
+	require.Contains(t, string(out), "panic: row value")
 }
-
-type discard struct{}
-
-func (discard) Write(p []byte) (int, error) { return len(p), nil }

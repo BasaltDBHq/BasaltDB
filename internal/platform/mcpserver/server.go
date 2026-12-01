@@ -1,8 +1,9 @@
-// Package mcpserver is a minimal Model Context Protocol server: newline-delimited
-// JSON-RPC 2.0 over any byte stream (stdio for a local agent, or a Unix
-// socket connection between the MCP shim and the engine). It serves the
-// initialize, ping, tools/list and tools/call methods for the tools it is
-// given. The tool set itself is defined by the engine (CONTRACT.md).
+// Package mcpserver serves the Model Context Protocol through the official
+// Go SDK: newline-delimited JSON-RPC 2.0 over any byte stream (stdio for a
+// local agent, or a Unix socket connection between the MCP shim and the
+// engine). A line front answers basalt's own methods (the shim's hello and
+// the methods beside MCP) and hands every other line to one SDK session per
+// connection. The tool set itself is defined by the engine (CONTRACT.md).
 package mcpserver
 
 import (
@@ -10,27 +11,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"io"
 	"runtime/debug"
-	"slices"
+	"sync/atomic"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/budget"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
-)
-
-// supportedProtocolVersions are the MCP protocol versions the server speaks,
-// oldest first; the last one is its latest. 2024-11-05 stays so the older
-// clients that connect today keep their version.
-var supportedProtocolVersions = []string{"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
-
-// JSON-RPC 2.0 error codes.
-const (
-	rpcErrParse          = -32700
-	rpcErrMethodNotFound = -32601
-	rpcErrInvalidParams  = -32602
 )
 
 const scannerInitSize = 64 * 1024
@@ -72,7 +59,7 @@ type Info struct {
 }
 
 // session is the state of one Serve connection.
-type session struct{ noticed bool }
+type session struct{ noticed atomic.Bool }
 
 // Server serves a fixed set of tools.
 type Server struct {
@@ -155,7 +142,8 @@ type RPCError struct {
 
 // Serve reads one JSON-RPC message per line from in and writes one response
 // per request to out, until in ends or ctx is done. Notifications get no
-// response. Callers must keep logs off out.
+// response. Every request read is answered before Serve returns. Callers
+// must keep logs off out.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	return s.ServeGated(ctx, in, out, openGate{})
 }
@@ -164,42 +152,25 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 // refuses is answered with ErrCodeRestarting and not run. The hello and
 // notifications are not gated.
 func (s *Server) ServeGated(ctx context.Context, in io.Reader, out io.Writer, gate Gate) error {
-	sess := &session{}
+	f := s.newFront(out, gate)
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, scannerInitSize), MaxMessageBytes)
-	shim := Hello{} // a shim that never says hello is version 0
 	for sc.Scan() {
 		if err := ctx.Err(); err != nil {
+			f.close(ctx)
 			return err
 		}
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
 		}
-		if handled, err := s.negotiate(out, line, &shim); handled {
-			if err != nil {
-				return err
-			}
-			continue
-		}
-		if err := s.serveGated(ctx, out, line, gate, sess); err != nil {
+		if err := f.line(ctx, line); err != nil {
+			f.close(ctx)
 			return err
 		}
 	}
+	f.close(ctx)
 	return sc.Err()
-}
-
-// serveGated answers line when gate admits it, and refuses it otherwise.
-func (s *Server) serveGated(ctx context.Context, out io.Writer, line []byte, gate Gate, sess *session) error {
-	req, ok := RequestOf(line)
-	if !ok {
-		return s.serveLine(ctx, out, line, sess)
-	}
-	if !gate.Begin() {
-		return WriteError(out, req.ID, ErrCodeRestarting, RestartingMessage)
-	}
-	defer gate.End()
-	return s.serveLine(ctx, out, line, sess)
 }
 
 // negotiate answers the hello request, and refuses every other request
@@ -227,118 +198,20 @@ func (s *Server) negotiate(out io.Writer, line []byte, shim *Hello) (handled boo
 	return false, nil
 }
 
-// ServeLine answers one JSON-RPC message on out, as Serve does for each line
-// (the MCP shim answers the lines the engine cannot).
+// ServeLine answers one JSON-RPC message on out, on a session of its own
+// that starts as if initialize had been answered, as a connection whose
+// first message it is would (the MCP shim answers the lines the engine
+// cannot).
 func (s *Server) ServeLine(ctx context.Context, out io.Writer, line []byte) error {
-	return s.serveLine(ctx, out, bytes.TrimSpace(line), nil)
-}
-
-func (s *Server) serveLine(ctx context.Context, out io.Writer, line []byte, sess *session) error {
-	var req Request
-	if err := json.Unmarshal(line, &req); err != nil {
-		return writeResponse(out, nil, nil, &RPCError{Code: rpcErrParse, Message: "parse error"})
-	}
-	if req.ID == nil {
+	f := s.newFront(out, openGate{})
+	f.sess, f.negotiates = nil, false
+	line = bytes.TrimSpace(line)
+	if len(line) == 0 {
 		return nil
 	}
-	result, rpcErr := s.handle(ctx, req.Method, req.Params, sess)
-	return writeResponse(out, req.ID, result, rpcErr)
-}
-
-func (s *Server) handle(ctx context.Context, method string, params json.RawMessage, sess *session) (any, *RPCError) {
-	switch method {
-	case "initialize":
-		return s.initialize(params), nil
-	case "ping":
-		return map[string]any{}, nil
-	case "tools/list":
-		return map[string]any{"tools": s.listTools()}, nil
-	case "tools/call":
-		return s.callTool(ctx, params, sess)
-	}
-	m, ok := s.methods[method]
-	if !ok {
-		return nil, &RPCError{Code: rpcErrMethodNotFound, Message: "method not found: " + method}
-	}
-	out, err := m(ctx, params)
-	if err == nil {
-		return out, nil
-	}
-	var te *toolresult.ToolError
-	if errors.As(err, &te) {
-		return nil, &RPCError{Code: ErrCodeServer, Message: te.Message, Data: te}
-	}
-	return nil, &RPCError{Code: ErrCodeServer, Message: err.Error()}
-}
-
-func (s *Server) initialize(params json.RawMessage) map[string]any {
-	var p struct {
-		ProtocolVersion string `json:"protocolVersion"`
-	}
-	// A malformed initialize is answered with the latest supported version.
-	_ = json.Unmarshal(params, &p)
-	out := map[string]any{
-		"protocolVersion": negotiateProtocolVersion(p.ProtocolVersion),
-		"capabilities":    map[string]any{"tools": map[string]any{}},
-		"serverInfo":      map[string]string{"name": s.info.Name, "version": s.info.Version},
-	}
-	if s.info.Instructions != "" {
-		out["instructions"] = s.info.Instructions
-	}
-	return out
-}
-
-// negotiateProtocolVersion answers with the client's version when the server
-// supports it and with the server's latest supported version otherwise, as the
-// MCP initialize handshake requires.
-func negotiateProtocolVersion(requested string) string {
-	if slices.Contains(supportedProtocolVersions, requested) {
-		return requested
-	}
-	return supportedProtocolVersions[len(supportedProtocolVersions)-1]
-}
-
-func (s *Server) listTools() []map[string]any {
-	out := make([]map[string]any, 0, len(s.tools))
-	for _, t := range s.tools {
-		schema := t.InputSchema
-		if schema == nil {
-			schema = map[string]any{"type": "object"}
-		}
-		out = append(out, map[string]any{"name": t.Name, "description": t.Description, "inputSchema": schema})
-	}
-	return out
-}
-
-func (s *Server) callTool(ctx context.Context, params json.RawMessage, sess *session) (any, *RPCError) {
-	var req struct {
-		Name      string          `json:"name"`
-		Arguments json.RawMessage `json:"arguments"`
-		Meta      json.RawMessage `json:"_meta"`
-	}
-	if err := json.Unmarshal(params, &req); err != nil {
-		return nil, &RPCError{Code: rpcErrInvalidParams, Message: fmt.Sprintf("invalid params: %v", err)}
-	}
-	tool, ok := s.byName[req.Name]
-	if !ok {
-		return nil, &RPCError{Code: rpcErrMethodNotFound, Message: "unknown tool: " + req.Name}
-	}
-	if len(req.Arguments) == 0 {
-		req.Arguments = json.RawMessage(`{}`)
-	}
-	// One result budget for every read the call makes (CONTRACT.md,
-	// QUERY_TIMEOUT SIZE_LIMIT).
-	out, err := s.call(withMeta(ctx, req.Meta), tool, req.Arguments)
-	if err == nil {
-		res := toolResult(out, false)
-		s.addNotice(res, sess)
-		return res, nil
-	}
-	var te *toolresult.ToolError
-	if errors.As(err, &te) {
-		return errorResult(te), nil
-	}
-	return toolResult(map[string]string{"message": err.Error()}, true), nil
+	err := f.line(ctx, line)
+	f.close(ctx)
+	return err
 }
 
 // call runs the tool, ending a panic with an INTERNAL error when OnPanic is
@@ -356,46 +229,32 @@ func (s *Server) call(ctx context.Context, tool Tool, args json.RawMessage) (out
 	return tool.Call(budget.With(ctx), args)
 }
 
-// addNotice appends the server's notice to res once per connection.
-func (s *Server) addNotice(res map[string]any, sess *session) {
-	if s.info.Notice == nil || sess == nil || sess.noticed {
-		return
-	}
-	text := s.info.Notice()
-	if text == "" {
-		return
-	}
-	sess.noticed = true
-	content, ok := res["content"].([]map[string]any)
-	if !ok {
-		return // toolResult always builds this shape
-	}
-	res["content"] = append(content, textItem(text))
-}
-
-// errorResult is the tools/call result of te, with docsUrl set from its code
-// (on a copy: te may be shared).
-func errorResult(te *toolresult.ToolError) map[string]any {
+// withDocsURL is te with docsUrl set from its code (on a copy: te may be
+// shared).
+func withDocsURL(te *toolresult.ToolError) *toolresult.ToolError {
 	out := *te
 	if out.DocsURL == "" && out.Code != "" {
 		out.DocsURL = toolresult.DocsURL(out.Code)
 	}
-	return toolResult(&out, true)
+	return &out
 }
 
-// textItem is one text content item of a tools/call result.
-func textItem(text string) map[string]any {
-	return map[string]any{"type": "text", "text": text}
-}
-
-func toolResult(v any, isError bool) map[string]any {
+// toolText is the text body of a tools/call result for v: its indented
+// JSON.
+func toolText(v any) string {
 	text, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		text = []byte(err.Error())
+		return err.Error()
 	}
+	return string(text)
+}
+
+// errorResult is the tools/call result of te, for an answer the server
+// writes itself.
+func errorResult(te *toolresult.ToolError) map[string]any {
 	return map[string]any{
-		"content": []map[string]any{textItem(string(text))},
-		"isError": isError,
+		"content": []map[string]any{{"type": "text", "text": toolText(withDocsURL(te))}},
+		"isError": true,
 	}
 }
 

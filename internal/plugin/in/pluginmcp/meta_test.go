@@ -44,7 +44,9 @@ func TestRequestPluginGetsTheRequestMeta(t *testing.T) {
 			srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, Tools(p, mount)...)
 			line := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"request_plugin","arguments":{"source":"/p"}` + tc.meta + `}}`
 			var out strings.Builder
-			require.NoError(t, srv.ServeLine(context.Background(), &out, []byte(line)))
+			lines := srv.Lines(&out)
+			require.NoError(t, lines.ServeLine(context.Background(), []byte(line)))
+			require.NoError(t, lines.Close(context.Background()))
 			require.True(t, p.called, out.String())
 			if tc.want == nil {
 				require.Nil(t, p.got)

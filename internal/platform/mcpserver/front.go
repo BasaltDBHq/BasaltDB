@@ -45,7 +45,7 @@ type front struct {
 	gate Gate
 	sess *session
 	// negotiates is true when the connection starts with the shim's hello
-	// (Serve), false for ServeLine.
+	// (Serve), false for a LineSession.
 	negotiates bool
 	shim       Hello
 	// preFill says whether the session made for line, the connection's
@@ -54,6 +54,12 @@ type front struct {
 
 	out     *lockedWriter
 	pending *pendingIDs
+	// piped are the ids of the requests the last line handed to the
+	// session, nil when it handed none (a LineSession waits for them).
+	piped []jsonrpc.ID
+	// wrote, when set (a LineSession), is told of the answers out took,
+	// once they are written.
+	wrote func([]*jsonrpc.Response)
 	// held are the notifications read before the session was made.
 	held [][]byte
 
@@ -78,6 +84,7 @@ func (s *Server) newFront(out io.Writer, gate Gate) *front {
 
 // line handles one inbound line.
 func (f *front) line(ctx context.Context, line []byte) error {
+	f.piped = nil
 	if !json.Valid(line) {
 		return writeResponse(f.out, nil, nil, &RPCError{Code: rpcErrParse, Message: "parse error"})
 	}
@@ -100,7 +107,8 @@ func (f *front) line(ctx context.Context, line []byte) error {
 			return err
 		}
 	}
-	if err := f.pending.add(callIDs(msgs)); err != nil {
+	ids := callIDs(msgs)
+	if err := f.pending.add(ids); err != nil {
 		return f.refuse(line, err)
 	}
 	if f.ss == nil {
@@ -117,6 +125,7 @@ func (f *front) line(ctx context.Context, line []byte) error {
 	if err := f.pipe(line); err != nil {
 		return err
 	}
+	f.piped = ids
 	if initDone != nil {
 		// The next line is read once the session is initialized, so it
 		// meets the version the initialize settled on.
@@ -434,13 +443,18 @@ func (l *lockedWriter) Write(p []byte) (int, error) {
 
 // sdkWriter is the SDK session's side of out: each line it writes answers
 // pending requests. They are forgotten before the line is written, so a
-// client may reuse an id as soon as it reads the answer. Closing it leaves
-// out open.
+// client may reuse an id as soon as it reads the answer; wrote hears of
+// them after. Closing it leaves out open.
 type sdkWriter struct{ f *front }
 
 func (w sdkWriter) Write(p []byte) (int, error) {
-	w.f.sawAnswers(w.f.pending.answered(p))
-	return w.f.out.Write(p)
+	resps := w.f.pending.answered(p)
+	w.f.sawAnswers(resps)
+	n, err := w.f.out.Write(p)
+	if w.f.wrote != nil {
+		w.f.wrote(resps)
+	}
+	return n, err
 }
 
 func (sdkWriter) Close() error { return nil }

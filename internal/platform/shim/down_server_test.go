@@ -4,6 +4,8 @@ import (
 	"context"
 	"io"
 	"testing"
+
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 )
 
 // downServer stands in for what basalt mcp answers while the engine is down.
@@ -15,7 +17,7 @@ type downServer struct{}
 
 func newDownServer(*testing.T) downServer { return downServer{} }
 
-func (downServer) ServeLine(context.Context, io.Writer, []byte) error {
+func (downServer) Lines(io.Writer) *mcpserver.LineSession {
 	panic("the fallback answered a line the engine should have")
 }
 

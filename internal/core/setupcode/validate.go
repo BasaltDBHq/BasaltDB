@@ -40,7 +40,7 @@ var (
 	setupIDPattern     = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	prefixPattern      = regexp.MustCompile(`^[a-z][a-z0-9_]{0,19}$`)
 	hostPattern        = regexp.MustCompile(`^[A-Za-z0-9.:_-]+$`)
-	supabaseRefPattern = regexp.MustCompile(`^[a-z0-9]{20}$`)
+	tenantPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 	buildPattern       = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 	tablePattern       = regexp.MustCompile(`^` + PlainName + `\.` + PlainName + `$`)
 	systemTablePattern = regexp.MustCompile(`^(pg_[a-z0-9_]*|information_schema|basalt_meta)\.`)
@@ -102,8 +102,8 @@ func (p Payload) validateTarget() error {
 		return invalid("target.database is empty or too long")
 	case !displayable(t.Database):
 		return invalid("target.database has a control or formatting character")
-	case t.SupabaseRef != "" && !supabaseRefPattern.MatchString(t.SupabaseRef):
-		return invalid("target.supabaseRef is not a project ref")
+	case t.Tenant != "" && !tenantPattern.MatchString(t.Tenant):
+		return invalid("target.tenant is not a tenant name")
 	}
 	return nil
 }
@@ -182,7 +182,7 @@ func (p Payload) validateAgent() error {
 }
 
 // validateAllTables checks agent.allTables: in place of write and read, and
-// schema public only (Supabase's auth and storage are never included).
+// schema public only (a provider's own schemas are never included).
 func validateAllTables(a *Agent) error {
 	switch {
 	case a.Write != nil || a.Read != nil:

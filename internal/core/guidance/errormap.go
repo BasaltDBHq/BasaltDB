@@ -97,6 +97,8 @@ type ErrorMap struct {
 type DatabaseNotConfirmedError struct {
 	SetupID  string
 	Database setupcode.Address
+	// Name is Database as the person reads it (setupcode.Address.Name).
+	Name string
 }
 
 func (e *DatabaseNotConfirmedError) Error() string {

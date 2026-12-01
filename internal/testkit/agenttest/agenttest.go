@@ -84,10 +84,10 @@ func PgService(t *testing.T, url string, opts ...PgOption) PgEnv {
 	var pool *pgxpool.Pool
 	if w.poolCfg == nil {
 		var err error
-		pool, _, err = postgres.NewSwitchablePool(context.Background(), url, w.conns)
+		pool, _, err = postgres.NewSwitchablePool(context.Background(), url, w.conns, nil)
 		require.NoError(t, err)
 	} else {
-		cfg, err := pgdial.PoolConfig(url)
+		cfg, err := pgdial.PoolConfig(url, nil)
 		require.NoError(t, err)
 		cfg.MaxConns = w.conns
 		w.poolCfg(cfg)

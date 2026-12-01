@@ -8,7 +8,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/basaltdbhq/basaltdb/internal/core/supabase"
+	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 )
 
 // ConnectPageTrust is what init --remote says about a certificate no
@@ -41,7 +41,9 @@ type tlsCandidate struct {
 type Protection struct {
 	mode    string
 	binding bool
-	pooler  bool
+	// pooler names the shared server that offers no channel binding
+	// (setupcode.Providers.NoChannelBinding), "" for any other.
+	pooler  string
 	probed  bool
 	skip    string
 	changed bool
@@ -71,7 +73,7 @@ type Protection struct {
 // a Unix socket, sslmode=disable, or the database cannot be reached) the
 // connection string stays as it is: a credential that cannot log in would
 // be worse.
-func HardenedCredential(ctx context.Context, dial func(context.Context, string) error, e DBErrors, dsn string) (string, Protection) {
+func HardenedCredential(ctx context.Context, dial func(context.Context, string) error, e DBErrors, prov setupcode.Providers, dsn string) (string, Protection) {
 	u, err := url.Parse(dsn)
 	if err != nil {
 		return dsn, Protection{mode: sslDefault, skip: "the connection string could not be read"}
@@ -80,7 +82,7 @@ func HardenedCredential(ctx context.Context, dial func(context.Context, string) 
 	mode := q.Get(paramSSLMode)
 	p := Protection{
 		mode: mode, binding: q.Get(paramChannelBinding) == bindingRequire,
-		pooler: supabase.PoolerHost(u.Hostname()), // no channel binding there
+		pooler: prov.NoChannelBinding(u.Hostname()), // no channel binding there
 	}
 	if p.mode == "" {
 		p.mode = sslDefault
@@ -165,8 +167,8 @@ func (p Protection) Line() string {
 		return fmt.Sprintf("basalt: connection not protected further: %s (sslmode=%s kept)\n", p.skip, p.mode)
 	case p.mode == sslVerifyFull && p.binding:
 		return prefix + "database identity verified, channel binding on\n"
-	case p.mode == sslVerifyFull && p.pooler:
-		return prefix + "database identity verified (channel binding not available through the Supabase pooler)\n"
+	case p.mode == sslVerifyFull && p.pooler != "":
+		return prefix + "database identity verified (channel binding not available through " + p.pooler + ")\n"
 	case p.mode == sslVerifyFull && p.changed:
 		return prefix + "database identity verified (the server offers no channel binding)\n"
 	case p.mode == sslVerifyFull:

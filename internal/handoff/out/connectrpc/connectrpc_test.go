@@ -71,15 +71,15 @@ func refused(t *testing.T, code connect.Code, r *connectv1.Refusal) error {
 func TestCollectAddressSendsTheSignedCallAndReadsTheAnswer(t *testing.T) {
 	s := &setupService{collect: func() (*connectv1.CollectAddressResponse, error) {
 		return &connectv1.CollectAddressResponse{
-			Address: &connectv1.Target{Host: "db.example.com", Port: 6543, Database: "app", SupabaseRef: "ref"},
-			Phase:   connecthandoff.HoldSetUp, TrustRoot: "root",
+			Address: &connectv1.Target{Host: "db.example.com", Port: 6543, Database: "app", Tenant: "ref"},
+			Phase:   connecthandoff.HoldSetUp, TrustRoot: "root", RelayGrant: "grant",
 		}, nil
 	}}
 	got, err := serve(t, s).CollectAddress(context.Background(), connecthandoff.CollectRequest{SetupID: "id", EnginePublicKey: "key", Time: "at", Signature: "sig"})
 	require.NoError(t, err)
 	require.Equal(t, connecthandoff.Collected{
-		Address: setupcode.Address{Host: "db.example.com", Port: 6543, Database: "app", SupabaseRef: "ref"},
-		Phase:   connecthandoff.HoldSetUp, TrustRoot: "root",
+		Address: setupcode.Address{Host: "db.example.com", Port: 6543, Database: "app", Tenant: "ref"},
+		Phase:   connecthandoff.HoldSetUp, TrustRoot: "root", RelayGrant: "grant",
 	}, got)
 	require.True(t, got.SetUp())
 	require.Equal(t, "id", s.collected.GetSetupId())
@@ -100,7 +100,7 @@ func TestReportReachSendsTheSignedReport(t *testing.T) {
 	s := &setupService{}
 	err := serve(t, s).ReportReach(context.Background(), connecthandoff.ReachReport{
 		SetupID: "id", EnginePublicKey: "key", Time: "at", Signature: "sig",
-		Address: setupcode.Address{Host: "db.example.com", Port: 5432, Database: "app", SupabaseRef: "ref"},
+		Address: setupcode.Address{Host: "db.example.com", Port: 5432, Database: "app", Tenant: "ref"},
 		Result:  "UNREACHABLE", Reason: "BECAUSE",
 	})
 	require.NoError(t, err)
@@ -108,7 +108,7 @@ func TestReportReachSendsTheSignedReport(t *testing.T) {
 	require.Equal(t, []string{"id", "key", "at", "sig", "UNREACHABLE", "BECAUSE"},
 		[]string{r.GetSetupId(), r.GetEnginePublicKey(), r.GetTime(), r.GetSignature(), r.GetResult(), r.GetReason()})
 	require.Equal(t, []any{"db.example.com", int32(5432), "app", "ref"},
-		[]any{r.GetAddress().GetHost(), r.GetAddress().GetPort(), r.GetAddress().GetDatabase(), r.GetAddress().GetSupabaseRef()})
+		[]any{r.GetAddress().GetHost(), r.GetAddress().GetPort(), r.GetAddress().GetDatabase(), r.GetAddress().GetTenant()})
 }
 
 // Both calls map the service's refusals to the engine's own errors, with the

@@ -5,6 +5,9 @@ package handoff
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -13,7 +16,9 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -195,6 +200,158 @@ func TestARefusedPendingLoginIsNotAnError(t *testing.T) {
 	require.NoError(t, err)
 	require.False(t, recorded)
 	require.False(t, has)
+}
+
+// On the database relay path a .pending credential the database refused
+// is sent once: later reads answer from that refusal with no login, until
+// the file holds another credential. Off the relay path it is tried each
+// time, as before.
+// pendingDSN is a .pending credential for the finisher's role and
+// database with password.
+func pendingDSN(password string) []byte {
+	u := url.URL{Scheme: "postgres", User: url.UserPassword("bt_agent_bot", password), Host: "db:5432", Path: "/app"}
+	return []byte(u.String() + "\n")
+}
+
+// memRefusals is a PendingRefusals in memory, with a fixed key.
+type memRefusals struct {
+	mu  sync.Mutex
+	key string
+}
+
+func (m *memRefusals) Sum(b []byte) (string, error) {
+	h := hmac.New(sha256.New, []byte("test key"))
+	h.Write(b)
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func (m *memRefusals) Refused() (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.key, nil
+}
+
+func (m *memRefusals) SetRefused(key string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.key = key
+	return nil
+}
+
+// A refused .pending credential is kept in Refusals: a new Finisher (an
+// engine restart or an agent rebuild) sends it no more, two concurrent
+// checks send it once, and a .pending file that is gone clears it.
+func TestARefusedPendingCredentialSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	id := uuid.Must(uuid.NewV7())
+	store := &memRefusals{}
+	var mu sync.Mutex
+	logins := 0
+	refusing := func(context.Context, string) (AgentLogin, error) {
+		mu.Lock()
+		logins++
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		return nil, fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: "28P01", Message: "password authentication failed"})
+	}
+	f, _, _ := fileFinisher(t, id)
+	f.RelayPath, f.Refusals, f.Connect = true, store, refusing
+	pending := f.CredFile + config.PendingSuffix
+	require.NoError(t, config.WriteFile(pending, pendingDSN("new")))
+
+	var wg sync.WaitGroup
+	errs, has := make([]error, 2), make([]bool, 2)
+	for i := range 2 {
+		wg.Go(func() { _, has[i], errs[i] = f.PendingRecorded(context.Background(), id) })
+	}
+	wg.Wait()
+	for i := range 2 {
+		require.NoError(t, errs[i])
+		require.False(t, has[i])
+	}
+	require.Equal(t, 1, logins, "two concurrent checks send one login")
+	require.NotEmpty(t, store.key)
+	require.NotContains(t, store.key, "new", "a keyed hash, never the password")
+
+	restarted := &Finisher{
+		ConfigPath: f.ConfigPath, Agent: f.Agent, CredFile: f.CredFile, Files: f.Files, Login: f.Login, Parse: f.Parse,
+		Password: f.Password, Reset: f.Reset, Connect: refusing, Errors: f.Errors, Log: f.Log, RelayPath: true, Refusals: store,
+	}
+	_, _, err := restarted.PendingRecorded(context.Background(), id)
+	require.NoError(t, err)
+	require.Equal(t, 1, logins, "after a restart the refused credential is not sent again")
+
+	require.NoError(t, os.Remove(pending))
+	_, _, err = restarted.PendingRecorded(context.Background(), id)
+	require.NoError(t, err)
+	require.Empty(t, store.key, "no .pending file: the refusal is gone")
+}
+
+// An old and a new Finisher of the same agent (a rebuild) share the run's
+// PendingCheck: checking at the same time, they send one login. A pooler's
+// unknown-user answer is kept for the run, never in Refusals.
+func TestAPendingCheckIsSharedAndAPoolerAnswerIsNotKept(t *testing.T) {
+	t.Parallel()
+	id := uuid.Must(uuid.NewV7())
+	store, check := &memRefusals{}, NewPendingCheck()
+	var mu sync.Mutex
+	logins := 0
+	tenant := func(context.Context, string) (AgentLogin, error) {
+		mu.Lock()
+		logins++
+		mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		return nil, fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: "XX000", Message: "Tenant or user not found"})
+	}
+	old, _, _ := fileFinisher(t, id)
+	old.RelayPath, old.Refusals, old.Check, old.Connect = true, store, check, tenant
+	require.NoError(t, config.WriteFile(old.CredFile+config.PendingSuffix, pendingDSN("new")))
+	rebuilt := &Finisher{
+		ConfigPath: old.ConfigPath, Agent: old.Agent, CredFile: old.CredFile, Files: old.Files, Login: old.Login, Parse: old.Parse,
+		Password: old.Password, Reset: old.Reset, Connect: tenant, Errors: old.Errors, Log: old.Log, RelayPath: true, Refusals: store, Check: check,
+	}
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i, f := range []*Finisher{old, rebuilt} {
+		wg.Go(func() { _, _, errs[i] = f.PendingRecorded(context.Background(), id) })
+	}
+	wg.Wait()
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	require.Equal(t, 1, logins, "one login for both Finishers")
+	require.Empty(t, store.key, "a pooler's unknown-user answer is not kept across restarts")
+}
+
+func TestARefusedPendingCredentialIsSentOnceThroughTheRelay(t *testing.T) {
+	t.Parallel()
+	id := uuid.Must(uuid.NewV7())
+	for _, relay := range []bool{true, false} {
+		f, _, _ := fileFinisher(t, id)
+		f.RelayPath = relay
+		require.Equal(t, relay, f.OwnFirst())
+		pending := f.CredFile + config.PendingSuffix
+		require.NoError(t, config.WriteFile(pending, pendingDSN("new")))
+		logins := 0
+		f.Connect = func(context.Context, string) (AgentLogin, error) {
+			logins++
+			return nil, fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: "28P01", Message: "password authentication failed"})
+		}
+		for range 3 {
+			recorded, has, err := f.PendingRecorded(context.Background(), id)
+			require.NoError(t, err)
+			require.False(t, recorded)
+			require.False(t, has)
+		}
+		if !relay {
+			require.Equal(t, 3, logins, "off the relay path every read logs in")
+			continue
+		}
+		require.Equal(t, 1, logins, "one wrong password per .pending credential")
+		require.NoError(t, config.WriteFile(pending, pendingDSN("newer")))
+		_, _, err := f.PendingRecorded(context.Background(), id)
+		require.NoError(t, err)
+		require.Equal(t, 2, logins, "another credential is tried")
+	}
 }
 
 // Supabase's pooler not knowing the role (XX000 "Tenant or user not

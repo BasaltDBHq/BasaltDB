@@ -83,11 +83,15 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 	if !env.asRoot {
 		cache = handoff.NewFileCache(handofffiles.ProbeCacheFile{Dir: env.stateDir})
 	}
+	// The agent's own reach probe through its relay, over its own grant.
+	prober := env.handoff.Prober
+	prober.Relay = env.relayReach(a.Name)
 	pending, err := handoff.New(handoff.Options{
-		Agent: a.Name, Setup: *a.Setup, Collector: collector, Prober: env.handoff.Prober,
+		Agent: a.Name, Setup: *a.Setup, Collector: collector, Prober: prober,
 		Files:   handofffiles.SetupFiles{ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Pins: trustPins{}},
 		Changed: reload, Log: log.With("component", "connect"), Now: env.handoff.now(), Cache: cache,
-		Path: pathChooser(env.handoff),
+		Path: pathChooser(env.handoff), Grants: env.grants.Agent(a.Name),
+		Providers: env.handoff.Prober.Providers,
 	})
 	if err != nil {
 		return agentRuntime{}, fmt.Errorf("agent %s: %w", a.Name, err)
@@ -115,7 +119,7 @@ func newRepin(env agentEnv, a config.Agent, cc *pgx.ConnConfig, log *slog.Logger
 	if a.Setup == nil || !a.Setup.CollectsCertificate() || env.asRoot || env.keys == nil {
 		return nil
 	}
-	t := setupcode.ConnTarget(cc.Host, int(cc.Port), cc.Database, cc.User)
+	t := setupcode.ConnTarget(env.handoff.Prober.Providers, cc.Host, int(cc.Port), cc.Database, cc.User)
 	r, err := handoff.NewRepin(handoff.RepinOptions{
 		Setup: *a.Setup, Credential: setupcode.Address(t),
 		Collector: handoff.NewClient(connectrpc.New(env.handoff.HTTP, env.handoff.serviceURL()), env.keys, env.handoff.now()),

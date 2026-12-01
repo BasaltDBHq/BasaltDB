@@ -39,7 +39,7 @@ func TestWireHandoffFillsTheNetwork(t *testing.T) {
 func TestAgentFinisherReadsTheServerMessage(t *testing.T) {
 	t.Parallel()
 	f := agentFinisher("/etc/basalt/engine.json", "bot", "/etc/basalt/bot.url", nil,
-		handoff.LoginTarget{}, noPassword{}, func() {}, slog.New(slog.DiscardHandler))
+		handoff.LoginTarget{}, noPassword{}, func() {}, nil, nil, slog.New(slog.DiscardHandler))
 	require.NotNil(t, f.Errors)
 	noTenant := fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: setup.SQLStateInternal, Message: setup.SupavisorNoTenant})
 	require.True(t, setup.LoginRefused(f.Errors, noTenant))
@@ -48,3 +48,17 @@ func TestAgentFinisherReadsTheServerMessage(t *testing.T) {
 type noPassword struct{}
 
 func (noPassword) Set(string) {}
+
+// The connect probe always has a probe guard, and a guard the caller made
+// (one per process, kept across reloads) is the one it keeps.
+func TestWireHandoffKeepsTheProbeGuard(t *testing.T) {
+	t.Parallel()
+	require.NotNil(t, wireHandoff(handoffOptions{}).Prober.Guard)
+	guard := handoff.NewProbeGuard()
+	o := handoffOptions{}
+	o.Prober.Guard = guard
+	for range 2 { // a reload wires the same options again
+		o = wireHandoff(o)
+		require.Same(t, guard, o.Prober.Guard)
+	}
+}

@@ -5,8 +5,7 @@
 // files of its roots, each pinned by the SHA-256 of its bytes, and
 // optionally where the provider publishes each file (source).
 //
-// The built-in profiles (Supabase and Amazon RDS) are embedded from the
-// profiles directory; the engine adds the operator's own from trust.d next
+// The built-in profiles are embedded from the profiles directory; the engine adds the operator's own from trust.d next
 // to its config. A matching profile's roots are added to the system's
 // authorities for its hosts only, and only for connections that verify the
 // host name (sslmode=verify-full). Each profile has its own pool, so one
@@ -89,6 +88,9 @@ type Spec struct {
 	// Disabled, on an operator profile, turns off the built-in profile of
 	// the same name.
 	Disabled bool `json:"disabled,omitempty"`
+	// Provider, on a built-in profile only, is the provider as a person
+	// names it ("Amazon RDS"): the confirm step shows it (ProviderName).
+	Provider string `json:"provider,omitempty"`
 }
 
 // RootSpec is one roots file of a profile: its name next to the profile and
@@ -176,6 +178,9 @@ func Parse(raw []byte, origin Origin, read func(name string) ([]byte, error), ro
 	if err := checkVerify(s); err != nil {
 		return nil, err
 	}
+	if err := checkProvider(s, origin); err != nil {
+		return nil, err
+	}
 	files, err := readRoots(s, read, exactOnly(s.Match))
 	if err != nil {
 		return nil, err
@@ -230,6 +235,28 @@ func checkMatches(entries []string, origin Origin) ([]string, error) {
 		out = append(out, m)
 	}
 	return out, nil
+}
+
+// maxProviderLen is the longest provider name a built-in profile gives.
+const maxProviderLen = 63
+
+// checkProvider allows a provider name on a built-in profile only, so that
+// an operator's file cannot make the confirm step name a provider: letters,
+// digits and spaces, up to maxProviderLen.
+func checkProvider(s Spec, origin Origin) error {
+	if s.Provider == "" {
+		return nil
+	}
+	if origin != BuiltIn {
+		return errors.New("provider is set by the built-in profiles only: remove the provider key from this file")
+	}
+	if len(s.Provider) > maxProviderLen || strings.TrimSpace(s.Provider) != s.Provider ||
+		strings.ContainsFunc(s.Provider, func(r rune) bool {
+			return r != ' ' && (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9')
+		}) {
+		return fmt.Errorf("provider %q is not a provider name (letters, digits and spaces, up to %d)", s.Provider, maxProviderLen)
+	}
+	return nil
 }
 
 func checkVerify(s Spec) error {
@@ -457,7 +484,7 @@ func NormalizeHost(host string) string {
 
 // matchLen is how long the entry of p that matches host is, 0 for none: an
 // exact entry matches the host itself, a suffix entry a host below it on a
-// label boundary (x.supabase.co, not evilsupabase.co or supabase.co).
+// label boundary (x.example.com, not evilexample.com or example.com).
 func (p *Profile) matchLen(host string, exact bool) int {
 	best := 0
 	for _, m := range p.Match {
@@ -510,10 +537,6 @@ func DERSHA256(c *x509.Certificate) string {
 	sum := sha256.Sum256(c.Raw)
 	return hex.EncodeToString(sum[:])
 }
-
-// providerNames are the providers of the built-in profiles as a person names
-// them.
-var providerNames = map[string]string{"aws-rds": "Amazon RDS", "supabase": "Supabase"}
 
 // ProviderName is the provider a built-in profile is for, as the confirm
 // step names it ("Amazon RDS"); another profile's own name.

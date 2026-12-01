@@ -128,6 +128,10 @@ func ReachOf(err error) (Reach, bool) {
 // every login it makes sends a random one (CONTRACT.md, The engine and a
 // connect-only code, The probe, with a wrong password).
 type Prober struct {
+	// Providers answer for an address's tenant (setupcode.Providers): Resolve
+	// refuses a tenant none of it allows at the host. nil knows none;
+	// internal/app gives the engine's.
+	Providers setupcode.Providers
 	// Resolver resolves the host once; internal/app gives
 	// sysdns.Resolver. It is required to resolve.
 	Resolver Resolver
@@ -143,7 +147,7 @@ type Prober struct {
 	ReadChain func(ctx context.Context, dial pgtls.Dial, ip netip.Addr, host string, port int) ([]*x509.Certificate, error)
 	// Roots, when set, replace every root the server's certificate is
 	// verified against; nil uses the system's, plus the roots of the trust
-	// profile that matches the host (Supabase, Amazon RDS, the operator's).
+	// profile that matches the host (a built-in one or the operator's).
 	Roots *x509.CertPool
 	// PinRoots are the system's and the public roots Approve's pin check
 	// reads; it is required to approve. internal/app gives certroots.Store.
@@ -163,6 +167,13 @@ type Prober struct {
 	// SQLState() string method), as the Postgres driver's does. It is
 	// required to probe a login; internal/app gives the Postgres adapter's.
 	Login func(ctx context.Context, dsn string, set *trustprofile.Set, ip string, dial func(ctx context.Context, network, addr string) (net.Conn, error), roots *x509.CertPool) error
+	// Guard keeps the probes of one address from sending wrong passwords
+	// back to back; nil never limits. internal/app gives the engine's own.
+	Guard *ProbeGuard
+	// Relay is the reach probe through the agent's database relay
+	// (ProbeRelay); nil probes nothing through it. internal/app gives
+	// each connect-only agent its own, over that agent's grant.
+	Relay RelayReach
 	// Now is the clock certificates are checked at; nil is time.Now.
 	Now func() time.Time
 	// Errors reads the server's message of a refused login (Supabase's
@@ -286,7 +297,7 @@ func (p Prober) Probe(ctx context.Context, a setupcode.Address, user string) (Pr
 // that resolves to nothing is NO_ROUTE. It returns the address to connect
 // to.
 func (p Prober) Resolve(ctx context.Context, a setupcode.Address) (netip.Addr, error) {
-	if err := a.Check(); err != nil {
+	if err := a.Check(p.Providers); err != nil {
 		return netip.Addr{}, err
 	}
 	if p.Resolver == nil {
@@ -305,18 +316,41 @@ func (p Prober) Resolve(ctx context.Context, a setupcode.Address) (netip.Addr, e
 	return ip, nil
 }
 
-// ProbeAt tries logins as user with a random password to ip, which Resolve
+// ProbeAt tries a login as user with a random password to ip, which Resolve
 // returned for a, the host name kept for TLS, with sslmode=verify-full:
-// first with channel_binding=require, then without. With a pin (Approve),
-// the certificate is verified against it as if it were written already. A
-// login refused for its password proves the server is reachable and its
-// certificate verifies; otherwise a *ReachError says why none did.
+// first with channel_binding=require, then, only when that login never got
+// as far as the server's check of a password, without. With a pin
+// (Approve), the certificate is verified against it as if it were written
+// already. A login refused for its password proves the server is reachable
+// and its certificate verifies; otherwise a *ReachError says why none did.
+//
+// A probe sends at most one wrong password to the server: some hosts ban an
+// address after two in a row (Supabase, for 30 minutes). A probe whose
+// first login the server refused is done, and with a Guard a second probe
+// of the same host and project within probeQuiet answers with the first one's
+// result and sends none.
 func (p Prober) ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr, user string, pin Pin) (Probed, error) {
+	key := a.Endpoint()
+	if probed, ok := p.Guard.recent(key, p.now()); ok {
+		return probed, nil
+	}
 	var last error
 	for _, binding := range []bool{true, false} {
 		err := p.login(ctx, a, ip, user, binding, pin)
 		if setup.LoginProves(p.Errors, sslVerifyFull, binding, err) {
-			return Probed{IP: ip, ChannelBinding: binding}, nil
+			probed := Probed{IP: ip, ChannelBinding: binding}
+			p.Guard.remember(key, p.now(), probed)
+			return probed, nil
+		}
+		if setup.LoginRefused(p.Errors, err) {
+			// The server checked a password and refused the login for
+			// another reason than the password (a role it does not know, a
+			// pg_hba rule): it was reached over a verified certificate,
+			// and a second login would be a second refusal in its log.
+			// Channel binding is not shown to work.
+			probed := Probed{IP: ip}
+			p.Guard.remember(key, p.now(), probed)
+			return probed, nil
 		}
 		last = err
 		if unreachable(err) {
@@ -324,6 +358,71 @@ func (p Prober) ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr,
 		}
 	}
 	return Probed{}, &ReachError{Reason: reasonOf(last)}
+}
+
+// RelayReach checks host and port through the agent's database relay
+// with the TLS handshake and the certificate check alone: no startup
+// message, no user, no password (CONTRACT.md, Database relay, Probing and
+// the first login). It reports whether the connection uses channel
+// binding, which the relay path decides from the host's built-in trust
+// profile. A host the relay path does not carry is
+// setupcode.ErrAddressInvalid, and a relay that could not reach the
+// database a *RelayDatabaseError.
+type RelayReach func(ctx context.Context, host string, port int) (channelBinding bool, err error)
+
+// RelayDatabaseError is a relay that answered but could not reach the
+// database (close code DATABASE_UNREACHABLE, problem
+// RELAY_DATABASE_UNREACHABLE): the database is down, or its host banned the
+// relay's shared address after wrong passwords.
+type RelayDatabaseError struct {
+	// Address is the database address the relay dialed (ip:port), ""
+	// when the relay named none.
+	Address string
+}
+
+func (e *RelayDatabaseError) Error() string {
+	return "the database relay could not reach the database"
+}
+
+// RelayUnavailableError is a probe through the relay that ended on the
+// relay's side, before the database's certificate was seen: the relay does
+// not answer, limits the account (RATE_LIMITED), refuses the grant, or
+// closed for another reason. It says nothing of the database, so the setup
+// keeps waiting and probes again later.
+type RelayUnavailableError struct{ Err error }
+
+func (e *RelayUnavailableError) Error() string {
+	return "the database relay did not carry the probe: " + e.Err.Error()
+}
+
+func (e *RelayUnavailableError) Unwrap() error { return e.Err }
+
+// ProbeRelay checks a's shape and probes it through the agent's database
+// relay (Relay): a TLS handshake whose certificate verifies for a's host,
+// and no login, so nothing it does can count as a wrong password. The host
+// is not resolved on this machine and no pin is used: the relay path
+// trusts the built-in profile alone. A certificate that does not verify,
+// or a plain-text answer, is a *ReachError (TLS_NOT_VERIFIED); a relay
+// that could not reach the database a *RelayDatabaseError; anything else
+// failed on the relay's side, a *RelayUnavailableError.
+func (p Prober) ProbeRelay(ctx context.Context, a setupcode.Address) (Probed, error) {
+	if err := a.Check(p.Providers); err != nil {
+		return Probed{}, err
+	}
+	if p.Relay == nil {
+		return Probed{}, errors.New("handoff: the prober has no relay probe")
+	}
+	binding, err := p.Relay(ctx, a.Host, a.Port)
+	var rd *RelayDatabaseError
+	switch {
+	case err == nil:
+		return Probed{ChannelBinding: binding}, nil
+	case errors.Is(err, setupcode.ErrAddressInvalid), errors.As(err, &rd):
+		return Probed{}, err
+	case errors.Is(err, pgtls.ErrNoTLS), reasonOf(err) == ReasonTLSNotVerified:
+		return Probed{}, &ReachError{Reason: ReasonTLSNotVerified}
+	}
+	return Probed{}, &RelayUnavailableError{Err: err}
 }
 
 // reasonOf is why a probe login that proved nothing failed: TIMEOUT for no

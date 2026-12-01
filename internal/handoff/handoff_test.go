@@ -54,8 +54,9 @@ type fakeCollector struct {
 	err     error
 	calls   int
 	reports []report
-	// trustRoot is the certificate authority the hold carries.
-	trustRoot string
+	// trustRoot is the certificate authority the hold carries, relayGrant
+	// the database relay grant.
+	trustRoot, relayGrant string
 }
 
 type report struct {
@@ -74,7 +75,7 @@ func (c *fakeCollector) Collect(_ context.Context, id, fp string) (Collected, er
 	if phase == "" {
 		phase = HoldSetUp
 	}
-	return Collected{Address: c.addr, Phase: phase, TrustRoot: c.trustRoot}, c.err
+	return Collected{Address: c.addr, Phase: phase, TrustRoot: c.trustRoot, RelayGrant: c.relayGrant}, c.err
 }
 
 func (c *fakeCollector) Report(_ context.Context, id, fp string, a setupcode.Address, r Reach) error {
@@ -93,6 +94,8 @@ type fakeProber struct {
 	ip     netip.Addr
 	users  []string
 	probes int
+	// relayProbes counts the probes through the relay.
+	relayProbes int
 	// approved records every Approve; pin and approveErr are its answer.
 	approved   []string
 	pin        Pin
@@ -107,7 +110,7 @@ func (p *fakeProber) Approve(_ context.Context, _ setupcode.Address, _ netip.Add
 }
 
 func (p *fakeProber) Resolve(_ context.Context, a setupcode.Address) (netip.Addr, error) {
-	if err := a.Check(); err != nil {
+	if err := a.Check(testProviders); err != nil {
 		return netip.Addr{}, err
 	}
 	if errors.Is(p.err, setupcode.ErrAddressInvalid) {
@@ -127,6 +130,19 @@ func (p *fakeProber) ProbeAt(_ context.Context, _ setupcode.Address, ip netip.Ad
 		return Probed{}, p.err
 	}
 	return Probed{IP: ip, ChannelBinding: true}, nil
+}
+
+// ProbeRelay answers as ProbeAt does, and counts in relayProbes: it never
+// resolves and never sends a login.
+func (p *fakeProber) ProbeRelay(_ context.Context, a setupcode.Address) (Probed, error) {
+	if err := a.Check(testProviders); err != nil {
+		return Probed{}, err
+	}
+	p.relayProbes++
+	if p.err != nil {
+		return Probed{}, p.err
+	}
+	return Probed{ChannelBinding: true}, nil
 }
 
 // fakeFiles keeps the agent's files in memory and records each use, so a
@@ -239,7 +255,7 @@ func newHarness(t *testing.T) harness {
 	}
 	p, err := New(Options{
 		Agent: "lead_bot", Setup: s, Collector: h.col, Prober: h.prober, Files: h.files,
-		Changed: func() { h.changed <- struct{}{} }, Log: slog.New(slog.DiscardHandler), Now: h.clock.Now,
+		Changed: func() { h.changed <- struct{}{} }, Log: slog.New(slog.DiscardHandler), Now: h.clock.Now, Providers: testProviders,
 	})
 	require.NoError(t, err)
 	h.p = p
@@ -641,7 +657,7 @@ func TestSetUpReusesAPassedPreviewProbe(t *testing.T) {
 	h.prober.ip = netip.MustParseAddr("8.8.4.4")
 	h.p.Step(ctx)
 	require.Equal(t, PhaseConfirm, h.p.State().Phase)
-	require.Equal(t, 2, h.prober.probes, "another IP: probed again")
+	require.Equal(t, 1, h.prober.probes, "another IP of the same host: the passed probe stands in")
 
 	h = preview(t)
 	h.col.addr = setupcode.Address{Host: "other.example.com", Port: 5432, Database: "app"}
@@ -741,7 +757,7 @@ func TestProbeCacheAcrossProcesses(t *testing.T) {
 		h := newHarness(t)
 		p, err := New(Options{
 			Agent: "lead_bot", Setup: fixtureSetup(), Collector: h.col, Prober: h.prober, Files: h.files,
-			Changed: func() {}, Log: slog.New(slog.DiscardHandler), Now: h.clock.Now, Cache: cache, NoSetUpProbe: noSetUp,
+			Changed: func() {}, Log: slog.New(slog.DiscardHandler), Now: h.clock.Now, Cache: cache, NoSetUpProbe: noSetUp, Providers: testProviders,
 		})
 		require.NoError(t, err)
 		h.p = p
@@ -790,7 +806,7 @@ func probeAt(t *testing.T, a setupcode.Address, certHost string) error {
 func TestProbeTrustsSupabaseRootOnSupabaseHosts(t *testing.T) {
 	t.Parallel()
 	for _, host := range []string{"db.abcdefghijklmnopqrst.supabase.co", "aws-0-eu-central-1.pooler.supabase.com"} {
-		a := setupcode.Address{Host: host, Port: 5432, Database: "postgres", SupabaseRef: "abcdefghijklmnopqrst"}
+		a := setupcode.Address{Host: host, Port: 5432, Database: "postgres", Tenant: "abcdefghijklmnopqrst"}
 		require.NoError(t, probeAt(t, a, host), host)
 	}
 	notVerified := func(a setupcode.Address, certHost string) {
@@ -809,12 +825,12 @@ func TestProbeTrustsSupabaseRootOnSupabaseHosts(t *testing.T) {
 func TestSavedConnStringVerifiesSupabaseHost(t *testing.T) {
 	t.Parallel()
 	host := "db.abcdefghijklmnopqrst.supabase.co"
-	a := setupcode.Address{Host: host, Port: 5432, Database: "postgres", SupabaseRef: "abcdefghijklmnopqrst"}
+	a := setupcode.Address{Host: host, Port: 5432, Database: "postgres", Tenant: "abcdefghijklmnopqrst"}
 	login := func(certHost string) error {
 		ca, cert := trustprofiletest.Chain(t, certHost)
 		ctx, cancel := context.WithTimeout(context.Background(), probeTimeout)
 		defer cancel()
-		return pgdial.Login(ctx, ConnString(a, setupcode.LoginUser(a, fixtureRole), "pw", true),
+		return pgdial.Login(ctx, ConnString(a, setupcode.LoginUser(testProviders, a, fixtureRole), "pw", true),
 			trustprofiletest.Set(t, map[string][]*x509.Certificate{"supabase": {ca}}), "127.0.0.1", trustprofiletest.Serve(t, cert), nil)
 	}
 	var pg *pgconn.PgError
@@ -823,7 +839,7 @@ func TestSavedConnStringVerifiesSupabaseHost(t *testing.T) {
 	require.Equal(t, ReasonTLSNotVerified, reasonOf(login("db.otherprojectref000000.supabase.co")))
 
 	// In production the engine opens it with Supabase's real root.
-	pool, err := pgdial.PoolConfig(ConnString(a, fixtureRole, "pw", false))
+	pool, err := pgdial.PoolConfig(ConnString(a, fixtureRole, "pw", false), nil)
 	require.NoError(t, err)
 	cc := pool.ConnConfig.Copy()
 	require.NoError(t, pool.BeforeConnect(context.Background(), cc))

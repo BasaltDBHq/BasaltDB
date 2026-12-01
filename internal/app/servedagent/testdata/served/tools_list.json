@@ -578,8 +578,8 @@
                 "minimum": 1,
                 "type": "integer"
               },
-              "supabaseRef": {
-                "pattern": "^[a-z0-9]{20}$",
+              "tenant": {
+                "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
                 "type": "string"
               }
             },

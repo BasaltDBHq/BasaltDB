@@ -10,6 +10,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
 	"github.com/basaltdbhq/basaltdb/internal/engine/in/enginecli"
+	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/lib/logredact"
 	"github.com/basaltdbhq/basaltdb/internal/platform/cli"
 	"github.com/basaltdbhq/basaltdb/internal/setup"
@@ -64,8 +65,12 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 	// certificate fix, a reinstall) calls run again and builds a new setup
 	// service, and basalt init's wait must still see what the old one marked.
 	marks := setup.NewMarks()
+	// Likewise the probe guard: a reload must not forget the wrong password
+	// the last probe sent.
+	guard := handoff.NewProbeGuard()
 	run := func(ctx context.Context, r engine.Restart) error {
 		o := restartOptions{Restart: r, Removal: &selfRemoval{}, SetupMarks: marks}
+		o.Handoff.Prober.Guard = guard
 		o.StartedBy = *startedBy
 		o.PagesListener, handed = handed, nil
 		err := runWith(ctx, cfg, engine.EnginePath(*configPath), log, o)

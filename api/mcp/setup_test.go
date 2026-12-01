@@ -264,7 +264,7 @@ func uuidV7Time(id string) time.Time {
 // order the compact JSON of a code is written in.
 var setupKeyOrder = map[string][]string{
 	"":          {"format", "setupId", "kind", "prefix", "target", "guard", "build", "agent", "expiresAt", "engine", "trustPin"},
-	"target":    {"host", "port", "database", "supabaseRef"},
+	"target":    {"host", "port", "database", "tenant"},
 	"guard":     {"from", "to"},
 	"agent":     {"name", "write", "read", "allTables", "verifier", "statementTimeoutMs"},
 	"allTables": {"schemas"},

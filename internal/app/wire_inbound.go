@@ -41,6 +41,6 @@ var _ setup.LocalBackend = setupbackend.Backend{}
 
 // newLocalSetup builds the setup page's jobs on the engine's adapters.
 func newLocalSetup(o setup.LocalOptions) (*setup.LocalService, error) {
-	o.Backend = setupbackend.Backend{}
+	o.Backend, o.Providers = setupbackend.Backend{}, setupbackend.Providers()
 	return setup.NewLocal(o)
 }

@@ -5,7 +5,7 @@
   "description": "The claims of a database relay grant: a JWT in compact JWS form whose header is {\"alg\":\"ES256\",\"typ\":\"basalt-db-relay-grant.v1+jwt\"} (CONTRACT.md, Database relay, The grant). Signed ES256 by the connect service; the relay checks the signature with alg pinned to ES256, the typ exactly and aud equal to its own host. The engine only reads the claims to compare them with the address it collected. Closed: an unknown claim is refused. It holds no database name, user, password or email.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["aud", "sub", "jti", "iat", "exp", "accountId", "protocol", "host", "port", "limits"],
+  "required": ["aud", "sub", "jti", "iat", "exp", "accountId", "agent", "protocol", "host", "port", "limits"],
   "properties": {
     "aud": {
       "type": "string",
@@ -31,6 +31,13 @@
       "pattern": "^[A-Za-z0-9_-]+$",
       "description": "An opaque account id. Not an email address."
     },
+    "agent": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 50,
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "The name of the agent whose database access the grant is for (the engine's agent-name rules, CONTRACT.md, Agents). The relay counts open connections per engine and agent. A renewed grant keeps it; the engine refuses a grant stored for another agent."
+    },
     "protocol": {
       "type": "string",
       "enum": ["POSTGRES"],
@@ -54,7 +61,7 @@
       "additionalProperties": false,
       "required": ["openConnections", "dailyBytes"],
       "properties": {
-        "openConnections": { "type": "integer", "minimum": 1, "description": "Open connections at once (3 on the free plan). The engine's pool size on the relay path." },
+        "openConnections": { "type": "integer", "minimum": 2, "description": "Open connections at once (3 on the free plan; at least 2). On the relay path the engine's pool is one below it and its single connections share the last." },
         "dailyBytes": { "type": "integer", "minimum": 1, "description": "Bytes in both directions per UTC day for the account (1 GB on the free plan)." }
       }
     }

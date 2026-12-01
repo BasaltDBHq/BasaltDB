@@ -45,7 +45,7 @@ func TestRequirePasskeyOnlyReads(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
 	var e *setup.SetuprunRefusalError
-	c := setup.NewContract(setupstore.New())
+	c := setup.NewContract(setupstore.New(), nil)
 	fresh := pgquerier.Neutralize(readsOnly{lookup: &pgconn.PgError{Code: "42P01"}})
 	has := pgquerier.Neutralize(readsOnly{})
 	require.True(t, errors.As(setup.ContractRequirePasskey(c, ctx, fresh), &e))

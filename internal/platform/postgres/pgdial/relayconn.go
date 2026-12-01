@@ -52,10 +52,13 @@ const relayBacklog = 8
 // the connection sits idle in the pool; it stops reading only while pgx
 // has relayBacklog chunks it has not read.
 type relayConn struct {
-	ws     *websocket.Conn
-	host   string
-	ctx    context.Context
-	cancel context.CancelFunc
+	ws   *websocket.Conn
+	host string
+	// observe, when set, is told of a close code the relay sends after
+	// READY: a relay that could not reach the database closes then.
+	observe func(error)
+	ctx     context.Context
+	cancel  context.CancelFunc
 
 	// in carries the chunks the socket brought; it is closed, after err is
 	// set, when the socket ends.
@@ -74,18 +77,22 @@ type relayConn struct {
 	closeOnce sync.Once
 }
 
-func newRelayConn(ws *websocket.Conn, host string) *relayConn {
+func newRelayConn(ws *websocket.Conn, host string, observe func(error)) *relayConn {
 	// The socket outlives the dial's context: it is the pool's connection
 	// until Close.
 	ctx, cancel := context.WithCancel(context.Background())
 	ws.SetReadLimit(-1)
-	c := &relayConn{ws: ws, host: host, ctx: ctx, cancel: cancel, in: make(chan []byte, relayBacklog), readWake: make(chan struct{})}
+	c := &relayConn{ws: ws, host: host, observe: observe, ctx: ctx, cancel: cancel, in: make(chan []byte, relayBacklog), readWake: make(chan struct{})}
 	go c.pump()
 	return c
 }
 
 func (c *relayConn) pump() {
 	c.err = c.readAll()
+	var closed *RelayClosedError
+	if c.observe != nil && errors.As(c.err, &closed) && closed.Name() != "" {
+		c.observe(c.err)
+	}
 	close(c.in)
 }
 

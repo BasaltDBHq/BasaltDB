@@ -25,14 +25,18 @@ func (p *Password) Set(password string) { p.v.Store(&password) }
 func (p *Password) get() string { return *p.v.Load() }
 
 // NewSwitchablePool is NewPool whose connections log in with the password
-// it returns, which the caller may replace.
-func NewSwitchablePool(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, *Password, error) {
-	cfg, err := pgdial.PoolConfig(url)
+// it returns, which the caller may replace. relay is the agent's own
+// database relay (pgdial.PoolConfig), nil for a direct pool.
+func NewSwitchablePool(ctx context.Context, url string, maxConns int32, relay pgdial.RelaySource) (*pgxpool.Pool, *Password, error) {
+	cfg, err := pgdial.PoolConfig(url, relay)
 	if err != nil {
 		// The parse error can echo the URL, which holds the password.
 		return nil, nil, errors.New("the agent's credential is not a valid Postgres URL")
 	}
 	cfg.MaxConns = maxConns
+	// On the relay path the pool is the grant's open-connection limit and
+	// retires connections before the relay does; a direct pool keeps maxConns.
+	pgdial.ApplyRelayPool(ctx, cfg, relay)
 	cfg.ConnConfig.MaxProtocolMessageBodyLen = maxMessageBytes
 	cfg.ConnConfig.RuntimeParams["application_name"] = "basalt-engine"
 	pw := &Password{}

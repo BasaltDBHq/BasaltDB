@@ -258,7 +258,7 @@ func catalogCases() map[string]catalogCase {
 		stepcatalogtest.CaseKey("UNAVAILABLE", "SETUP_PENDING", ""): {"query", queryArgs0, plain(&guidance.SetupError{Code: testSetupCode, Fingerprint: testFingerprint})},
 		stepcatalogtest.CaseKey("UNAVAILABLE", "SETUP_EXPIRED", ""): {"query", queryArgs0, plain(&guidance.SetupError{Code: testSetupCode, Fingerprint: testFingerprint, Expired: true})},
 		stepcatalogtest.CaseKey("UNAVAILABLE", "DATABASE_NOT_CONFIRMED", ""): {"query", queryArgs0, plain(&guidance.DatabaseNotConfirmedError{
-			SetupID: caseSetupID, Database: caseDatabase,
+			SetupID: caseSetupID, Database: caseDatabase, Name: caseDatabaseName,
 		})},
 
 		stepcatalogtest.CaseKey("INTERNAL", "", ""): {"query", queryArgs0, plain(errors.New("boom"))},

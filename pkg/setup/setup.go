@@ -34,6 +34,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/setupstore"
+	"github.com/basaltdbhq/basaltdb/internal/platform/provider/supabase"
 	setuprun "github.com/basaltdbhq/basaltdb/internal/setup"
 )
 
@@ -90,9 +91,9 @@ type Target struct {
 	Host     string
 	Port     int
 	Database string
-	// SupabaseRef is the Supabase project's ref when the agent's connection
-	// names one, else "".
-	SupabaseRef string
+	// Tenant picks the database when the host is a provider's shared
+	// server (the Supabase project's ref, for one), else "".
+	Tenant string
 }
 
 // Description is what a setup code asks for.
@@ -152,8 +153,13 @@ type Description struct {
 // is the second composition root, for a program that calls it directly.
 var store = setupstore.New()
 
+// providers read and name a target's tenant (setupcode.Providers): the
+// providers this package knows, built here as internal/app builds the
+// engine's.
+var providers = setupcode.Providers{supabase.Provider{}}
+
 // contract is the setup service's contract use case on store.
-var contract = setuprun.NewContract(store)
+var contract = setuprun.NewContract(store, providers)
 
 // Describe decodes the code and applies the checks that need no database,
 // in the contract's order: the codec
@@ -289,10 +295,10 @@ type ExcludedTable struct {
 }
 
 // ConnDatabase is the database a connection names, as a setup's target:
-// the Supabase project ref when the host or user names one.
+// the tenant when the host or user names one.
 func ConnDatabase(cfg *pgx.ConnConfig) Target {
-	t := setupcode.ConnTarget(cfg.Host, int(cfg.Port), cfg.Database, cfg.User)
-	return Target{Host: t.Host, Port: t.Port, Database: t.Database, SupabaseRef: t.SupabaseRef}
+	t := setupcode.ConnTarget(providers, cfg.Host, int(cfg.Port), cfg.Database, cfg.User)
+	return Target{Host: t.Host, Port: t.Port, Database: t.Database, Tenant: t.Tenant}
 }
 
 // NothingToDo is an UPGRADE code whose guard the database already has.

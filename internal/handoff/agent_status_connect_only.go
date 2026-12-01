@@ -74,23 +74,24 @@ func connectOnlySteps(b *guidance.Steps, code, fingerprint string, budget int) (
 	return guidance.ConnectOnlyMessage(lead+" If you already approved it, open the same link and approve once more.", url, fingerprint)
 }
 
-// ConfirmDatabaseSteps: the agent asks the person whether db is their
-// database, ends its turn, and calls confirm_database with their answer.
-// The engine fills in setupId and database, never answer.
-func ConfirmDatabaseSteps(b *guidance.Steps, setupID string, db setupcode.Address) string {
-	b.AskPerson("Ask the person exactly: The setup points me at " + db.Name() + ". Is that your database?")
+// ConfirmDatabaseSteps: the agent asks the person whether db, named name
+// (setupcode.Address.Name), is their database, ends its turn, and calls
+// confirm_database with their answer. The engine fills in setupId and
+// database, never answer.
+func ConfirmDatabaseSteps(b *guidance.Steps, setupID string, db setupcode.Address, name string) string {
+	b.AskPerson("Ask the person exactly: The setup points me at " + name + ". Is that your database?")
 	b.EndTurn("End your turn: the person answers next.")
 	b.CallTool(guidance.ToolConfirmDatabase, map[string]any{argSetupID: setupID, argDatabase: databaseArg(db)},
 		"Call this with answer set to the person's own yes (YES) or no (NO) about that database. Never answer for them.")
-	return "The setup points the agent at " + db.Name() + ". The agent asks you in the chat whether that is your database, and uses it only after you say yes. " +
+	return "The setup points the agent at " + name + ". The agent asks you in the chat whether that is your database, and uses it only after you say yes. " +
 		"If it is not the one you pasted on the connect page, say no."
 }
 
 // databaseArg is db as confirm_database takes it.
 func databaseArg(db setupcode.Address) map[string]any {
 	out := map[string]any{"host": db.Host, "port": db.Port, "database": db.Database}
-	if db.SupabaseRef != "" {
-		out["supabaseRef"] = db.SupabaseRef
+	if db.Tenant != "" {
+		out["tenant"] = db.Tenant
 	}
 	return out
 }
@@ -144,10 +145,10 @@ func engineAsRootSteps(b *guidance.Steps) string {
 
 // unreachableFromBotSteps: the bot's machine cannot reach the collected
 // database; the person runs the same link with a string it can reach.
-func unreachableFromBotSteps(b *guidance.Steps, code string, budget int, db setupcode.Address) string {
+func unreachableFromBotSteps(b *guidance.Steps, code string, budget int, db setupcode.Address, name string) string {
 	url := guidance.ConnectLink(code, budget)
 	fix := "allow the agent's machine in your database's firewall, or run the same link again with a connection string the agent's machine can reach"
-	if db.SupabaseRef != "" {
+	if db.Tenant != "" {
 		fix = "open the same link again and paste your Supabase project's pooler connection string (Connect, Session pooler) instead"
 	}
 	text := "Open the same link again and approve once more with a connection string the agent's machine can reach, or open the database's firewall to it."
@@ -159,13 +160,13 @@ func unreachableFromBotSteps(b *guidance.Steps, code string, budget int, db setu
 	b.EndTurn("End your turn: the person acts next.")
 	b.CallTool(guidance.ToolStatus, map[string]any{}, "When the person says it is done, check that the agent is ready.")
 	// The link is in the step; the message names the fix only.
-	return "The setup ran, but the agent's machine cannot reach " + db.Name() + ". To fix it, " + fix + ", then tell the agent."
+	return "The setup ran, but the agent's machine cannot reach " + name + ". To fix it, " + fix + ", then tell the agent."
 }
 
 // trustRootMismatchSteps: the collected database presents another
 // certificate authority to the bot's machine than the one the person
 // trusted on the connect page; nothing was pinned.
-func trustRootMismatchSteps(b *guidance.Steps, code string, budget int, db setupcode.Address) string {
+func trustRootMismatchSteps(b *guidance.Steps, code string, budget int, name string) string {
 	url := guidance.ConnectLink(code, budget)
 	text := "Open the same link again: the page reads the database's certificate again. Check it against your provider's console before you trust it."
 	if url == "" {
@@ -175,7 +176,7 @@ func trustRootMismatchSteps(b *guidance.Steps, code string, budget int, db setup
 	}
 	b.EndTurn("End your turn: the person acts next.")
 	b.CallTool(guidance.ToolStatus, map[string]any{}, "When the person says it is done, check that the agent is ready.")
-	return "The setup ran, but " + db.Name() + " shows the agent's machine another certificate authority than the one you trusted on the connect page, so the agent trusts nothing and does not sign in. " +
+	return "The setup ran, but " + name + " shows the agent's machine another certificate authority than the one you trusted on the connect page, so the agent trusts nothing and does not sign in. " +
 		"Open the same link again and check the certificate against your provider's console. If it changes again, something between the agent's machine and your database may be in the way."
 }
 
@@ -230,8 +231,8 @@ func ConnectOnlyProblems(st State, ps *guidance.Problems, now time.Time) guidanc
 	case st.Phase == PhaseConfirm && st.Database != nil:
 		db := *st.Database
 		out.State, out.Fingerprint, out.Database = setupConfirmDatabase, "", &db
-		ps.Add(problemConfirmDatabase, "the setup reached "+db.Name()+"; the person confirms it is their database before the agent uses it",
-			func(b *guidance.Steps) string { return ConfirmDatabaseSteps(b, s.SetupID, db) })
+		ps.Add(problemConfirmDatabase, "the setup reached "+st.DatabaseName+"; the person confirms it is their database before the agent uses it",
+			func(b *guidance.Steps) string { return ConfirmDatabaseSteps(b, s.SetupID, db, st.DatabaseName) })
 	case st.Phase != PhaseWaiting:
 		// Confirmed, or engine.json changed: the engine builds the agent
 		// anew on what engine.json says now.
@@ -241,13 +242,20 @@ func ConnectOnlyProblems(st State, ps *guidance.Problems, now time.Time) guidanc
 		ps.Add(ProblemAddressInvalid, "the database address the connect page handed over was refused",
 			func(b *guidance.Steps) string { return addressInvalidSteps(b, ps.Cmds) })
 	case st.Problem == ProblemTrustRootMismatch && st.Database != nil:
-		db := *st.Database
-		ps.Add(ProblemTrustRootMismatch, db.Name()+" presents another certificate authority to this machine than the one the person trusted on the connect page; nothing was pinned",
-			func(b *guidance.Steps) string { return trustRootMismatchSteps(b, s.Code, ps.ConnectBudget, db) })
+		ps.Add(ProblemTrustRootMismatch, st.DatabaseName+" presents another certificate authority to this machine than the one the person trusted on the connect page; nothing was pinned",
+			func(b *guidance.Steps) string {
+				return trustRootMismatchSteps(b, s.Code, ps.ConnectBudget, st.DatabaseName)
+			})
+	case st.Problem == ProblemRelayDatabaseUnreachable:
+		dialed := st.RelayDialed
+		ps.Add(ProblemRelayDatabaseUnreachable, RelayDatabaseMessage(dialed),
+			func(b *guidance.Steps) string { return RelayDatabaseSteps(b, dialed) })
 	case st.Problem == ProblemUnreachable && st.Database != nil:
 		db := *st.Database
-		ps.Add(problemUnreachableFromBot, "this machine cannot reach "+db.Name(),
-			func(b *guidance.Steps) string { return unreachableFromBotSteps(b, s.Code, ps.ConnectBudget, db) })
+		ps.Add(problemUnreachableFromBot, "this machine cannot reach "+st.DatabaseName,
+			func(b *guidance.Steps) string {
+				return unreachableFromBotSteps(b, s.Code, ps.ConnectBudget, db, st.DatabaseName)
+			})
 	default:
 		v.AddProblem(ps)
 		switch st.Problem {

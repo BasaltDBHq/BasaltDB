@@ -23,6 +23,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/piistore"
+	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	coretrust "github.com/basaltdbhq/basaltdb/internal/core/trustprofile"
 	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
 )
@@ -174,6 +175,9 @@ type LocalOptions struct {
 	// LocalBackend is the database, the connection and the trust files the
 	// setup works on. Required.
 	Backend LocalBackend
+	// Providers read and name a database's tenant (setupcode.Providers);
+	// nil knows none.
+	Providers setupcode.Providers
 	// ConfigPath is the engine.json the run writes; its folder is the
 	// engine's own.
 	ConfigPath string

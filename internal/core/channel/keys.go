@@ -57,13 +57,13 @@ func ConnectCollectBody(setupID, fingerprint, at string) []byte {
 
 // ConnectReachBody is what follows the basalt-connect-reach.1 line: the
 // collect body's lines, then the address in its canonical form (host,
-// port, database, Supabase ref; the caller lowercases the host and the
-// ref), the result and the reason, one per line, with nothing after the
-// reason. An absent ref and the reason of a REACHABLE report are empty
+// port, database, tenant; the caller lowercases the host and the
+// tenant), the result and the reason, one per line, with nothing after the
+// reason. An absent tenant and the reason of a REACHABLE report are empty
 // lines.
-func ConnectReachBody(setupID, fingerprint, at, host string, port int, database, ref, result, reason string) []byte {
+func ConnectReachBody(setupID, fingerprint, at, host string, port int, database, tenant, result, reason string) []byte {
 	return []byte(string(ConnectCollectBody(setupID, fingerprint, at)) + "\n" + host + "\n" + strconv.Itoa(port) + "\n" +
-		database + "\n" + ref + "\n" + result + "\n" + reason)
+		database + "\n" + tenant + "\n" + result + "\n" + reason)
 }
 
 // ConnectRemovedBody is what follows the basalt-connect-removed.1 line:
@@ -75,10 +75,10 @@ func ConnectRemovedBody(setupID, fingerprint, at, result, reason string) []byte 
 }
 
 // DBRelayAuthBody is what follows the basalt-db-relay-auth.1 line: the
-// challenge as the relay sent it (base64url), the grant's grantId and the
+// challenge as the relay sent it (base64url), the grant's jti and the
 // relay host the engine dialed, one per line, with nothing after the host.
-func DBRelayAuthBody(challenge, grantID, relayHost string) []byte {
-	return []byte(challenge + "\n" + grantID + "\n" + relayHost)
+func DBRelayAuthBody(challenge, jti, relayHost string) []byte {
+	return []byte(challenge + "\n" + jti + "\n" + relayHost)
 }
 
 func (c SigningContext) valid() bool {

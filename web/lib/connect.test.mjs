@@ -196,7 +196,7 @@ function summary(kind) {
     read: ["public.notes"],
     expiresAt: "2026-11-21T10:00:00Z",
     fingerprint: "3f9a 21c0 7d44 e1b2 90ac",
-    lines: ["This creates the agent familite-bot (role basalt_agent_familite_bot)."],
+    lines: ["This creates the database access familite-bot (role basalt_agent_familite_bot)."],
   };
 }
 

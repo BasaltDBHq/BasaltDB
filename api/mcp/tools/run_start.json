@@ -19,7 +19,7 @@
       "taskId": {
         "type": "string",
         "format": "uuid",
-        "description": "A task shared with other agents. A new task is created when absent."
+        "description": "A task shared with other database accesses. A new task is created when absent."
       }
     }
   },

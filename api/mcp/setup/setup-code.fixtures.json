@@ -194,7 +194,7 @@
       },
       "binaryGuardVersion": 16,
       "summary": [
-        "This creates the agent lead_bot (role basalt_agent_lead_bot).",
+        "This creates the database access lead_bot (role basalt_agent_lead_bot).",
         "Setup fingerprint: 95eb e81c 6208 20aa bf4f.",
         "Prefix basalt, statement timeout 30000 ms, at most 8 connections."
       ]
@@ -229,7 +229,7 @@
       },
       "binaryGuardVersion": 16,
       "summary": [
-        "This replaces the password of the existing agent lead_bot (role basalt_agent_lead_bot): only whoever made this code can then log in as basalt_agent_lead_bot.",
+        "This replaces the password of the existing database access lead_bot (role basalt_agent_lead_bot): only whoever made this code can then log in as basalt_agent_lead_bot.",
         "Run it only if lead_bot itself gave you this code.",
         "Setup fingerprint: e44a 4cc5 e8b9 6dab f702."
       ]
@@ -248,7 +248,7 @@
       },
       "binaryGuardVersion": 16,
       "summary": [
-        "This changes the tables of the existing agent lead_bot (role basalt_agent_lead_bot); its password stays.",
+        "This changes the tables of the existing database access lead_bot (role basalt_agent_lead_bot); its password stays.",
         "Setup fingerprint: 682a 4dc0 0fce ea6d 79d6."
       ]
     },
@@ -316,7 +316,7 @@
       },
       "binaryGuardVersion": 16,
       "summary": [
-        "This creates the agent lead_bot (role basalt_agent_lead_bot)."
+        "This creates the database access lead_bot (role basalt_agent_lead_bot)."
       ]
     },
     {
@@ -400,7 +400,7 @@
       },
       "binaryGuardVersion": 16,
       "summary": [
-        "This upgrades BasaltDB's guard from version 14 to 16; no agent changes.",
+        "This upgrades BasaltDB's guard from version 14 to 16; no database access changes.",
         "Setup fingerprint: 90bd 2b7e 3cf4 485f eff9."
       ]
     },
@@ -415,7 +415,7 @@
       },
       "binaryGuardVersion": 16,
       "summary": [
-        "This creates the agent lead_bot (role basalt_agent_lead_bot).",
+        "This creates the database access lead_bot (role basalt_agent_lead_bot).",
         "Setup fingerprint: e43a 5b24 9219 c6a5 9eae.",
         "Prefix basalt, statement timeout 30000 ms, at most 8 connections."
       ]

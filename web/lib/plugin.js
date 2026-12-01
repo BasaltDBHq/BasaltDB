@@ -68,7 +68,7 @@ export const SENTENCES = Object.freeze({
   noNetwork: "It says it needs no network. That is not enforced on the computer BasaltDB runs on.",
   egressLimit: "It says it connects only to <hosts>. That is not enforced on the computer BasaltDB runs on.",
   nameCue: "It also sees values from your database that appear in that text.",
-  usedFor: "Used for: <agents>.",
+  usedFor: "Used for database access: <agents>.",
   askedBy: "Asked by <agent>.",
   fingerprint: "Plugin fingerprint: <fingerprint>",
   portalSameUser: "BasaltDB runs on the agent's own computer, as the same user as the agent. Your approval decides whether BasaltDB runs this plugin. It cannot stop the agent from reading what BasaltDB can.",

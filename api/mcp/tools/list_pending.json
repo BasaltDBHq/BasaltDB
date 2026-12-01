@@ -254,7 +254,7 @@
                 },
                 "widened": {
                   "type": "boolean",
-                  "description": "True when the person included other agents' changes: then no scope, scopeId, revertUrl or links, and the headline names no scope."
+                  "description": "True when the person included other database accesses' changes: then no scope, scopeId, revertUrl or links, and the headline names no scope."
                 },
                 "createdAt": {
                   "type": "string",

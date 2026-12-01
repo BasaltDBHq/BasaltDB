@@ -686,7 +686,7 @@ const (
 	sentNoNetwork       = "It says it needs no network. That is not enforced on the computer BasaltDB runs on."
 	sentEgressLimit     = "It says it connects only to <hosts>. That is not enforced on the computer BasaltDB runs on."
 	sentNameCue         = "It also sees values from your database that appear in that text."
-	sentUsedFor         = "Used for: <agents>."
+	sentUsedFor         = "Used for database access: <agents>."
 	sentAskedBy         = "Asked by <agent>."
 	sentFingerprint     = "Plugin fingerprint: <fingerprint>"
 	// sentPortalSameUser is the portal page's one sentence not derived

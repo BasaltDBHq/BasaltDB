@@ -77,7 +77,7 @@
       },
       "widened": {
         "type": "boolean",
-        "description": "True when the person included other agents' changes on the signing page. Then there is no scope, scopeId, revertUrl or links, and plan is absent on every line that names a change you did not make: apply the batches by line number. Absent or false otherwise."
+        "description": "True when the person included other database accesses' changes on the signing page. Then there is no scope, scopeId, revertUrl or links, and plan is absent on every line that names a change you did not make: apply the batches by line number. Absent or false otherwise."
       },
       "lines": {
         "type": "integer",

@@ -167,7 +167,7 @@ func TestCheckThenRunInstalls(t *testing.T) {
 	require.Equal(t, int64(2), q.Rows)
 	require.Equal(t, "public.payroll hides its rows with row-level security. Let bot see all 2 rows of this table?", q.Text)
 	require.Equal(t, []string{"crm_app.accounts"}, checked.Questions.OutsidePublic)
-	require.Contains(t, checked.Summary[0], "This creates the agent bot")
+	require.Contains(t, checked.Summary[0], "This creates the database access bot")
 	require.Zero(t, installedVersion(t, d), "Check changes nothing")
 
 	person, give := personPasskey(t)
@@ -554,7 +554,7 @@ func TestRunUpgrade(t *testing.T) {
 	}
 	checked, err := setup.Check(ctx, d.Admin, request(upgrade()))
 	require.NoError(t, err)
-	require.Contains(t, checked.Summary, fmt.Sprintf("This upgrades BasaltDB's guard from version %d to %d; no agent changes.", latest-1, latest))
+	require.Contains(t, checked.Summary, fmt.Sprintf("This upgrades BasaltDB's guard from version %d to %d; no database access changes.", latest-1, latest))
 	res, err := setup.Run(ctx, d.Admin, request(upgrade()), setup.RunInput{})
 	require.NoError(t, err)
 	require.True(t, res.Ran)

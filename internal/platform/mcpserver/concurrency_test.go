@@ -296,6 +296,8 @@ func TestACancelledCallCancelsTheToolContext(t *testing.T) {
 			wroteAfter.Store(true) // the write would go ahead here
 			return map[string]string{"applied": "yes"}, nil
 		}
+	}}, mcpserver.Tool{Name: "quick", Call: func(context.Context, json.RawMessage) (any, error) {
+		return map[string]string{"quick": "yes"}, nil
 	}})
 	l := serveLive(t, s, admitAll{})
 	l.send(t, callLine(7, "held"))
@@ -305,10 +307,15 @@ func TestACancelledCallCancelsTheToolContext(t *testing.T) {
 	require.True(t, cancelled.Load())
 	require.False(t, wroteAfter.Load(), "nothing is written after the cancel")
 
-	l.send(t, `{"jsonrpc":"2.0","id":8,"method":"ping"}`)
-	for {
+	// The ping is the plan's check; the call after it shows the SDK
+	// session itself goes on, whoever answers the ping.
+	l.send(t, `{"jsonrpc":"2.0","id":8,"method":"ping"}`, callLine(9, "quick"))
+	got := map[float64]bool{}
+	for !got[8] || !got[9] {
 		r := l.next(t)
-		if r.ID == float64(7) {
+		id, ok := r.ID.(float64)
+		require.True(t, ok, "%v", r.ID)
+		if id == 7 {
 			// The SDK may still answer a cancelled call; it must not be a
 			// success.
 			if r.Error == nil {
@@ -318,8 +325,12 @@ func TestACancelledCallCancelsTheToolContext(t *testing.T) {
 			}
 			continue
 		}
-		require.Equal(t, float64(8), r.ID)
-		require.Nil(t, r.Error, "the connection still serves")
-		break
+		require.Nil(t, r.Error, "the connection still serves: %v", r.Error)
+		if id == 9 {
+			text, isError := toolText(t, resultMap(t, r))
+			require.False(t, isError)
+			require.JSONEq(t, `{"quick":"yes"}`, text)
+		}
+		got[id] = true
 	}
 }

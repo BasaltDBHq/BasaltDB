@@ -120,6 +120,7 @@ type RelayGrants struct {
 	file     GrantFile
 	renewer  GrantRenewer
 	engineID string
+	agent    string
 	now      func() time.Time
 	log      *slog.Logger
 
@@ -150,18 +151,21 @@ type RelayGrantOptions struct {
 	File     GrantFile
 	Renewer  GrantRenewer
 	EngineID string
-	Now      func() time.Time
-	Log      *slog.Logger
+	// Agent is the agent this store belongs to: a grant for another agent is
+	// refused.
+	Agent string
+	Now   func() time.Time
+	Log   *slog.Logger
 }
 
 // NewRelayGrants reads the stored grant. A file that does not hold a grant
 // for this engine is ignored and logged, never used: the engine then
 // connects directly.
 func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
-	if o.File == nil || o.EngineID == "" || o.Now == nil || o.Log == nil {
+	if o.File == nil || o.EngineID == "" || o.Agent == "" || o.Now == nil || o.Log == nil {
 		panic("handoff: relay grants need a file, the engine id, a clock and a logger")
 	}
-	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, now: o.Now, log: o.Log}
+	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: o.Now, log: o.Log}
 	token, err := o.File.Load()
 	switch {
 	case err != nil:
@@ -169,8 +173,8 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 	case token == "":
 	default:
 		gr, err := relaygrant.Parse(token)
-		if err != nil || gr.EngineID != o.EngineID {
-			g.log.Warn("the stored database relay grant is not one for this engine; the relay is not used")
+		if err != nil || gr.EngineID != o.EngineID || gr.Agent != o.Agent {
+			g.log.Warn("the stored database relay grant is not one for this engine and agent; the relay is not used")
 			break
 		}
 		g.token, g.grant = token, gr
@@ -183,7 +187,7 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 // nothing is stored). It replaces any grant stored before.
 func (g *RelayGrants) Adopt(token string, a setupcode.Address) error {
 	gr, err := relaygrant.Parse(token)
-	if err != nil || gr.EngineID != g.engineID || !gr.Matches(a.Host, a.Port) {
+	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Matches(a.Host, a.Port) {
 		return ErrGrantNotOurs
 	}
 	g.stepMu.Lock()
@@ -295,7 +299,7 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 // grant for the same engine, host and port.
 func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 	gr, err := relaygrant.Parse(next)
-	if err != nil || gr.EngineID != g.engineID || !gr.Matches(old.Host, old.Port) {
+	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Matches(old.Host, old.Port) {
 		return ErrGrantNotOurs
 	}
 	if err := g.file.Save(next); err != nil {

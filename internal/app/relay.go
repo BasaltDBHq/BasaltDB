@@ -31,7 +31,7 @@ func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, as
 	}
 	return handoff.NewRelayGrantSet(agents, func(agent string) *handoff.RelayGrants {
 		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
-			File: handofffiles.GrantFile{Dir: stateDir, Agent: agent}, EngineID: engineID,
+			File: handofffiles.GrantFile{Dir: stateDir, Agent: agent}, EngineID: engineID, Agent: agent,
 			Now: time.Now, Log: log.With("component", "db-relay", "agent", agent),
 		})
 	})

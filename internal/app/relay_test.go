@@ -32,7 +32,7 @@ func TestAgentRelayUsesOnlyTheAgentsOwnGrant(t *testing.T) {
 	env := agentEnv{keys: keys, cfg: config.Config{}}
 	env.grants = handoff.NewRelayGrantSet([]string{"bot", "other_bot"}, func(agent string) *handoff.RelayGrants {
 		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
-			File: handofffiles.GrantFile{Dir: dir, Agent: agent}, EngineID: keys.EngineID(), Now: time.Now, Log: slog.New(slog.DiscardHandler),
+			File: handofffiles.GrantFile{Dir: dir, Agent: agent}, EngineID: keys.EngineID(), Agent: agent, Now: time.Now, Log: slog.New(slog.DiscardHandler),
 		})
 	})
 	addr := setupcode.Address{Host: relayCaseHost, Port: relayCasePort}
@@ -47,7 +47,11 @@ func TestAgentRelayUsesOnlyTheAgentsOwnGrant(t *testing.T) {
 	require.NotNil(t, r.Observe)
 	require.Nil(t, env.agentRelay("other_bot")(ctx), "the other agent on the same host and port goes direct")
 
-	second := relaygranttest.Token(t, relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort))
+	// A grant for the first agent is not adopted for the other.
+	require.ErrorIs(t, env.grants.Agent("other_bot").Adopt(first, addr), handoff.ErrGrantNotOurs)
+	c := relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort)
+	c.Agent = "other_bot"
+	second := relaygranttest.Token(t, c)
 	require.NoError(t, env.grants.Agent("other_bot").Adopt(second, addr))
 	require.Equal(t, second, env.agentRelay("other_bot")(ctx).Token)
 	require.NoError(t, env.grants.Agent("other_bot").DropFor(addr))

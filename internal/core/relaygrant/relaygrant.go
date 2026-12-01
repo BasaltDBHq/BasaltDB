@@ -19,6 +19,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
@@ -74,6 +75,7 @@ type claims struct {
 	Iat       *int64  `json:"iat"`
 	Exp       *int64  `json:"exp"`
 	AccountID string  `json:"accountId"`
+	Agent     string  `json:"agent"`
 	Protocol  string  `json:"protocol"`
 	Host      string  `json:"host"`
 	Port      int     `json:"port"`
@@ -88,7 +90,10 @@ type Grant struct {
 	// EngineID is the sub claim.
 	EngineID string
 	// GrantID is the jti claim.
-	GrantID   string
+	GrantID string
+	// Agent is the agent claim: the agent whose database access the grant is
+	// for (the relay counts open connections per engine and agent).
+	Agent     string
 	Protocol  string
 	Host      string
 	Port      int
@@ -136,6 +141,8 @@ func (c claims) grant() (Grant, error) {
 		return Grant{}, errors.New("sub is not an engine id")
 	case !accountIDPattern.MatchString(c.AccountID):
 		return Grant{}, errors.New("accountId is missing or malformed")
+	case !guardmodel.ValidAgentName(c.Agent):
+		return Grant{}, errors.New("agent is missing or not an agent name")
 	case !slices.Contains(protocols, c.Protocol):
 		return Grant{}, errors.New("protocol is not one the contract names")
 	case !hostPattern.MatchString(c.Host):
@@ -151,7 +158,7 @@ func (c claims) grant() (Grant, error) {
 		return Grant{}, errors.New("jti is not a UUID")
 	}
 	return Grant{
-		RelayHost: c.Aud, EngineID: c.Sub, GrantID: c.Jti, Protocol: c.Protocol, Host: c.Host, Port: c.Port,
+		RelayHost: c.Aud, EngineID: c.Sub, GrantID: c.Jti, Agent: c.Agent, Protocol: c.Protocol, Host: c.Host, Port: c.Port,
 		IssuedAt: time.Unix(*c.Iat, 0).UTC(), ExpiresAt: time.Unix(*c.Exp, 0).UTC(), Limits: *c.Limits,
 	}, nil
 }

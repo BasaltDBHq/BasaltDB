@@ -39,7 +39,7 @@ func relayStatusOf(operatedBy string, renewer handoff.GrantRenewer, seen *handof
 		file := handofffiles.GrantFile{Dir: t.TempDir(), Agent: "bot"}
 		require.NoError(t, file.Save(relaygranttest.Token(t, c)))
 		g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
-			File: file, Renewer: renewer, EngineID: testEngineID, Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
+			File: file, Renewer: renewer, EngineID: testEngineID, Agent: "bot", Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
 		})
 		g.Step(context.Background())
 		if seen != nil {

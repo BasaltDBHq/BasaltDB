@@ -62,6 +62,8 @@ func TestParseRefusesWhatTheSchemaRefuses(t *testing.T) {
 		"no host":                     edit(func(c *relaygranttest.Claims) { c.Host = "" }),
 		"port 0":                      edit(func(c *relaygranttest.Claims) { c.Port = 0 }),
 		"port 65536":                  edit(func(c *relaygranttest.Claims) { c.Port = 65536 }),
+		"no agent":                    edit(func(c *relaygranttest.Claims) { c.Agent = "" }),
+		"an agent that is not a name": edit(func(c *relaygranttest.Claims) { c.Agent = "Bad Agent" }),
 		"no account":                  edit(func(c *relaygranttest.Claims) { c.AccountID = "" }),
 		"an email account":            edit(func(c *relaygranttest.Claims) { c.AccountID = "a@b.example" }),
 		"a bad jti":                   edit(func(c *relaygranttest.Claims) { c.Jti = "not-a-uuid" }),

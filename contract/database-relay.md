@@ -83,13 +83,13 @@ WebSocket close codes with the name as the close reason, sent by the relay. They
 | Code | Name | When | What the engine tells the person |
 |---|---|---|---|
 | 4100 | `GRANT_EXPIRED` | The grant ran out or was revoked, and renewal failed | Why renewal failed: revoked, the plan, the account deleted, or the connect service unreachable |
-| 4101 | `GRANT_INVALID` | A bad signature, another engine, a wrong host or port, a bad key header | An internal error; set up again |
+| 4101 | `GRANT_INVALID` | A bad signature, another engine, a wrong host or port, a bad key header, a missing or invalid `agent` claim, `openConnections` below 2 | An internal error; set up again |
 | 4102 | `CONNECTION_LIMIT` | Open connections at the grant's limit | Nothing: the pool is sized to the limit, so this means a bug |
 | 4103 | `BYTE_LIMIT` | The daily byte cap is reached | The cap and when it resets |
 | 4104 | `PROTOCOL` | A message out of place, or first bytes that are not what the grant's `protocol` starts with (for `POSTGRES`, an SSLRequest and a ClientHello for the granted host) | An internal error |
 | 4105 | `DATABASE_UNREACHABLE` | The relay's dial failed before TLS. The close reason carries the dialed address: `DATABASE_UNREACHABLE <ip>:<port>`, or `DATABASE_UNREACHABLE [<ipv6>]:<port>`; just `DATABASE_UNREACHABLE` when the host did not resolve | A possible ban after a wrong password, with the address the relay used and that a ban clears in 30 minutes; or the database is down |
 | 4106 | `RATE_LIMITED` | Too many attempts or failed dials in a minute | Wait and retry |
-| 4107 | `ADDRESS_REFUSED` | The granted host resolves into a refused range (was 4101) | The reach reason `ADDRESS_REFUSED` ([Connect](connect.md#where-the-runner-connects)), which the engine reports as the problem `ADDRESS_INVALID` |
+| 4107 | `ADDRESS_REFUSED` | The granted host resolves into a refused range | The reach reason `ADDRESS_REFUSED` ([Connect](connect.md#where-the-runner-connects)), which the engine reports as the problem `ADDRESS_INVALID` |
 
 The engine keeps the close reason, and reads it only for 4105, to name the address the relay dialed; a reason that is not `DATABASE_UNREACHABLE` and an address is ignored. In a reach report 4107 is the reason `ADDRESS_REFUSED` and 4105 is `NO_ROUTE`. The refused ranges are the engine's own ([Where the runner connects](connect.md#where-the-runner-connects)) and the relay's cloud ranges; the relay keeps its copy of the engine's list identical, and its tests compare the two.
 

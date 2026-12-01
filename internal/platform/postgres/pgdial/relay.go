@@ -401,7 +401,9 @@ func (e *RelayClosedError) Address() string {
 		return ""
 	}
 	ap, err := netip.ParseAddrPort(rest)
-	if err != nil {
+	// A zone is free text, port 0 is no port, and a non-global address is
+	// not one the relay dialed: none of it is shown.
+	if err != nil || ap.Addr().Zone() != "" || ap.Port() == 0 || !ap.Addr().IsGlobalUnicast() {
 		return ""
 	}
 	return ap.String()

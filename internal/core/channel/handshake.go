@@ -12,7 +12,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
-// prologueLine starts the prologue (CONTRACT.md, Vault channel, Handshake).
+// prologueLine starts the prologue (CONTRACT.md, Page relay channel, Handshake).
 const prologueLine = "basalt-vault-prologue.1\n"
 
 // prologue binds the version, the transport and the link's token (as its

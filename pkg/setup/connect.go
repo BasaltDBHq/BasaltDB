@@ -56,7 +56,7 @@ func PickAddress(ctx context.Context, r Resolver, host string) (netip.Addr, erro
 func AddressRefused(err error) bool { return errors.Is(err, setupcode.ErrAddressInvalid) }
 
 // The connect service's audience and the signing contexts of the engine's
-// requests to it (CONTRACT.md, Vault channel, Primitives and encodings).
+// requests to it (CONTRACT.md, Page relay channel, Primitives and encodings).
 // A signed text is its context line followed by its body.
 const (
 	ConnectAudience       = channel.ConnectAudience

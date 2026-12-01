@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://basaltvault.app/schemas/vault-handshake-payload.v1.json",
   "title": "Handshake message 2 payload",
-  "description": "The JSON the engine encrypts in handshake message 2 (WELCOME). Message 1's payload is empty. A payload that is not this exact shape is refused (HANDSHAKE_FAILED). See CONTRACT.md, Vault channel, Handshake.",
+  "description": "The JSON the engine encrypts in handshake message 2 (WELCOME). Message 1's payload is empty. A payload that is not this exact shape is refused (HANDSHAKE_FAILED). See CONTRACT.md, Page relay channel, Handshake.",
   "type": "object",
   "additionalProperties": false,
   "required": ["engineKey", "sig"],

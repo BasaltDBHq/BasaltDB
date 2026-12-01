@@ -40,7 +40,7 @@ type writeResult struct {
 	Returning  []map[string]any     `json:"returning,omitempty"`
 	Warnings   []toolresult.Warning `json:"warnings,omitempty"`
 	// PersonMessage, Receipt and NoReceipt: a held write's receipt
-	// (CONTRACT.md, Vault channel, Receipts).
+	// (CONTRACT.md, Page relay channel, Receipts).
 	PersonMessage string `json:"personMessage,omitempty"`
 	Receipt       string `json:"receipt,omitempty"`
 	NoReceipt     string `json:"noReceipt,omitempty"`

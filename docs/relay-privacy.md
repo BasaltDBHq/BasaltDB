@@ -1,8 +1,8 @@
 # What the relay keeps, and for how long
 
-The relay (the "Vault", `relay.basaltvault.app`) pairs an engine that has no inbound port with the portal page you approve on, and passes encrypted bytes between them. This page says what it can see, what it cannot, and what it stores. For the setup and the switch to turn it off, see [vault.md](vault.md).
+The relay (the page relay, `relay.basaltvault.app`) pairs an engine that has no inbound port with the portal page you approve on, and passes encrypted bytes between them. This page says what it can see, what it cannot, and what it stores. For the setup and the switch to turn it off, see [vault.md](vault.md).
 
-The relay service is closed source during the preview, so this page is a statement of how it is built and run, not something you can check in this repository. What the protocol lets it see is in the [Vault channel contract](../contract/vault-channel.md#what-the-vault-sees), which the engine and the page enforce. Nothing you rely on for safety depends on the relay being honest: it cannot sign, approve or read anything.
+The relay service is closed source during the preview, so this page is a statement of how it is built and run, not something you can check in this repository. What the protocol lets it see is in the [page relay channel contract](../contract/vault-channel.md#what-the-page-relay-sees), which the engine and the page enforce. Nothing you rely on for safety depends on the relay being honest: it cannot sign, approve or read anything.
 
 ## What it sees
 

@@ -7,7 +7,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 )
 
-// Size limits on the engine's socket (CONTRACT.md, Vault channel, Limits).
+// Size limits on the engine's socket (CONTRACT.md, Page relay channel, Limits).
 const (
 	// maxControl is the largest control (text) message, 4 KiB.
 	maxControl = 4 << 10

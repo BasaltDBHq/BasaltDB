@@ -17,7 +17,7 @@ import (
 )
 
 // SigningContext is the line every input the engine's signing key signs
-// starts with (CONTRACT.md, Vault channel, Primitives and encodings), so no
+// starts with (CONTRACT.md, Page relay channel, Primitives and encodings), so no
 // signature made for one purpose verifies as another. A new context is a
 // contract change.
 type SigningContext string
@@ -191,7 +191,7 @@ type Signer interface {
 	Sign(context SigningContext, body []byte) ([]byte, error)
 }
 
-// EngineKeys are the engine's two keys (CONTRACT.md, Vault channel, Engine
+// EngineKeys are the engine's two keys (CONTRACT.md, Page relay channel, Engine
 // keys): the ECDSA signing key, its identity, and the ECDH box key, kept for
 // Phase 1b so the key file keeps its shape. Neither key does the other's job.
 // An EngineKeys value never prints or logs a key.

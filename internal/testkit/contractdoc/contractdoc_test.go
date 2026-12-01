@@ -24,6 +24,8 @@ var (
 // Split a file that outgrows it and list the new file in the index.
 const maxSectionFile = 100 << 10
 
+var explicitAnchor = regexp.MustCompile(`^<a id="([a-z0-9-]+)"></a>$`)
+
 type doc struct {
 	headings []string        // "## " and "### " headings, in order
 	anchors  map[string]bool // the anchors GitHub gives the headings
@@ -40,6 +42,9 @@ func parse(t *testing.T, path string) doc {
 	for line := range strings.SplitSeq(string(raw), "\n") {
 		if strings.HasPrefix(line, "```") {
 			fence = !fence
+		}
+		if am := explicitAnchor.FindStringSubmatch(line); !fence && am != nil {
+			d.anchors[am[1]] = true // a kept anchor of a renamed heading
 		}
 		m := heading.FindStringSubmatch(line)
 		if fence || m == nil {

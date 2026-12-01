@@ -95,7 +95,7 @@
       "code": 4013,
       "name": "ENGINE_REVOKED",
       "sentBy": ["ENGINE"],
-      "when": "Not sent: the engine does not act on a revocation (CONTRACT.md, Vault channel, Engine revocation). Kept so a page that gets it shows the engine offline. Comes outside the session, so anyone on the path can send it.",
+      "when": "Not sent: the engine does not act on a revocation (CONTRACT.md, Page relay channel, Engine revocation). Kept so a page that gets it shows the engine offline. Comes outside the session, so anyone on the path can send it.",
       "pageShows": "ENGINE_OFFLINE"
     },
     {

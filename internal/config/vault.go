@@ -8,7 +8,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 )
 
-// Vault settings (CONTRACT.md, Vault channel, Configuration and status).
+// Vault settings (CONTRACT.md, Page relay channel, Configuration and status).
 const (
 	// VaultOn turns the engine's socket to the Vault on.
 	VaultOn = "ON"

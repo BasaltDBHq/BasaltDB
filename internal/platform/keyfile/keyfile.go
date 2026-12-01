@@ -1,5 +1,5 @@
 // Package keyfile keeps the engine's channel keys (channel.EngineKeys) in
-// <stateDir>/channel.json (CONTRACT.md, Vault channel, Engine keys). It
+// <stateDir>/channel.json (CONTRACT.md, Page relay channel, Engine keys). It
 // refuses a file, or a directory, someone else could have changed: the
 // content checks are channel.ParseKeyFile's.
 package keyfile
@@ -74,7 +74,7 @@ func keyFileErr(path string, err error) error {
 var keyRules = ownerfile.Rules{MaxBytes: keyFileMax}
 
 // LoadOrCreateKeys returns the engine's keys from path, creating the file
-// with fresh keys when it does not exist (CONTRACT.md, Vault channel, Engine
+// with fresh keys when it does not exist (CONTRACT.md, Page relay channel, Engine
 // keys: made on the engine's first start, whatever vault says), once
 // (ownerfile.ReadOrCreate): a temporary file in the same directory (mode
 // 0600, fsync) hard-linked to path, so the file appears whole or not at all,

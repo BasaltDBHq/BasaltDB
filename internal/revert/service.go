@@ -413,7 +413,7 @@ func (rc *Service) revertState(ctx context.Context, r action.Revert) (RequestedR
 		return out, nil
 	}
 	// A signed revert: its receipt, from the store's record, the line first
-	// (CONTRACT.md, Vault channel, Receipts).
+	// (CONTRACT.md, Page relay channel, Receipts).
 	receipt, err := rc.revertReceipt(r)
 	if err != nil {
 		return RequestedRevert{}, err

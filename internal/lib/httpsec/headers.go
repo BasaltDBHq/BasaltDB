@@ -28,7 +28,7 @@ func Headers() func(http.Handler) http.Handler {
 
 // PortalCSP is the policy the hosted portal serves its pages with
 // (web/_headers; a test fails on drift): the engine's own, plus connect-src
-// naming the Vault and nothing else (CONTRACT.md, Vault channel, The page's
+// naming the Vault and nothing else (CONTRACT.md, Page relay channel, The page's
 // socket), so a short link's page can open its session through
 // wss://relay.basaltvault.app. The portal pages never fetch their own
 // origin, so connect-src lists no 'self'. The engine's own pages keep

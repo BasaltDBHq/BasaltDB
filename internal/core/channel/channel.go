@@ -17,7 +17,7 @@ import (
 	"fmt"
 )
 
-// Wire constants of CONTRACT.md, Vault channel.
+// Wire constants of CONTRACT.md, Page relay channel.
 const (
 	// wireVersion is the only version byte.
 	wireVersion byte = 0x01
@@ -121,7 +121,7 @@ func (c CloseError) Error() string { return "vault channel: " + c.String() }
 // Transport is the socket a session runs over; it is part of the prologue.
 type Transport string
 
-// TransportRelay is the only transport (CONTRACT.md, Vault channel).
+// TransportRelay is the only transport (CONTRACT.md, Page relay channel).
 const TransportRelay Transport = "RELAY"
 
 func (t Transport) valid() bool { return t == TransportRelay }

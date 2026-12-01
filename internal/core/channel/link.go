@@ -8,7 +8,7 @@ import (
 	"log/slog"
 )
 
-// HKDF info strings for a link's token and psk (CONTRACT.md, Vault channel,
+// HKDF info strings for a link's token and psk (CONTRACT.md, Page relay channel,
 // Link secrets in a session).
 const (
 	infoLinkToken = "basalt-vault-link.1" //nolint:gosec // G101: an HKDF info label, not a credential

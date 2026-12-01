@@ -14,7 +14,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
-// Link sessions (CONTRACT.md, Vault channel, Handshake and Frames): a page
+// Link sessions (CONTRACT.md, Page relay channel, Handshake and Frames): a page
 // that holds a relay link's secret runs the handshake with the engine
 // through the Vault, then speaks the pages API in encrypted frames. The
 // engine answers each whole request with the same handlers as its local
@@ -79,7 +79,7 @@ type Response struct {
 }
 
 // Dispatcher answers a session's requests with the pages API: the same
-// handlers, checks, statuses and bodies as on loopback (CONTRACT.md, Vault
+// handlers, checks, statuses and bodies as on loopback (CONTRACT.md, Page relay
 // channel, Frames, Dispatch).
 type Dispatcher interface {
 	Dispatch(ctx context.Context, link SessionLink, req Request) Response
@@ -350,7 +350,7 @@ func (a *afterAnswer) run() {
 }
 
 // AfterAnswer runs f once the answer to the request ctx carries was sent in
-// its session, or the session ended (CONTRACT.md, Vault channel, Frames: a
+// its session, or the session ended (CONTRACT.md, Page relay channel, Frames: a
 // reject in the session revokes the revert's link, which ends the session,
 // and the page must get the reject's answer first). It reports false, and
 // keeps nothing, for a request that did not come through a session, such
@@ -371,7 +371,7 @@ type rotateKey struct{}
 type rotator func(channel.LinkToken)
 
 // RotateSession moves the session whose request ctx carries onto token, the
-// token of the link its item was rotated to (CONTRACT.md, Vault channel,
+// token of the link its item was rotated to (CONTRACT.md, Page relay channel,
 // Frames: a widen in the session rotates the revert's link, and the
 // session stays open under its keys). The session's later requests must
 // carry the new secret, and every other session of the old token is ended

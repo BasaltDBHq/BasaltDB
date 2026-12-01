@@ -14,7 +14,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/testkit/contractdoc"
 )
 
-// Close-code range of the Vault channel (CONTRACT.md, Vault channel, Close
+// Close-code range of the Vault channel (CONTRACT.md, Page relay channel, Close
 // codes): WebSocket's application-private range starts at 4000, and the
 // channel keeps to its first hundred.
 const (
@@ -35,7 +35,7 @@ type vaultCloseCode struct {
 // | 4000 | `PROTOCOL` | ...
 var vaultCloseRow = regexp.MustCompile("(?m)^\\| (40[0-9]{2}) \\| `([A-Z_]+)` \\|")
 
-// TestVaultSchemas checks the Vault channel schemas (CONTRACT.md, Vault
+// TestVaultSchemas checks the Vault channel schemas (CONTRACT.md, Page relay
 // channel) follow the wire rules.
 func TestVaultSchemas(t *testing.T) {
 	t.Parallel()

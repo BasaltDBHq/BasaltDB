@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://basaltvault.app/schemas/vault-frame-message.v1.json",
   "title": "Frame content",
-  "description": "The UTF-8 JSON inside one decrypted, unpadded frame of a link session: an HTTP-shaped request from the page, a response from the engine, or the next piece of a body too large for one frame. A message is acted on only once its frame with more: false has arrived. One request in flight per session. Content that is not one of these shapes closes the session with PROTOCOL. See CONTRACT.md, Vault channel, Frames.",
+  "description": "The UTF-8 JSON inside one decrypted, unpadded frame of a link session: an HTTP-shaped request from the page, a response from the engine, or the next piece of a body too large for one frame. A message is acted on only once its frame with more: false has arrived. One request in flight per session. Content that is not one of these shapes closes the session with PROTOCOL. See CONTRACT.md, Page relay channel, Frames.",
   "oneOf": [
     { "$ref": "#/$defs/request" },
     { "$ref": "#/$defs/response" },
@@ -25,7 +25,7 @@
         "path": {
           "type": "string",
           "pattern": "^/api/v1/(approvals/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(/approve|/reveal)?|reverts/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(/apply|/scope|/reject|/reveal)?|plugins/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(/approve)?)$",
-          "description": "A route of the allowlist (CONTRACT.md, Vault channel, Frames), for the session's own item. Anything else is answered 404 NOT_FOUND."
+          "description": "A route of the allowlist (CONTRACT.md, Page relay channel, Frames), for the session's own item. Anything else is answered 404 NOT_FOUND."
         },
         "headers": {
           "type": "object",

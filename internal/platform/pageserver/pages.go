@@ -48,7 +48,7 @@ const maxBody = 16 << 10
 type Agent interface {
 	ApprovalRequest(ctx context.Context, id uuid.UUID) (approval.Request, error)
 	// RelayApproval and RelayRevert relay the person's signature and return
-	// the engine's receipt of it (CONTRACT.md, Vault channel, Receipts).
+	// the engine's receipt of it (CONTRACT.md, Page relay channel, Receipts).
 	RelayApproval(ctx context.Context, r approval.Response) (linksvc.Receipt, error)
 	// RevertRequest is the request for the page holding secret, the
 	// revert's live link secret.

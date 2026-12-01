@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://basaltvault.app/schemas/vault-channel-key-file.v1.json",
   "title": "Engine key file",
-  "description": "<stateDir>/channel.json: the engine's signing key and box key. Mode 0600, owned by the engine's OS user, written atomically. A file that fails this schema, whose engineId does not match signingKey, or whose boxKeySig does not verify is never replaced: the channel stays off and status reports vault.state KEY_ERROR. See CONTRACT.md, Vault channel, Engine keys.",
+  "description": "<stateDir>/channel.json: the engine's signing key and box key. Mode 0600, owned by the engine's OS user, written atomically. A file that fails this schema, whose engineId does not match signingKey, or whose boxKeySig does not verify is never replaced: the channel stays off and status reports vault.state KEY_ERROR. See CONTRACT.md, Page relay channel, Engine keys.",
   "type": "object",
   "additionalProperties": false,
   "required": ["format", "engineId", "createdAt", "signingKey", "boxKey", "boxKeySig"],
@@ -24,7 +24,7 @@
     "signingKey": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]+$",
-      "description": "The ECDSA P-256 private key, PKCS#8 DER, base64url without padding. Signs only the contexts listed in CONTRACT.md, Vault channel, Primitives and encodings."
+      "description": "The ECDSA P-256 private key, PKCS#8 DER, base64url without padding. Signs only the contexts listed in CONTRACT.md, Page relay channel, Primitives and encodings."
     },
     "boxKey": {
       "type": "string",

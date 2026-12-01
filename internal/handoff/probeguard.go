@@ -1,12 +1,8 @@
 package handoff
 
 import (
-	"strconv"
-	"strings"
 	"sync"
 	"time"
-
-	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 )
 
 // probeQuiet is how long a probe that sent a wrong password stands in for
@@ -40,15 +36,6 @@ type guarded struct {
 
 // NewProbeGuard is an empty ProbeGuard.
 func NewProbeGuard() *ProbeGuard { return &ProbeGuard{last: map[string]guarded{}} }
-
-// guardKey names what a host bans on: the host name and port, and the
-// Supabase project the login names (the pooler user is <role>.<ref>), in
-// lowercase. Not the resolved address (a pooler name answers with several,
-// in turn), the database, the user's role or the pin: none of them changes
-// a ban, so two agents on one project share one remembered probe.
-func guardKey(a setupcode.Address) string {
-	return strings.ToLower(a.Host) + ":" + strconv.Itoa(a.Port) + "|" + strings.ToLower(a.SupabaseRef)
-}
 
 // recent is the result of a probe of key that sent a wrong password less
 // than probeQuiet before now.

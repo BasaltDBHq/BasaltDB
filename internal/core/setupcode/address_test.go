@@ -52,3 +52,12 @@ func TestLoginUser(t *testing.T) {
 	direct := Address{Host: "db.abcdefghijklmnopqrst.supabase.co", Port: 5432, Database: "postgres", SupabaseRef: "abcdefghijklmnopqrst"}
 	require.Equal(t, "basalt_agent_bot", LoginUser(direct, "basalt_agent_bot"))
 }
+
+func TestAddressEndpoint(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "db.example.com:5432|", db.Endpoint())
+	a := Address{Host: "Pooler.Example.COM", Port: 6543, Database: "postgres", SupabaseRef: "AbCdEfGhIjKlMnOpQrSt"}
+	require.Equal(t, "pooler.example.com:6543|abcdefghijklmnopqrst", a.Endpoint())
+	a.Database = "other"
+	require.Equal(t, "pooler.example.com:6543|abcdefghijklmnopqrst", a.Endpoint())
+}

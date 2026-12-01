@@ -322,7 +322,7 @@ func (p Prober) Resolve(ctx context.Context, a setupcode.Address) (netip.Addr, e
 // of the same host and project within probeQuiet answers with the first one's
 // result and sends none.
 func (p Prober) ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr, user string, pin Pin) (Probed, error) {
-	key := guardKey(a)
+	key := a.Endpoint()
 	if probed, ok := p.Guard.recent(key, p.now()); ok {
 		return probed, nil
 	}

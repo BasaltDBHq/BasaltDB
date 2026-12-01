@@ -46,7 +46,7 @@ A relay that tampered, or forwarded to another server, fails the certificate che
 
 The text messages are JSON per [`relay-message.schema.json`](../api/connect/relay-message.schema.json), at most 4 KiB. The relay then resolves the database host itself, checks every address against the refused ranges ([Limits](#limits)), dials the checked address on the granted port, and checks the first bytes for the grant's `protocol`. For `POSTGRES` that is the SSLRequest, then a TLS ClientHello whose SNI equals the granted host. Anything else is closed `PROTOCOL`. Another protocol needs its own first-bytes check and its own ports, and they are added here when a store that uses it exists. Backpressure is TCP's, on both legs.
 
-A WebSocket ping every 30 seconds from the relay, and 2 missed pongs close the socket: a bot's computer that was paused never sends a close, and its connections stop counting against the grant's open-connection limit within about a minute. A ping does not count as activity for the idle timeout.
+A WebSocket ping every 30 seconds from the relay, each with 10 seconds for its pong, and 2 missed pongs close the socket: a bot's computer that was paused never sends a close, and a dead peer is closed within 70 seconds, so its connections stop counting against the open-connection limit about then. A ping does not count as activity for the idle timeout. A ping that fails while the relay's write to the database is blocked is not a missed pong; the idle timeout ends such a connection.
 
 ### The grant
 
@@ -67,11 +67,11 @@ The limits travel in the grant; the relay enforces them with counters in memory.
 | Limit | Value |
 |---|---|
 | Ports | Per `protocol`: `POSTGRES` 5432 and 6543 only. The connect service signs no other, and the relay refuses any other |
-| Open connections per grant | `limits.openConnections`, at least 2 (3 on the free plan); the engine refuses a grant below 2. On the relay path the pool is one below this number (and never above the engine's own default of 4), and the engine's own single connections (the setup finisher's login, the self-removal check) share the one slot left, one at a time, waiting for it, so the total never passes the limit. The pool is sized when the agent is built: a renewal that changes the limit has the engine build the agent anew, and a grant adopted with a collected address arrives while the agent is connect-only, which has no pool, and its setup ends in a rebuild |
+| Open connections per engine | `limits.openConnections`, at least 2 (3 on the free plan), counted by the relay per engine, not per grant, so a renewed grant does not double the allowance; the engine refuses a grant below 2, and the relay closes one `GRANT_INVALID`. On the relay path the pool is one below this number (and never above the engine's own default of 4), and the engine's own single connections (the setup finisher's login, the self-removal check) share the one slot left, one at a time, waiting for it, so the total never passes the limit. The pool is sized when the agent is built: a renewal that changes the limit has the engine build the agent anew, and a grant adopted with a collected address arrives while the agent is connect-only, which has no pool, and its setup ends in a rebuild |
 | Connection lifetime | 30 minutes. The engine's pool retires a connection after 25 minutes plus up to 2 minutes of jitter, so before it |
 | Idle timeout | 10 minutes with no bytes in either direction. The engine's pool closes a connection idle for 5 minutes, and on the relay path the engine clamps the agent's statement timeout (5 seconds by default, whatever an operator sets) to 9 minutes, below that |
 | Bytes per day, per account | `limits.dailyBytes` (1 GB on the free plan), counted per UTC day, in memory: a relay restart resets it |
-| Attempts and failed dials | A per-account rate, so one account cannot probe or flood a host |
+| Attempts and failed dials | Per account, 60 connection attempts and 10 failed dials per minute (`RATE_LIMITED`), in memory. A dial fails when the host does not resolve, resolves into a refused range, or does not answer, so one account cannot probe or flood a host |
 | Refused addresses | The ranges the engine refuses ([Where the runner connects](connect.md#where-the-runner-connects)), and the relay's own cloud's internal and metadata ranges |
 
 One database belongs to exactly one region, so a grant's limits stay inside one relay.
@@ -87,8 +87,11 @@ WebSocket close codes with the name as the close reason, sent by the relay. They
 | 4102 | `CONNECTION_LIMIT` | Open connections at the grant's limit | Nothing: the pool is sized to the limit, so this means a bug |
 | 4103 | `BYTE_LIMIT` | The daily byte cap is reached | The cap and when it resets |
 | 4104 | `PROTOCOL` | A message out of place, or first bytes that are not what the grant's `protocol` starts with (for `POSTGRES`, an SSLRequest and a ClientHello for the granted host) | An internal error |
-| 4105 | `DATABASE_UNREACHABLE` | The relay's dial failed before TLS | A possible ban after a wrong password, with the address the relay used and that a ban clears in 30 minutes; or the database is down |
-| 4106 | `RATE_LIMITED` | Too many attempts or failed dials | Wait and retry |
+| 4105 | `DATABASE_UNREACHABLE` | The relay's dial failed before TLS. The close reason carries the dialed address: `DATABASE_UNREACHABLE <ip>:<port>`, or `DATABASE_UNREACHABLE [<ipv6>]:<port>`; just `DATABASE_UNREACHABLE` when the host did not resolve | A possible ban after a wrong password, with the address the relay used and that a ban clears in 30 minutes; or the database is down |
+| 4106 | `RATE_LIMITED` | Too many attempts or failed dials in a minute | Wait and retry |
+| 4107 | `ADDRESS_REFUSED` | The granted host resolves into a refused range (was 4101) | The reach reason `ADDRESS_REFUSED` ([Connect](connect.md#where-the-runner-connects)), which the engine reports as the problem `ADDRESS_INVALID` |
+
+The engine keeps the close reason, and reads it only for 4105, to name the address the relay dialed; a reason that is not `DATABASE_UNREACHABLE` and an address is ignored. In a reach report 4107 is the reason `ADDRESS_REFUSED` and 4105 is `NO_ROUTE`. The refused ranges are the engine's own ([Where the runner connects](connect.md#where-the-runner-connects)) and the relay's cloud ranges; the relay keeps its copy of the engine's list identical, and its tests compare the two.
 
 A connection that reaches its lifetime or idle timeout is closed with 1000.
 

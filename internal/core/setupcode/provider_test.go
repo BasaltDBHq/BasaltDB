@@ -66,6 +66,14 @@ func (f fakeProvider) SchemaWarning(table, schema string) string {
 	return "Warning: " + table + " is in " + f.label + "'s own schema."
 }
 
+// UnreachableHint: only Acme has advice; Globex has none.
+func (f fakeProvider) UnreachableHint(tenant, host string) string {
+	if f.label == "Acme" {
+		return "use the Acme pool string instead"
+	}
+	return ""
+}
+
 func (f fakeProvider) NoChannelBinding(host string) string {
 	if f.sharedHost(host) {
 		return "the " + f.label + " pool"
@@ -160,6 +168,15 @@ func TestASecondProviderNeedsNoCore(t *testing.T) {
 	require.Equal(t, "the Acme pool", both.NoChannelBinding("eu.pool.acme.test"))
 	require.Empty(t, both.NoChannelBinding("db.example.com"))
 	require.Equal(t, "app", both.Role("app@crm", "crm", "x.router.globex.test"))
+}
+
+func TestUnreachableHintComesFromTheTenantsProvider(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, "use the Acme pool string instead", both.UnreachableHint("shop-1", "eu.pool.acme.test"))
+	require.Empty(t, both.UnreachableHint("crm", "x.router.globex.test"), "a provider with no advice gives none")
+	require.Empty(t, both.UnreachableHint("shop-1", "x.router.globex.test"), "no provider allows the tenant there")
+	require.Empty(t, both.UnreachableHint("", "eu.pool.acme.test"), "no tenant")
+	require.Empty(t, setupcode.Providers(nil).UnreachableHint("shop-1", "eu.pool.acme.test"))
 }
 
 func TestAddressEndpoint(t *testing.T) {

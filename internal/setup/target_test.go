@@ -65,11 +65,12 @@ func (otherProvider) Tenant(string, string) string { return "" }
 func (otherProvider) Allows(tenant, host string) bool {
 	return tenant != "" && strings.HasSuffix(host, ".other.test")
 }
-func (otherProvider) LoginUser(role, _, _ string) string  { return role }
-func (otherProvider) Role(user, _, _ string) string       { return user }
-func (otherProvider) Name(tenant string) string           { return "Other tenant " + tenant }
-func (otherProvider) SchemaWarning(string, string) string { return "" }
-func (otherProvider) NoChannelBinding(string) string      { return "" }
+func (otherProvider) LoginUser(role, _, _ string) string    { return role }
+func (otherProvider) Role(user, _, _ string) string         { return user }
+func (otherProvider) Name(tenant string) string             { return "Other tenant " + tenant }
+func (otherProvider) SchemaWarning(string, string) string   { return "" }
+func (otherProvider) NoChannelBinding(string) string        { return "" }
+func (otherProvider) UnreachableHint(string, string) string { return "" }
 
 // With two providers, each tenant is named by the provider that allows it
 // at the target's host, never by the first in the list.

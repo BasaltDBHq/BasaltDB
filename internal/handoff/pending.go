@@ -72,6 +72,10 @@ type State struct {
 	Database *setupcode.Address
 	// DatabaseName is Database as the person reads it (Address.Name).
 	DatabaseName string
+	// UnreachableHint is its provider's advice for a database the bot's
+	// machine cannot reach (setupcode.Providers.UnreachableHint), "" when
+	// it has none.
+	UnreachableHint string
 	// Problem is CLOCK_SKEW, ADDRESS_INVALID, TRUST_ROOT_MISMATCH,
 	// DATABASE_UNREACHABLE_FROM_BOT or RELAY_DATABASE_UNREACHABLE while
 	// waiting, "" otherwise.
@@ -238,6 +242,7 @@ func (p *Pending) State() State {
 	if st.Database != nil {
 		d := *st.Database
 		st.Database, st.DatabaseName = &d, d.Name(p.o.Providers)
+		st.UnreachableHint = p.o.Providers.UnreachableHint(d.Tenant, d.Host)
 	}
 	return st
 }

@@ -14,7 +14,6 @@ import (
 // the lines its engine cannot take. Its first request decides how the
 // session starts, as on a connection (an initialize or a 2026-07-28 request
 // starts its own; anything else starts as if initialize had been answered).
-// A session that ended is replaced by a new one on the next line.
 type LineSession struct {
 	s   *Server
 	out io.Writer
@@ -40,8 +39,8 @@ func (l *LineSession) ServeLine(ctx context.Context, line []byte) error {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.f == nil || l.f.hasEnded() {
-		l.start(ctx)
+	if l.f == nil {
+		l.start()
 	}
 	l.answers.reset()
 	if err := l.f.line(ctx, line); err != nil {
@@ -64,28 +63,12 @@ func (l *LineSession) Close(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// start makes a new front, closing an ended one.
-func (l *LineSession) start(ctx context.Context) {
-	if l.f != nil {
-		l.f.close(ctx)
-	}
+// start makes the session's front.
+func (l *LineSession) start() {
 	l.f = l.s.newFront(l.out, openGate{})
 	l.f.negotiates = false
 	l.answers = newAnswerLog()
 	l.f.wrote = l.answers.add
-}
-
-// hasEnded reports whether the front's SDK session was made and has ended.
-func (f *front) hasEnded() bool {
-	if f.ended == nil {
-		return false
-	}
-	select {
-	case <-f.ended:
-		return true
-	default:
-		return false
-	}
 }
 
 // answerLog holds the ids of the answers written to out since the last

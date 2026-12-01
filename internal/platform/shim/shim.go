@@ -394,7 +394,10 @@ func (r *relay) send(ctx context.Context, line []byte) error {
 	if r.lines == nil {
 		r.lines = r.fallback.Lines(r.out)
 	}
-	return r.lines.ServeLine(ctx, line)
+	if err := r.lines.ServeLine(ctx, line); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
 }
 
 // closeLines ends the fallback's session, if it has one, once its answers

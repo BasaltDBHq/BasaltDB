@@ -296,8 +296,9 @@ func TestANotificationFirstConnectionIsPreFilled(t *testing.T) {
 }
 
 // A 2026-07-28 request carries its version in _meta and needs no
-// initialize: its session is not pre-filled at 2025-11-25, so it is served
-// as 2026-07-28, whose results carry resultType.
+// initialize: it is served as 2026-07-28, whose results carry resultType,
+// not as the 2025-11-25 of a pre-filled session. That the front does not
+// pre-fill it is TestNeedsPreFillDecidesByTheFirstLine.
 func TestANewProtocolRequestIsNotPreFilled(t *testing.T) {
 	t.Parallel()
 	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "v"}, mcpserver.Tool{Name: "q", Call: answersAB})

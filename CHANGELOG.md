@@ -25,6 +25,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- The MCP server answers `initialize` with the client's protocol version only when it speaks it (2024-11-05, 2025-03-26, 2025-06-18, 2025-11-25), and with 2025-11-25 otherwise. Before, it echoed any version a client sent.
 - When the key for the refused-login hashes cannot be made or read (no hard links, an unreadable or corrupt `relay-login.key`), the engine logs one warning that refusals are kept in memory only until it restarts, and keeps that in-memory fallback for the rest of the run, so a refusal recorded under it keeps matching and its credential is not sent again.
 - The engine's reach probe sends at most one wrong-password login to a database, and answers a repeat probe of the same address from the first one's result for 30 minutes. Before, a probe could send two wrong passwords in a row, which Supabase bans an address for.
 - The engine survives a laptop's sleep and a paused bot computer on every database connection: the pool checks an idle connection with a ping that waits at most 5 seconds, so a connection that died in sleep is replaced within seconds instead of when TCP gives up, and an agent's read whose connection was lost before any row arrived runs once more on a fresh connection. A write is never run again.

@@ -325,8 +325,8 @@ func widenAgain(nonce []byte) error {
 	return &guidance.PageError{RescopeNonce: nonce, ToolError: &toolresult.ToolError{
 		Code:    guidance.CodeRevertInvalid,
 		Message: "the engine restarted since the person widened this revert, and holds its lines in memory only",
-		PersonMessage: "The scope you chose on this page is no longer held by the engine (it restarted). Include other " +
-			"agents' changes again to see the lines, or ask the agent for a new link to its own proposal.",
+		PersonMessage: "The scope you chose on this page is no longer held by the engine (it restarted). Include other database " +
+			"accesses' changes again to see the lines, or ask the agent for a new link to its own proposal.",
 	}}
 }
 

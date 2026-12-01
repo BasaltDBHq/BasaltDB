@@ -29,7 +29,7 @@ func LinkNotFound() (*toolresult.ToolError, error) {
 // LinkResetMessage is what the page tells the person holding a link the
 // agent's reset revoked.
 const LinkResetMessage = "The agent reset this revert to its own work. Ask it for the new link, and widen again if you " +
-	"still want to include other agents."
+	"still want to include other database accesses."
 
 // LinkReset is the pages' answer for a revert link the agent's reset
 // revoked (CONTRACT.md, Link secrets, A widened revert): the person widened

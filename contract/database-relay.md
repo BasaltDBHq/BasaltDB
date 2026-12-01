@@ -87,7 +87,7 @@ WebSocket close codes with the name as the close reason, sent by the relay. They
 | 4102 | `CONNECTION_LIMIT` | Open connections at the grant's limit | Nothing: the pool is sized to the limit, so this means a bug |
 | 4103 | `BYTE_LIMIT` | The daily byte cap is reached | The cap and when it resets |
 | 4104 | `PROTOCOL` | A message out of place, or first bytes that are not what the grant's `protocol` starts with (for `POSTGRES`, an SSLRequest and a ClientHello for the granted host) | An internal error |
-| 4105 | `DATABASE_UNREACHABLE` | The relay's dial failed before TLS. The close reason carries the dialed address: `DATABASE_UNREACHABLE <ip>:<port>`, or `DATABASE_UNREACHABLE [<ipv6>]:<port>`; just `DATABASE_UNREACHABLE` when the host did not resolve | A possible ban after a wrong password, with the address the relay used and that a ban clears in 30 minutes; or the database is down |
+| 4105 | `DATABASE_UNREACHABLE` | The relay's dial failed before TLS. The close reason carries the dialed address: `DATABASE_UNREACHABLE <ip>:<port>`, or `DATABASE_UNREACHABLE [<ipv6>]:<port>`; just `DATABASE_UNREACHABLE` when the host did not resolve | The problem `RELAY_DATABASE_UNREACHABLE`: a possible ban after a wrong password, with the address the relay used and that a ban clears in 30 minutes; or the database is down |
 | 4106 | `RATE_LIMITED` | Too many attempts or failed dials in a minute | Wait and retry |
 | 4107 | `ADDRESS_REFUSED` | The granted host resolves into a refused range | The reach reason `ADDRESS_REFUSED` ([Connect](connect.md#where-the-runner-connects)), which the engine reports as the problem `ADDRESS_INVALID` |
 
@@ -105,16 +105,16 @@ A connection that reaches its lifetime or idle timeout is closed with 1000.
 
   After a refusal the engine stops renewing until a new grant is collected or the engine restarts.
 - **The daily byte cap is reached** (close code `BYTE_LIMIT`): the problem `RELAY_BYTE_LIMIT`, whose message names the cap and when it resets (the start of the next UTC day). The person waits.
-- **Close code `DATABASE_UNREACHABLE`.** The engine reports the problem `DATABASE_UNREACHABLE`, whose message names the likely cause and the address the relay used (so the person can lift a ban or allow it). The Supabase ban clears in 30 minutes or at once from the project's settings.
+- **Close code `DATABASE_UNREACHABLE`.** The relay answers, but the database refused or dropped the relay's own connection to it. The engine reports the problem `RELAY_DATABASE_UNREACHABLE`, not `DATABASE_UNREACHABLE` (which means the relay itself does not answer), whose message names the likely cause and the address the relay dialed, when the close reason names one: the database's host may have banned the relay's address after wrong passwords, an address every relay user shares, or the database is down. The Supabase ban clears in 30 minutes or at once from the project's settings. The engine keeps retrying with backoff. A close that comes during the probe, before the person confirmed the database, is the same problem in the setup's `status`, with the same message.
 
 ### Probing and the first login
 
 The relay cannot tell a failed login from a good one, because the login happens inside TLS, and some hosts ban an address after two wrong passwords. So on the relay path:
 
-- the reach probe is **only the TLS handshake and the certificate check**, with no login ([The engine and a connect-only code](setup.md#the-engine-and-a-connect-only-code));
+- the reach probe is **only the TLS handshake and the certificate check**, with no login ([The engine and a connect-only code](setup.md#the-engine-and-a-connect-only-code)): one socket, the SSLRequest, a TLS handshake that verifies the database's certificate for its host name against the built-in profile's roots alone, then the socket is closed. No startup message, no user and no password reach the database. The host name is not resolved on the bot's machine, and no pin is read or written. Channel binding is not probed: it comes from the profile (invariant 4). A certificate that does not verify is `DATABASE_UNREACHABLE_FROM_BOT`, a host no built-in profile covers `ADDRESS_INVALID`, and a close `DATABASE_UNREACHABLE` is `RELAY_DATABASE_UNREACHABLE` ([Failures](#failures));
 - the first real login uses the agent role's password, and only after the person confirmed the database;
-- the first login is **one connection, alone**: the pool opens its others after it succeeds, so parallel wrong-password logins cannot happen;
-- a password failure through the relay (SQLSTATE `28P01`) stops the engine: no retry and no pool reconnect, and `status` reports `CREDENTIAL_REJECTED`.
+- the first login is **one connection, alone**: until a login with the agent's password succeeds, the agent's pool logs in one connection at a time, and its others wait for that login's answer, so parallel wrong-password logins cannot happen. Once one succeeded, the pool opens connections as usual;
+- a password failure through the relay (SQLSTATE `28P01`) stops the agent's pool: no retry and no pool reconnect with that password. Every later connection with that password, the pool's or one of the engine's own single connections, fails at once with the same `28P01`, without dialing the relay, and `status` reports `CREDENTIAL_REJECTED`. It holds until the agent's credential has another password (the person's fix through `basalt init`) or the engine restarts.
 
 ### Through the pool
 
@@ -146,4 +146,5 @@ Checked on every build, the way the [Vault's](vault-channel.md#what-the-vault-se
 - a hostile relay that answers `N` to the SSLRequest: refused, and no startup message in plain text;
 - a setup below `verify-full`, a host no built-in profile covers, and a grant whose host or port differs from the collected address: the relay is never used;
 - the TLS server name is the database host when dialing through the dial hook, pinned by a test;
-- three connections and a wrong password: exactly one login reaches the database.
+- three connections and a wrong password: exactly one login reaches the database, and a fourth connection dials nothing;
+- the reach probe through the relay: a TLS handshake for the database host and no startup message.

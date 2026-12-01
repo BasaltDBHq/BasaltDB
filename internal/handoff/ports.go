@@ -109,6 +109,9 @@ type AddressProber interface {
 	// the server presents to this machine.
 	Approve(ctx context.Context, a setupcode.Address, ip netip.Addr, approved string) (Pin, error)
 	ProbeAt(ctx context.Context, a setupcode.Address, ip netip.Addr, user string, pin Pin) (Probed, error)
+	// ProbeRelay probes the address through the agent's database relay
+	// instead, with the TLS handshake alone and no login.
+	ProbeRelay(ctx context.Context, a setupcode.Address) (Probed, error)
 }
 
 // Files are the agent's files and its entry in engine.json, as the engine

@@ -318,9 +318,24 @@ func TestRelayOutcomesInStatus(t *testing.T) {
 	ps, _ = f.problemsOf(t)
 	require.Empty(t, ps, "the cap resets with the UTC day")
 
+	f.g.Observe(RelayOutcome{Close: RelayCloseUnreachable, Address: "203.0.113.7:5432"})
+	ps, st = f.problemsOf(t)
+	require.Equal(t, []string{ProblemRelayDatabaseUnreachable}, codes(ps), "the relay answers; the database does not")
+	require.Contains(t, ps[0].Message, "203.0.113.7:5432")
+	require.Contains(t, ps[0].Message, "30 minutes")
+	require.Contains(t, ps[0].PersonMessage, "203.0.113.7:5432")
+	require.Equal(t, RelayUnreachable, st.State)
+	f.g.Observe(RelayOutcome{Close: "ADDRESS_REFUSED", Reach: ReasonAddressRefused})
+	ps, _ = f.problemsOf(t)
+	require.Equal(t, []string{ProblemAddressInvalid}, codes(ps), "a host the relay refuses is a refused address, not an internal error")
+	f.g.Observe(RelayOutcome{Close: RelayCloseUnreachable})
+	ps, _ = f.problemsOf(t)
+	require.Equal(t, []string{ProblemRelayDatabaseUnreachable}, codes(ps), "no address given")
+	require.Contains(t, ps[0].Message, "banned the relay's address after")
+	require.NotContains(t, ps[0].Message, "database at ")
+
 	for name, says := range map[string]string{
 		"":                    "does not answer",
-		RelayCloseUnreachable: "30 minutes",
 		RelayCloseRateLimited: "too many attempts",
 		"GRANT_INVALID":       "GRANT_INVALID",
 	} {

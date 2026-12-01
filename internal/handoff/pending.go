@@ -66,9 +66,13 @@ type State struct {
 	// Database is the probed database (CONFIRM_DATABASE), or the one that
 	// could not be reached (problem DATABASE_UNREACHABLE_FROM_BOT).
 	Database *setupcode.Address
-	// Problem is CLOCK_SKEW, ADDRESS_INVALID, TRUST_ROOT_MISMATCH or
-	// DATABASE_UNREACHABLE_FROM_BOT while waiting, "" otherwise.
+	// Problem is CLOCK_SKEW, ADDRESS_INVALID, TRUST_ROOT_MISMATCH,
+	// DATABASE_UNREACHABLE_FROM_BOT or RELAY_DATABASE_UNREACHABLE while
+	// waiting, "" otherwise.
 	Problem string
+	// RelayDialed is the database address the relay dialed, for
+	// RELAY_DATABASE_UNREACHABLE, when the relay named one.
+	RelayDialed string
 	// Expired: the code expired before an address passed the probe.
 	Expired bool
 	// Relay: the engine reaches the database through the database relay
@@ -322,51 +326,36 @@ func (p *Pending) step(ctx context.Context) {
 	// The relay only for a WEB_ONLY code with a grant, while this machine's
 	// own check still finds a web-only network; else the direct path, and
 	// the grant is ignored.
-	p.relayGrant(p.o.Path.Choose(ctx, addr.Host, setup.Network == setupcode.NetworkWebOnly, got.RelayGrant != ""), setup, got)
-	ip, err := p.o.Prober.Resolve(ctx, addr)
+	path := p.o.Path.Choose(ctx, addr.Host, setup.Network == setupcode.NetworkWebOnly, got.RelayGrant != "")
+	p.relayGrant(path, setup, got)
 	var (
 		probed Probed
 		pin    Pin
 	)
-	if err == nil {
-		p.mu.Lock()
-		reuse, v := p.preview.passed(probeKey(addr, got.TrustRoot), p.o.Now()), p.preview
-		p.mu.Unlock()
-		switch {
-		case p.o.NoSetUpProbe && !reuse:
+	if path == PathRelay && p.o.Grants != nil && p.o.Grants.Matches(addr.Host, addr.Port) {
+		// Through the relay the probe is the TLS handshake alone, never a
+		// login: a wrong password there could get the relay's shared
+		// address banned. No pin either: the relay path trusts the
+		// built-in profile alone (CONTRACT.md, Database relay, The
+		// invariant).
+		if p.o.NoSetUpProbe {
 			return
-		case got.TrustRoot != "":
-			// Read again even for a reused probe: the pin is never
-			// cached, only the login that it let pass.
-			pin, err = p.o.Prober.Approve(ctx, addr, ip, got.TrustRoot)
 		}
-		switch {
-		case err != nil:
-		case reuse && v.pinned == pinnedOf(pin):
-			// The preview passed on the same trust: the same pin, or none.
-			probed = v.probed
-			probed.IP = ip
-		case p.o.NoSetUpProbe:
+		probed, err = p.o.Prober.ProbeRelay(ctx, addr)
+	} else {
+		var ok bool
+		if probed, pin, ok, err = p.directProbe(ctx, addr, got.TrustRoot); !ok {
 			return
-		default:
-			probed, err = p.o.Prober.ProbeAt(ctx, addr, ip, setupcode.LoginUser(addr, p.role), pin)
 		}
 	}
+	var rd *RelayDatabaseError
 	switch {
+	case errors.As(err, &rd):
+		p.o.Log.Warn("the database relay could not reach the collected database", "setupId", setup.SetupID)
+		p.waitingFrom(ProblemRelayDatabaseUnreachable, &addr, rd.Address)
+		return
 	case errors.Is(err, setupcode.ErrAddressInvalid):
-		p.o.Log.Warn("the collected address is refused", "setupId", setup.SetupID)
-		if !setup.AddressInvalid {
-			if err := p.o.Files.MarkAddressInvalid(setup.SetupID); err != nil {
-				p.o.Log.Warn("record the refused address in engine.json", "setupId", setup.SetupID, "err", err)
-			} else {
-				p.mu.Lock()
-				if p.st.Setup.SetupID == setup.SetupID {
-					p.st.Setup.AddressInvalid = true
-				}
-				p.mu.Unlock()
-			}
-		}
-		p.waiting(ProblemAddressInvalid, nil)
+		p.markAddressInvalid(setup)
 		return
 	case errors.Is(err, ErrTrustRootMismatch):
 		p.o.Log.Warn("the collected database presents another certificate authority than the one trusted on the connect page; nothing is pinned", "setupId", setup.SetupID)
@@ -382,8 +371,61 @@ func (p *Pending) step(ctx context.Context) {
 	if p.st.Phase != PhaseWaiting || p.st.Setup.SetupID != setup.SetupID {
 		return
 	}
-	p.st.Phase, p.st.Database, p.st.Problem, p.probed, p.pin, p.preview = PhaseConfirm, &addr, "", probed, pin, previewProbe{}
+	p.st.Phase, p.st.Database, p.st.Problem, p.st.RelayDialed, p.probed, p.pin, p.preview = PhaseConfirm, &addr, "", "", probed, pin, previewProbe{}
 	p.o.Log.Info("the collected database passed the probe; waiting for the person to confirm it", "setupId", setup.SetupID)
+}
+
+// directProbe resolves addr on this machine, checks the certificate
+// authority trusted on the connect page (trustRoot) and probes the address
+// with a login bound to fail, reusing a passed PREVIEW probe of the same
+// address and trust. ok is false when this process must not probe a SET_UP
+// address (NoSetUpProbe) and nothing was decided.
+func (p *Pending) directProbe(ctx context.Context, addr setupcode.Address, trustRoot string) (probed Probed, pin Pin, ok bool, err error) {
+	ip, err := p.o.Prober.Resolve(ctx, addr)
+	if err != nil {
+		return Probed{}, Pin{}, true, err
+	}
+	p.mu.Lock()
+	reuse, v := p.preview.passed(probeKey(addr, trustRoot), p.o.Now()), p.preview
+	p.mu.Unlock()
+	switch {
+	case p.o.NoSetUpProbe && !reuse:
+		return Probed{}, Pin{}, false, nil
+	case trustRoot != "":
+		// Read again even for a reused probe: the pin is never
+		// cached, only the login that it let pass.
+		pin, err = p.o.Prober.Approve(ctx, addr, ip, trustRoot)
+	}
+	switch {
+	case err != nil:
+	case reuse && v.pinned == pinnedOf(pin):
+		// The preview passed on the same trust: the same pin, or none.
+		probed = v.probed
+		probed.IP = ip
+	case p.o.NoSetUpProbe:
+		return Probed{}, Pin{}, false, nil
+	default:
+		probed, err = p.o.Prober.ProbeAt(ctx, addr, ip, setupcode.LoginUser(addr, p.role), pin)
+	}
+	return probed, pin, true, err
+}
+
+// markAddressInvalid records that setup's collected address broke the
+// engine's address rules (problem ADDRESS_INVALID).
+func (p *Pending) markAddressInvalid(setup config.Setup) {
+	p.o.Log.Warn("the collected address is refused", "setupId", setup.SetupID)
+	if !setup.AddressInvalid {
+		if err := p.o.Files.MarkAddressInvalid(setup.SetupID); err != nil {
+			p.o.Log.Warn("record the refused address in engine.json", "setupId", setup.SetupID, "err", err)
+		} else {
+			p.mu.Lock()
+			if p.st.Setup.SetupID == setup.SetupID {
+				p.st.Setup.AddressInvalid = true
+			}
+			p.mu.Unlock()
+		}
+	}
+	p.waiting(ProblemAddressInvalid, nil)
 }
 
 // relayGrant stores got's relay grant when path is the relay, after the
@@ -487,12 +529,18 @@ func (p *Pending) previewStep(ctx context.Context, setup config.Setup, got Colle
 
 // waiting records a step that left the setup waiting, with its problem.
 func (p *Pending) waiting(problem string, db *setupcode.Address) {
+	p.waitingFrom(problem, db, "")
+}
+
+// waitingFrom is waiting with the database address the relay dialed, for
+// RELAY_DATABASE_UNREACHABLE.
+func (p *Pending) waitingFrom(problem string, db *setupcode.Address, dialed string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.st.Phase != PhaseWaiting {
 		return
 	}
-	p.st.Problem, p.st.Database = problem, db
+	p.st.Problem, p.st.Database, p.st.RelayDialed = problem, db, dialed
 }
 
 // recheckConfig reads the agent's pending setup in engine.json: when it is

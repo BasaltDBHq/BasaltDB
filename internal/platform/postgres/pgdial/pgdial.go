@@ -166,7 +166,14 @@ func poolConfig(dsn string, trust func() *trustprofile.Set, relay RelaySource) (
 	apply(dsn, cfg.ConnConfig)
 	cfg.PingTimeout = PingTimeout
 	cfg.BeforeConnect = func(ctx context.Context, cc *pgx.ConnConfig) error {
-		_, err := route(ctx, &cc.Config, trust(), relay)
+		rl, err := route(ctx, &cc.Config, trust(), relay)
+		if err == nil && rl != nil && rl.Logins != nil {
+			// The pool's logins through the relay: one at a time until one
+			// succeeds, and never again with a password the database
+			// refused (CONTRACT.md, Database relay, Probing and the first
+			// login).
+			rl.Logins.install(&cc.Config)
+		}
 		return err
 	}
 	return cfg, nil
@@ -214,6 +221,11 @@ func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay
 	rl, err := route(ctx, &cfg.Config, set, relay)
 	if err != nil {
 		return nil, err
+	}
+	if rl != nil && rl.Logins != nil && rl.Logins.refused(cfg.User, cfg.Password) {
+		// The pool's login with this password was refused through the
+		// relay: a single connection does not send it again either.
+		return nil, errLoginRejected()
 	}
 	if rl != nil && rl.Reserve != nil {
 		cfg.DialFunc = rl.Reserve.wrap(cfg.DialFunc)

@@ -89,3 +89,28 @@ func TestRelayOutcome(t *testing.T) {
 	require.Equal(t, handoff.RelayOutcome{Close: "BYTE_LIMIT"}, relayOutcome(fmt.Errorf("dial: %w", &pgdial.RelayClosedError{Code: 4103})))
 	require.Equal(t, handoff.RelayOutcome{}, relayOutcome(errors.New("the database relay does not answer")))
 }
+
+// A relay probe's errors reach the handoff as it reads them: the address
+// with a close that could not reach the database, a host the relay path
+// does not carry as a refused address, and anything else as it is.
+func TestRelayProbeError(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, handoff.RelayOutcome{Close: "DATABASE_UNREACHABLE", Address: "203.0.113.7:5432", Reach: "NO_ROUTE"},
+		relayOutcome(&pgdial.RelayClosedError{Code: 4105, Reason: "DATABASE_UNREACHABLE 203.0.113.7:5432"}))
+	require.NoError(t, relayProbeError(nil))
+	var rd *handoff.RelayDatabaseError
+	require.ErrorAs(t, relayProbeError(fmt.Errorf("tls: %w", &pgdial.RelayClosedError{Code: 4105, Reason: "DATABASE_UNREACHABLE 203.0.113.7:5432"})), &rd)
+	require.Equal(t, "203.0.113.7:5432", rd.Address)
+	r, ok := handoff.ReachOf(relayProbeError(&pgdial.RelayClosedError{Code: 4105}))
+	require.True(t, ok)
+	require.Equal(t, handoff.ReasonNoRoute, r.Reason, "a reach report says NO_ROUTE")
+	r, ok = handoff.ReachOf(relayProbeError(&pgdial.RelayClosedError{Code: 4107, Reason: "ADDRESS_REFUSED"}))
+	require.True(t, ok)
+	require.Equal(t, handoff.ReasonAddressRefused, r.Reason)
+	require.Equal(t, handoff.RelayOutcome{Close: "ADDRESS_REFUSED", Reach: "ADDRESS_REFUSED"}, relayOutcome(&pgdial.RelayClosedError{Code: 4107}))
+	for _, err := range []error{pgdial.ErrRelayHost, pgdial.ErrRelayNotVerifyFull, pgdial.ErrRelayGrantProtocol, &pgdial.RelayClosedError{Code: 4107}} {
+		require.ErrorIs(t, relayProbeError(err), setupcode.ErrAddressInvalid, err.Error())
+	}
+	other := &pgdial.RelayClosedError{Code: 4106}
+	require.Same(t, error(other), relayProbeError(other))
+}

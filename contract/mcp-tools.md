@@ -99,6 +99,23 @@ Paging uses no new index: the time, kind and id key is read from the agent's own
 - One named params struct per list tool, embedding `pagination.Params`, passed by value through every layer; the same struct backs the CLI flags.
 - Agents cannot approve or sign a revert through MCP. Approve and revert need a passkey signature checked inside Postgres. `apply_revert_batch` only runs lines of a plan the person already signed. `request_revert` prepares a revert and waits for the person's signature, which the page relays; `write` with `approvalId` waits for the page's relay the same way. No tool takes a signature or a code from the agent.
 
+### The MCP protocol
+
+`basalt mcp` and the engine serve MCP with the official Go SDK, behind a line front that answers basalt's own hello and methods. What a client sees on the wire:
+
+- **Versions.** The engine speaks the MCP versions its SDK does: 2024-11-05 to 2026-07-28 today. The SDK negotiates: an `initialize` asking for a supported version gets it; any other gets the newest version that has an `initialize`. A request with an unsupported `io.modelcontextprotocol/protocolVersion` in its `_meta` is refused with the SDK's unsupported-version error.
+- **2026-07-28 clients.** A request that carries `params._meta["io.modelcontextprotocol/protocolVersion"]` (and `io.modelcontextprotocol/clientCapabilities`, which the SDK requires; `io.modelcontextprotocol/clientInfo` is optional) needs no `initialize` and is served on its own. `initialize`, `ping`, `logging/setLevel` and the other methods that version removed are `-32601` for it. `server/discover` is served. A result carries the server info in its `_meta`.
+- **A reconnected session.** `basalt mcp` forwards the client's next request to a new engine when the engine restarted; that request never had an `initialize` on the new connection and is served as if one had been answered. A `ping` before `initialize` is answered and does not start that session. A second `initialize` on one session is `-32603`; `initialize` with `null` params is an error.
+- **`tools/list`** is sorted by name and each result carries `cacheScope` and `ttlMs` (the SDK's caching fields: `public` and `0`). The capabilities are `{"logging":{},"tools":{"listChanged":true}}`. The SDK also serves `logging/setLevel`, `server/discover` and `subscriptions/listen`; basalt's own methods cannot take their names.
+- **`tools/call`.** `"isError": false` is left out of a successful result; an error result keeps `"isError": true`. An unknown tool is `-32602`. `_meta` reaches the tool decoded and re-encoded, so its keys come out sorted, and `_meta: null` reaches it as absent.
+- **Batches** are accepted only once the session is known to be on 2024-11-05 or 2025-03-26. On any other version, or before the version is known, a batch is `-32600`.
+- **Cancel.** `notifications/cancelled` cancels the call it names. On 2026-07-28 a cancelled call gets no answer.
+- **A line the engine cannot serve** is answered and the connection stays open: not JSON is `-32700` (null id); JSON the SDK cannot read (no `"jsonrpc":"2.0"`, `{}`, an empty batch) is `-32600`. A request whose id is already in flight is `-32600`. A notification of that kind gets no answer, and neither does a response the client sends.
+- **Ids.** A fractional id is truncated.
+- **Order.** Answers can come out of order. The update notice goes on the first successful tool result to finish, not the first sent.
+- **Errors.** The texts of unknown-method and malformed-params errors are the SDK's. During a restart, a call the SDK refuses before the gate gets the SDK's error, not `-32003`.
+- **Limit.** The SDK reads the `MCPGODEBUG` environment variable of the process and can change its behaviour through it. basalt does not set or test it: a value set there is outside this contract.
+
 ### Large values
 
 Owner decision of 14 Nov 2026: "make agents' mistakes reversible; if we keep hiding things, it's scary". A value can be far larger than an agent should read in one call: a change whose old and new rows hold 15 MB each, written by the agent itself. The rules split by what the agent does with the value.

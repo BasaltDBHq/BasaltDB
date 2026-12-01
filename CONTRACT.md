@@ -16,7 +16,7 @@ A reference in the code such as `(CONTRACT.md, Link secrets)` names a heading. F
 | [`stores.md`](contract/stores.md) | Stores | [What every store writes](contract/stores.md#what-every-store-writes) |
 | [`error-codes.md`](contract/error-codes.md) | Error codes | — |
 | [`next-steps.md`](contract/next-steps.md) | Next steps | [Next steps per code](contract/next-steps.md#next-steps-per-code), [Next steps on an agent-operated engine](contract/next-steps.md#next-steps-on-an-agent-operated-engine), [Next steps with the connect link](contract/next-steps.md#next-steps-with-the-connect-link), [Next steps for a connect-only code](contract/next-steps.md#next-steps-for-a-connect-only-code) |
-| [`mcp-tools.md`](contract/mcp-tools.md) | MCP tools | [Large values](contract/mcp-tools.md#large-values), [`describe`](contract/mcp-tools.md#describe) |
+| [`mcp-tools.md`](contract/mcp-tools.md) | MCP tools | [The MCP protocol](contract/mcp-tools.md#the-mcp-protocol), [Large values](contract/mcp-tools.md#large-values), [`describe`](contract/mcp-tools.md#describe) |
 | [`cli.md`](contract/cli.md) | CLI | [Config discovery](contract/cli.md#config-discovery), [Environment variables](contract/cli.md#environment-variables), [`basalt init`](contract/cli.md#basalt-init), [`basalt mcp`](contract/cli.md#basalt-mcp), [Auto-open](contract/cli.md#auto-open), [`basalt engine`](contract/cli.md#basalt-engine), [`basalt version`](contract/cli.md#basalt-version), [Portal check](contract/cli.md#portal-check), [Removed](contract/cli.md#removed) |
 | [`crash-reports.md`](contract/crash-reports.md) | Crash reports | — |
 | [`update-notice.md`](contract/update-notice.md) | Update notice | — |

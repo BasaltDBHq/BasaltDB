@@ -250,6 +250,7 @@ async function mcpSession() {
   const count = await mcp.call("query", { sql: "select count(*) as n from public.items", runId });
   assert.ok(!count.isError, `query failed: ${count.text}`);
   assert.equal(Number(count.data.rows[0].n), 20, "20 rows to start");
+  await newProtocolClient(runId);
   before = await snapshot();
   const one = await mcp.call("write", { sql: "update public.items set name = name || '-one' where id = $1", params: [1], intent: "release e2e: change one row", runId });
   assert.ok(!one.isError, `one-row write failed: ${one.text}`);
@@ -262,6 +263,46 @@ async function mcpSession() {
   assert.ok(heldUrl && heldUrl.startsWith(`${PAGES}/approvals/`), `the hold carries an approval link: ${held.text}`);
   assert.ok(heldId, `the hold carries an approvalId: ${held.text}`);
   ok("mcp");
+}
+
+// A client on MCP 2026-07-28 sends no initialize: each request carries its
+// version in _meta, and the engine serves it.
+async function newProtocolClient(runId) {
+  const args = mcpLine.split(/\s+/).slice(2);
+  const c = new McpClient(BIN, args, { ...process.env, BASALT_UPDATE_CHECK: "0" }, { protocol: "2026-07-28" });
+  try {
+    await c.initialize();
+    const s = await c.call("status");
+    assert.ok(!s.isError && s.data.ready === true, `status on 2026-07-28: ${s.text}`);
+    const q = await c.call("query", { sql: "select count(*) as n from public.items", runId });
+    assert.ok(!q.isError, `query on 2026-07-28: ${q.text}`);
+    assert.equal(Number(q.data.rows[0].n), 20, "20 rows on 2026-07-28");
+  } finally {
+    c.close();
+  }
+}
+
+// The engine's lock file holds its pid while it runs (the socket directory).
+const ENGINE_LOCK = process.platform === "darwin" ? "/Library/Application Support/Basalt/run/engine.lock" : "/run/basalt/engine.lock";
+
+// The engine dies in the middle of a session (the CLI has no stop command):
+// the same client's next call finds a new engine, with no error.
+async function restart() {
+  const pid = run("sudo", ["cat", ENGINE_LOCK]).trim();
+  assert.match(pid, /^\d+$/, `the engine lock file holds a pid: ${pid}`);
+  run("sudo", ["kill", "-TERM", pid]);
+  await until("the engine to stop", () => {
+    try {
+      process.kill(Number(pid), 0);
+      return false;
+    } catch (err) {
+      return err.code === "ESRCH";
+    }
+  }, 60000);
+  const s = await mcp.call("status");
+  assert.ok(!s.isError, `status after the engine restart: ${s.text}`);
+  assert.equal(s.data.ready, true, `ready after the engine restart: ${s.text}`);
+  ok("restart");
 }
 
 let before = "";
@@ -493,6 +534,7 @@ const steps = [
   ["approve", approve],
   ["withdraw", withdraw],
   ["revert", revert],
+  ["restart", restart],
   ["remove", remove],
   ["install-again", installAgain],
 ];

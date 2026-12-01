@@ -238,16 +238,66 @@ func TestALineTheSDKCannotReadIsAnInvalidRequest(t *testing.T) {
 	require.Equal(t, -32600, resps[3].Error.Code, "an empty object")
 }
 
+func answersAB(context.Context, json.RawMessage) (any, error) {
+	return map[string]string{"a": "b"}, nil
+}
+
+// requireAB checks that r is the successful result of answersAB.
+func requireAB(t *testing.T, r mcpserver.Response) map[string]any {
+	t.Helper()
+	res := resultMap(t, r)
+	text, isError := toolText(t, res)
+	require.False(t, isError)
+	require.JSONEq(t, `{"a":"b"}`, text)
+	return res
+}
+
 // The shim forwards the client's next request to an engine that restarted
 // without sending initialize again: the connection is served all the same.
 func TestAToolCallWithoutInitializeIsServed(t *testing.T) {
 	t.Parallel()
-	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, mcpserver.Tool{Name: "q", Call: func(context.Context, json.RawMessage) (any, error) {
-		return map[string]string{"a": "b"}, nil
-	}})
+	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, mcpserver.Tool{Name: "q", Call: answersAB})
+	call := `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"q"}}`
+	for _, lines := range [][]string{
+		{call},
+		{strings.TrimSpace(string(mcpserver.HelloLine("shim"))), call}, // as the shim reconnects
+	} {
+		resps := serve(t, s, lines...)
+		require.Len(t, resps, len(lines), "no -32600 for the missing initialize")
+		requireAB(t, resps[len(resps)-1])
+	}
+}
+
+// The engine restarts between initialize and notifications/initialized:
+// the new engine reads the notification first, and the call after it is
+// served.
+func TestANotificationFirstConnectionIsPreFilled(t *testing.T) {
+	t.Parallel()
+	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, mcpserver.Tool{Name: "q", Call: answersAB})
 	resps := serve(t, s, initialized, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"q"}}`)
 	require.Len(t, resps, 1)
-	text, isError := toolText(t, resultMap(t, resps[0]))
-	require.False(t, isError)
-	require.JSONEq(t, `{"a":"b"}`, text)
+	requireAB(t, resps[0])
+}
+
+// A 2026-07-28 request carries its version in _meta and needs no
+// initialize: it is served as 2026-07-28, whose results carry resultType,
+// not as the 2025-11-25 of a pre-filled session. That the front does not
+// pre-fill it is TestNeedsPreFillDecidesByTheFirstLine.
+func TestANewProtocolRequestIsNotPreFilled(t *testing.T) {
+	t.Parallel()
+	s := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "v"}, mcpserver.Tool{Name: "q", Call: answersAB})
+	resps := serve(t, s, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"q","arguments":{},"_meta":{`+
+		`"io.modelcontextprotocol/protocolVersion":"2026-07-28",`+
+		`"io.modelcontextprotocol/clientInfo":{"name":"c","version":"1"},`+
+		`"io.modelcontextprotocol/clientCapabilities":{}}}}`)
+	require.Len(t, resps, 1)
+	res := requireAB(t, resps[0])
+	require.Equal(t, "complete", res["resultType"], "served as 2026-07-28")
+
+	// The same call without the _meta version is a pre-filled 2025-11-25
+	// session, which leaves resultType out.
+	resps = serve(t, s, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"q"}}`)
+	require.Len(t, resps, 1)
+	_, has := requireAB(t, resps[0])["resultType"]
+	require.False(t, has)
 }

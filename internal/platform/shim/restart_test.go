@@ -97,6 +97,54 @@ func TestACallWaitsForARestartingEngine(t *testing.T) {
 	require.Equal(t, "engine", body["from"])
 }
 
+// After a restart the shim forwards the client's next call to the new
+// engine without initialize, which the client sent to the old one: the new
+// engine serves it all the same.
+func TestACallAfterAnEngineRestartIsServedWithoutInitialize(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(socketDir(t), "bot.sock")
+	ln, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "old"}, mcpserver.Tool{
+		Name: "query",
+		Call: func(context.Context, json.RawMessage) (any, error) { return map[string]string{"from": "first"}, nil },
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	conns := make(chan net.Conn, 1)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		_ = ln.Close() // the engine stops listening first, as one that restarts does
+		conns <- conn
+		_ = srv.Serve(ctx, conn, conn)
+	}()
+	c, _ := startShimWaiting(t, socket, 30*time.Second)
+	init := c.request(t, "initialize", map[string]any{
+		"protocolVersion": "2025-06-18", "capabilities": map[string]any{},
+		"clientInfo": map[string]any{"name": "agent", "version": "1"},
+	})
+	require.Equal(t, "2025-06-18", init["protocolVersion"], "%v", init)
+	_, err = c.in.Write([]byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"))
+	require.NoError(t, err)
+	body, isError := c.call(t, "query")
+	require.False(t, isError, "%v", body)
+	require.Equal(t, "first", body["from"])
+
+	// The engine restarts: its connection ends, and a new engine with the
+	// real server comes up on the same socket.
+	(<-conns).Close()
+	<-stopped
+	engineAfter(t, socket, 300*time.Millisecond)
+	body, isError = c.call(t, "query")
+	require.False(t, isError, "%v", body)
+	require.Equal(t, "engine", body["from"], "the new engine served a call that came without initialize")
+}
+
 func TestAStoppedEngineIsWaitedForOnce(t *testing.T) {
 	t.Parallel()
 	socket := filepath.Join(socketDir(t), "bot.sock")

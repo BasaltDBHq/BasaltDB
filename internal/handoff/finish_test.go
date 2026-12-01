@@ -197,6 +197,49 @@ func TestARefusedPendingLoginIsNotAnError(t *testing.T) {
 	require.False(t, has)
 }
 
+// On the database relay path a .pending credential the database refused
+// is sent once: later reads answer from that refusal with no login, until
+// the file holds another credential. Off the relay path it is tried each
+// time, as before.
+// pendingDSN is a .pending credential for the finisher's role and
+// database with password.
+func pendingDSN(password string) []byte {
+	u := url.URL{Scheme: "postgres", User: url.UserPassword("bt_agent_bot", password), Host: "db:5432", Path: "/app"}
+	return []byte(u.String() + "\n")
+}
+
+func TestARefusedPendingCredentialIsSentOnceThroughTheRelay(t *testing.T) {
+	t.Parallel()
+	id := uuid.Must(uuid.NewV7())
+	for _, relay := range []bool{true, false} {
+		f, _, _ := fileFinisher(t, id)
+		f.RelayPath = relay
+		require.Equal(t, relay, f.OwnFirst())
+		pending := f.CredFile + config.PendingSuffix
+		require.NoError(t, config.WriteFile(pending, pendingDSN("new")))
+		logins := 0
+		f.Connect = func(context.Context, string) (AgentLogin, error) {
+			logins++
+			return nil, fmt.Errorf("failed to connect: %w", &pgconn.PgError{Code: "28P01", Message: "password authentication failed"})
+		}
+		for range 3 {
+			recorded, has, err := f.PendingRecorded(context.Background(), id)
+			require.NoError(t, err)
+			require.False(t, recorded)
+			require.False(t, has)
+		}
+		if !relay {
+			require.Equal(t, 3, logins, "off the relay path every read logs in")
+			continue
+		}
+		require.Equal(t, 1, logins, "one wrong password per .pending credential")
+		require.NoError(t, config.WriteFile(pending, pendingDSN("newer")))
+		_, _, err := f.PendingRecorded(context.Background(), id)
+		require.NoError(t, err)
+		require.Equal(t, 2, logins, "another credential is tried")
+	}
+}
+
 // Supabase's pooler not knowing the role (XX000 "Tenant or user not
 // found") is a refused login, as basalt init --remote reads it, not an
 // error on every status call.

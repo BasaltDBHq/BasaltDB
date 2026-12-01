@@ -260,7 +260,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 		env.keys = ev.Keys
 	}
 	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, log)
-	env.reserves = &reserveSet{}
+	env.reserves = &reserveSet{dir: env.stateDir}
 	env.handoff = wireHandoff(restart.Handoff)
 	env.reload = askReload
 	if restart.Removal != nil {
@@ -684,7 +684,8 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	}
 	// On the relay path a statement never runs past the relay's idle
 	// timeout, which closes a connection with no bytes for 10 minutes.
-	if pgdial.OnRelayPath(ctx, pool.Config().ConnConfig, dbRelay) {
+	onRelay := pgdial.OnRelayPath(ctx, pool.Config().ConnConfig, dbRelay)
+	if onRelay {
 		limits.StatementTimeout = min(limits.StatementTimeout, pgdial.RelayMaxStatementTimeout)
 	}
 	if env.rotated != nil {
@@ -694,7 +695,7 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		})
 	}
 	finisher := agentFinisher(env.configPath, a.Name, a.Store.CredentialFile, files,
-		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, log)
+		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, onRelay, log)
 	// Every read a tool call makes on the agent's connection is charged to
 	// the call's result budget (CONTRACT.md, QUERY_TIMEOUT SIZE_LIMIT, one
 	// budget per call). Reads outside a call (upkeep, the person's socket)

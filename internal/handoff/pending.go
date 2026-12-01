@@ -59,6 +59,10 @@ const fastEvery = 15 * time.Second
 // reached waits before it is probed again.
 const reuseFor = 5 * time.Minute
 
+// relayRetry is how long a SET_UP address waits before it is probed through
+// the database relay again after the relay itself did not carry the probe.
+const relayRetry = time.Minute
+
 // State is what status reports about the connect-only setup.
 type State struct {
 	Setup config.Setup
@@ -348,8 +352,21 @@ func (p *Pending) step(ctx context.Context) {
 			return
 		}
 	}
-	var rd *RelayDatabaseError
+	var (
+		rd *RelayDatabaseError
+		ru *RelayUnavailableError
+	)
 	switch {
+	case errors.As(err, &ru):
+		// Nothing about the database: the setup keeps waiting, with no
+		// problem, and probes again after relayRetry, not every 15
+		// seconds, so a relay that limits the account is not pressed.
+		p.o.Log.Warn("the database relay did not carry the probe; the engine tries again", "setupId", setup.SetupID, "err", ru.Err)
+		p.waiting("", nil)
+		p.mu.Lock()
+		p.notBefore = p.o.Now().Add(relayRetry)
+		p.mu.Unlock()
+		return
 	case errors.As(err, &rd):
 		p.o.Log.Warn("the database relay could not reach the collected database", "setupId", setup.SetupID)
 		p.waitingFrom(ProblemRelayDatabaseUnreachable, &addr, rd.Address)

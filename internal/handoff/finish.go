@@ -2,11 +2,14 @@ package handoff
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
+	"strconv"
 	"sync"
 	"time"
 
@@ -54,6 +57,13 @@ type Finisher struct {
 	Password interface{ Set(string) }
 	Reset    func()
 	Log      *slog.Logger
+	// RelayPath: the agent's connections go through the database relay,
+	// whose address every relay user shares and a host may ban after wrong
+	// passwords. The .pending credential is then tried only after the
+	// engine's own credential shows the setup recorded or is refused
+	// (OwnFirst), and a .pending credential the database refused is not
+	// tried again until the file changes.
+	RelayPath bool
 
 	mu sync.Mutex
 	// pending is the .pending credential last seen to log in and find the
@@ -65,6 +75,20 @@ type Finisher struct {
 	// warnedOtherDB is the setup the other-database warning was logged for,
 	// so it is logged once per setup, not on every call.
 	warnedOtherDB uuid.UUID
+	// refusedPending is the .pending credential the database refused on the
+	// relay path (refusedKey), "" when none: it is not tried again.
+	refusedPending string
+}
+
+// OwnFirst reports whether the .pending credential is tried only after the
+// engine's own credential (the relay path).
+func (f *Finisher) OwnFirst() bool { return f.RelayPath }
+
+// refusedKey stands for a .pending credential as read: the file's identity
+// and its password, hashed, so a new file or a new password is tried anew.
+func refusedKey(fi os.FileInfo, password string) string {
+	sum := sha256.Sum256([]byte(fi.ModTime().UTC().Format(time.RFC3339Nano) + "\x00" + strconv.FormatInt(fi.Size(), 10) + "\x00" + password))
+	return hex.EncodeToString(sum[:])
 }
 
 type pendingCredential struct {
@@ -99,11 +123,27 @@ func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded,
 		f.warnOtherDB(id, path)
 		return false, false, nil
 	}
+	key := refusedKey(fi, password)
+	if f.RelayPath {
+		f.mu.Lock()
+		refused := f.refusedPending == key
+		f.mu.Unlock()
+		if refused {
+			// Refused once through the relay: one wrong password per
+			// .pending credential, never one per call.
+			return false, false, nil
+		}
+	}
 	ctx, cancel := context.WithTimeout(ctx, pendingLoginTimeout)
 	defer cancel()
 	conn, err := f.Connect(ctx, dsn)
 	switch {
 	case setup.LoginRefused(f.Errors, err):
+		if f.RelayPath {
+			f.mu.Lock()
+			f.refusedPending = key
+			f.mu.Unlock()
+		}
 		return false, false, nil // the person has not run the code yet
 	case err != nil:
 		return false, false, err

@@ -89,21 +89,40 @@ func TestRelayPathBanIsItsOwnProblem(t *testing.T) {
 	require.Contains(t, got.PersonMessage, "203.0.113.7:5432")
 }
 
+// A probe the relay itself did not carry (down, rate limited, a grant
+// refused) says nothing of the database: the setup keeps waiting with no
+// problem, not DATABASE_UNREACHABLE_FROM_BOT, and the next probe waits a
+// minute instead of 15 seconds.
+func TestRelaySideFailureKeepsWaiting(t *testing.T) {
+	t.Parallel()
+	prober := &fakeProber{err: &RelayUnavailableError{Err: errors.New("RATE_LIMITED")}}
+	p, _ := relayPending(t, prober, "")
+	p.Step(context.Background())
+	st := p.State()
+	require.Equal(t, PhaseWaiting, st.Phase)
+	require.Empty(t, st.Problem)
+	require.Equal(t, 1, prober.relayProbes)
+	p.Step(context.Background())
+	require.Equal(t, 1, prober.relayProbes, "no second probe within relayRetry")
+}
+
 // ProbeRelay maps what the relay probe found to the probe's own answers:
 // ADDRESS_INVALID for a host the relay path does not carry, the relay's
-// unreachable close as it is, and every other failure a reach reason.
+// unreachable close as it is, TLS_NOT_VERIFIED for a certificate or a
+// plain-text answer, and anything else a failure on the relay's side.
 func TestProbeRelayAnswers(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
 		err    error
 		reason string
 		is     error
+		relay  bool
 	}{
 		"not carried":       {err: setupcode.ErrAddressInvalid, is: setupcode.ErrAddressInvalid},
 		"no tls":            {err: pgtls.ErrNoTLS, reason: ReasonTLSNotVerified},
 		"bad certificate":   {err: &tls.CertificateVerificationError{Err: x509.UnknownAuthorityError{}}, reason: ReasonTLSNotVerified},
-		"timeout":           {err: context.DeadlineExceeded, reason: ReasonTimeout},
-		"relay down":        {err: errors.New("the database relay does not answer"), reason: ReasonNoRoute},
+		"timeout":           {err: context.DeadlineExceeded, relay: true},
+		"relay down":        {err: errors.New("the database relay does not answer"), relay: true},
 		"relay unreachable": {err: &RelayDatabaseError{Address: "203.0.113.7:5432"}},
 	} {
 		var host string
@@ -113,13 +132,19 @@ func TestProbeRelayAnswers(t *testing.T) {
 		require.Error(t, err, name)
 		require.Equal(t, grantHost, host, name)
 		require.Equal(t, grantPort, port, name)
-		var re *ReachError
+		var (
+			re *ReachError
+			ru *RelayUnavailableError
+		)
 		switch {
 		case tc.is != nil:
 			require.ErrorIs(t, err, tc.is, name)
 		case tc.reason != "":
 			require.ErrorAs(t, err, &re, name)
 			require.Equal(t, tc.reason, re.Reason, name)
+		case tc.relay:
+			require.ErrorAs(t, err, &ru, name)
+			require.ErrorIs(t, err, tc.err, name)
 		default:
 			var rd *RelayDatabaseError
 			require.ErrorAs(t, err, &rd, name)

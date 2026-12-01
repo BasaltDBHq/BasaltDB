@@ -101,10 +101,7 @@ func TestRelayProbeError(t *testing.T) {
 	var rd *handoff.RelayDatabaseError
 	require.ErrorAs(t, relayProbeError(fmt.Errorf("tls: %w", &pgdial.RelayClosedError{Code: 4105, Reason: "DATABASE_UNREACHABLE 203.0.113.7:5432"})), &rd)
 	require.Equal(t, "203.0.113.7:5432", rd.Address)
-	r, ok := handoff.ReachOf(relayProbeError(&pgdial.RelayClosedError{Code: 4105}))
-	require.True(t, ok)
-	require.Equal(t, handoff.ReasonNoRoute, r.Reason, "a reach report says NO_ROUTE")
-	r, ok = handoff.ReachOf(relayProbeError(&pgdial.RelayClosedError{Code: 4107, Reason: "ADDRESS_REFUSED"}))
+	r, ok := handoff.ReachOf(relayProbeError(&pgdial.RelayClosedError{Code: 4107, Reason: "ADDRESS_REFUSED"}))
 	require.True(t, ok)
 	require.Equal(t, handoff.ReasonAddressRefused, r.Reason)
 	require.Equal(t, handoff.RelayOutcome{Close: "ADDRESS_REFUSED", Reach: "ADDRESS_REFUSED"}, relayOutcome(&pgdial.RelayClosedError{Code: 4107}))

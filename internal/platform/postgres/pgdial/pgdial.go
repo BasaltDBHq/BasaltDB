@@ -168,11 +168,10 @@ func poolConfig(dsn string, trust func() *trustprofile.Set, relay RelaySource) (
 	cfg.BeforeConnect = func(ctx context.Context, cc *pgx.ConnConfig) error {
 		rl, err := route(ctx, &cc.Config, trust(), relay)
 		if err == nil && rl != nil && rl.Logins != nil {
-			// The pool's logins through the relay: one at a time until one
-			// succeeds, and never again with a password the database
-			// refused (CONTRACT.md, Database relay, Probing and the first
-			// login).
-			rl.Logins.install(&cc.Config)
+			// The pool's logins through the relay: one at a time, and
+			// never again with a credential the database refused
+			// (CONTRACT.md, Database relay, Probing and the first login).
+			rl.Logins.install(&cc.Config, true)
 		}
 		return err
 	}
@@ -207,12 +206,24 @@ func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay
 // relay with that agent's relay, as the agent's pool does (PoolConfig);
 // nil relay is Connect. Never use it for a probe with a wrong password:
 // through the relay, a host may ban the address the relay uses.
+// Through the relay its login waits its turn at the agent's LoginGate and
+// a refusal is recorded there, as the pool's are.
 func ConnectEngine(ctx context.Context, dsn string, relay RelaySource) (*pgx.Conn, error) {
-	return connectEngine(ctx, dsn, Trust(), relay)
+	return connectEngine(ctx, dsn, Trust(), relay, true)
 }
 
-// connectEngine is ConnectEngine with set's profiles and relay's relay.
-func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay RelaySource) (*pgx.Conn, error) {
+// ConnectPending is ConnectEngine for a credential the database is
+// expected to refuse until the person acts (a .pending credential, before
+// its code ran): through the relay its login waits its turn and is refused
+// at once for a credential the gate holds refused, but its own refusal is
+// not recorded. The caller limits how often it tries.
+func ConnectPending(ctx context.Context, dsn string, relay RelaySource) (*pgx.Conn, error) {
+	return connectEngine(ctx, dsn, Trust(), relay, false)
+}
+
+// connectEngine is ConnectEngine with set's profiles and relay's relay;
+// record says whether the gate records the login's refusal.
+func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay RelaySource, record bool) (*pgx.Conn, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
@@ -222,10 +233,8 @@ func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay
 	if err != nil {
 		return nil, err
 	}
-	if rl != nil && rl.Logins != nil && rl.Logins.refused(cfg.User, cfg.Password) {
-		// The pool's login with this password was refused through the
-		// relay: a single connection does not send it again either.
-		return nil, errLoginRejected()
+	if rl != nil && rl.Logins != nil {
+		rl.Logins.install(&cfg.Config, record)
 	}
 	if rl != nil && rl.Reserve != nil {
 		cfg.DialFunc = rl.Reserve.wrap(cfg.DialFunc)

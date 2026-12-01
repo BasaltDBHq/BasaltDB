@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -148,9 +149,10 @@ type loginDatabase struct {
 
 	mu       sync.Mutex
 	logins   int
-	answered time.Time
-	// early counts startup messages that came before the first answer.
-	early int
+	inflight int
+	// overlap counts startup messages that came while another login was
+	// still waiting for its answer.
+	overlap int
 }
 
 func (d *loginDatabase) serve(c net.Conn, _ *seen) {
@@ -174,26 +176,26 @@ func (d *loginDatabase) serve(c net.Conn, _ *seen) {
 	}
 	d.mu.Lock()
 	d.logins++
-	if d.logins > 1 && d.answered.IsZero() {
-		d.early++
+	if d.inflight > 0 {
+		d.overlap++
 	}
+	d.inflight++
 	d.mu.Unlock()
 	time.Sleep(d.delay)
+	_, err := tc.Write(d.answer)
 	d.mu.Lock()
-	if d.answered.IsZero() {
-		d.answered = time.Now()
-	}
+	d.inflight--
 	d.mu.Unlock()
-	if _, err := tc.Write(d.answer); err != nil {
+	if err != nil {
 		return
 	}
 	_, _ = io.Copy(io.Discard, tc)
 }
 
-func (d *loginDatabase) counts() (logins, early int) {
+func (d *loginDatabase) counts() (logins, overlap int) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.logins, d.early
+	return d.logins, d.overlap
 }
 
 // okAnswer is AuthenticationOk and ReadyForQuery.
@@ -245,7 +247,7 @@ func TestRelayWrongPasswordLogsInOnce(t *testing.T) {
 	db := &loginDatabase{cert: f.ca.leaf(t, relayPooler), answer: pgError("28P01", "password authentication failed"), delay: 300 * time.Millisecond}
 	relayURL, s := fakeRelay(t, f.keys, honestOpening, db.serve)
 	r := f.relay(t, relayPooler, 6543, relayURL)
-	r.Logins = NewLoginGate()
+	r.Logins = NewLoginGate(nil)
 	pool := f.gatedPool(t, relayDSN(relayPooler, 6543, "sslmode=verify-full"), r)
 
 	for i, err := range acquireThree(pool) {
@@ -263,7 +265,7 @@ func TestRelayWrongPasswordLogsInOnce(t *testing.T) {
 	require.Equal(t, "28P01", pgErr.Code)
 	require.Equal(t, 1, s.get().sockets, "a later connection with the refused password dials nothing")
 
-	_, err = connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r })
+	_, err = connectEngine(context.Background(), relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.set, func(context.Context) *Relay { return r }, true)
 	require.ErrorAs(t, err, &pgErr)
 	require.Equal(t, "28P01", pgErr.Code)
 	require.Equal(t, 1, s.get().sockets, "a single connection with the refused password dials nothing either")
@@ -295,27 +297,121 @@ func TestRelayWrongPasswordLogsInOnce(t *testing.T) {
 	require.Equal(t, 2, logins, "the new password is tried, once")
 }
 
-// With the right password the first login is alone: the pool's other
-// connections log in only after the database answered it, and then as
-// usual.
-func TestRelayFirstLoginIsAlone(t *testing.T) {
+// Every login through the relay is alone, the first and every later one:
+// a connection logs in only after the database answered the one before,
+// so a password changed under a running pool is never sent twice at once.
+func TestRelayLoginsAreOneAtATime(t *testing.T) {
 	t.Parallel()
 	f := newRelayFixture(t)
-	db := &loginDatabase{cert: f.ca.leaf(t, relayPooler), answer: okAnswer(), delay: 300 * time.Millisecond}
+	db := &loginDatabase{cert: f.ca.leaf(t, relayPooler), answer: okAnswer(), delay: 200 * time.Millisecond}
 	url, _ := fakeRelay(t, f.keys, honestOpening, db.serve)
 	r := f.relay(t, relayPooler, 6543, url)
-	r.Logins = NewLoginGate()
+	r.Logins = NewLoginGate(nil)
 	pool := f.gatedPool(t, relayDSN(relayPooler, 6543, "sslmode=verify-full"), r)
 	for _, err := range acquireThree(pool) {
 		require.NoError(t, err)
 	}
-	logins, early := db.counts()
-	require.Equal(t, 3, logins)
-	require.Zero(t, early, "no login reached the database before the first one was answered")
+	pool.Reset()
+	for _, err := range acquireThree(pool) {
+		require.NoError(t, err)
+	}
+	logins, overlap := db.counts()
+	require.Equal(t, 6, logins)
+	require.Zero(t, overlap, "no login reached the database while another waited for its answer")
+}
+
+// With channel_binding=require on a direct host, pgx's SCRAM-SHA-256-PLUS
+// needs the connection to be its own TLS connection: the gate reads the
+// login's answer without wrapping it, so a gated login gets as far as
+// sending its SCRAM message.
+func TestRelayGateKeepsChannelBinding(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	db, done := signaling(tlsDatabaseAsking(f.ca.leaf(t, relayDirect), authRequest(10, []byte("SCRAM-SHA-256-PLUS\x00SCRAM-SHA-256\x00\x00"))))
+	url, s := fakeRelay(t, f.keys, honestOpening, db)
+	r := f.relay(t, relayDirect, 5432, url)
+	r.Logins = NewLoginGate(nil)
+	pool := f.gatedPool(t, relayDSN(relayDirect, 5432, "sslmode=verify-full"), r)
+	err := pool.Ping(context.Background())
+	require.Error(t, err, "the fake database ends the exchange")
+	require.NotContains(t, err.Error(), "channel binding")
+	waitFor(t, done)
+	require.True(t, s.get().password, "the SCRAM-SHA-256-PLUS message was sent")
+}
+
+// memLogins is a LoginStore in memory.
+type memLogins struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+func (m *memLogins) Load() ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.keys...), nil
+}
+
+func (m *memLogins) Save(keys []string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.keys = append([]string(nil), keys...)
+	return nil
+}
+
+// A refused credential is kept in the agent's store, so a gate made after
+// a restart refuses it without dialing; the oldest goes past maxRefused,
+// and a login that succeeds clears them all (the credential changed).
+func TestRelayRefusedCredentialSurvivesARestart(t *testing.T) {
+	t.Parallel()
+	store := &memLogins{}
+	g := NewLoginGate(store)
+	key := loginKey("agent", "secret")
+	g.record(key, loginRejected)
+	require.Len(t, store.keys, 1)
+	require.True(t, NewLoginGate(store).isRefused(key), "after a restart")
+	for i := range maxRefused {
+		g.record(loginKey("agent", strconv.Itoa(i)), loginRejected)
+	}
+	require.Len(t, store.keys, maxRefused)
+	require.False(t, NewLoginGate(store).isRefused(key), "the oldest went first")
+	g.record(loginKey("agent", "right"), loginOK)
+	require.Empty(t, store.keys)
+	require.False(t, NewLoginGate(store).isRefused(loginKey("agent", "0")))
+}
+
+// The engine's single connections take their turn at the gate too: one
+// refused through ConnectEngine is refused for the pool without dialing,
+// while a .pending credential's refusal (ConnectPending) is not recorded.
+func TestRelaySingleConnectionsShareTheGate(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	db := &loginDatabase{cert: f.ca.leaf(t, relayPooler), answer: pgError("28P01", "password authentication failed")}
+	url, s := fakeRelay(t, f.keys, honestOpening, db.serve)
+	r := f.relay(t, relayPooler, 6543, url)
+	r.Logins = NewLoginGate(nil)
+	src := func(context.Context) *Relay { return r }
+	dsn := relayDSN(relayPooler, 6543, "sslmode=verify-full")
+
+	_, err := connectEngine(context.Background(), dsn, f.set, src, false)
+	require.Error(t, err)
+	_, err = connectEngine(context.Background(), dsn, f.set, src, false)
+	require.Error(t, err)
+	require.Equal(t, 2, s.get().sockets, "a .pending refusal is not recorded")
+
+	_, err = connectEngine(context.Background(), dsn, f.set, src, true)
+	require.Error(t, err)
+	require.Equal(t, 3, s.get().sockets)
+	require.Error(t, f.gatedPool(t, dsn, r).Ping(context.Background()))
+	_, err = connectEngine(context.Background(), dsn, f.set, src, false)
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	require.Equal(t, "28P01", pgErr.Code)
+	require.Equal(t, 3, s.get().sockets, "recorded: neither the pool nor a single connection dials again")
 }
 
 // The login's answer is read from the bytes after TLS: AuthenticationOk
-// proves the password, 28P01 refuses it, and a SASL step, a parameter or
+// proves the credential, class 28 or a pooler not knowing the user refuses
+// it, and a SASL step, a parameter or
 // another error says nothing yet or nothing about the password.
 func TestLoginAnswer(t *testing.T) {
 	t.Parallel()
@@ -326,8 +422,9 @@ func TestLoginAnswer(t *testing.T) {
 		"ok":                 {authRequest(0, nil), loginOK},
 		"sasl step":          {authRequest(10, []byte("SCRAM-SHA-256\x00\x00")), -1},
 		"wrong password":     {pgError("28P01", "password authentication failed"), loginRejected},
-		"no such role":       {pgError("28000", "role does not exist"), loginUnknown},
-		"pooler tenant":      {pgError("XX000", "Tenant or user not found"), loginUnknown},
+		"no such role":       {pgError("28000", "role does not exist"), loginRejected},
+		"pooler tenant":      {pgError("XX000", "Tenant or user not found"), loginRejected},
+		"other internal":     {pgError("XX000", "something broke"), loginUnknown},
 		"parameter":          {append([]byte{'S', 0, 0, 0, 8}, "a\x00b\x00"...), -1},
 		"bad length":         {[]byte{'R', 0, 0, 0, 1}, loginUnknown},
 		"error without code": {append([]byte{'E', 0, 0, 0, 5}, 0), loginUnknown},
@@ -341,12 +438,12 @@ func TestLoginAnswer(t *testing.T) {
 	require.True(t, more, "a message split across reads waits for the rest")
 
 	// Split across reads, after a SASL step.
-	a := &loginAttempt{gate: NewLoginGate(), key: loginKey("u", "p")}
+	a := &loginAttempt{gate: NewLoginGate(nil), key: loginKey("u", "p"), record: true}
 	w := &loginWatch{a: a}
 	stream := append(authRequest(10, []byte("SCRAM-SHA-256\x00\x00")), pgError("28P01", "password authentication failed")...)
 	for i := range stream {
 		w.see(stream[i : i+1])
 	}
-	_, rejected := a.gate.state(loginKey("u", "p"))
+	rejected := a.gate.isRefused(loginKey("u", "p"))
 	require.True(t, rejected)
 }

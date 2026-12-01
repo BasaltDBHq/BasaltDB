@@ -97,7 +97,7 @@ func relayProbeError(err error) error {
 		// reach reason ADDRESS_REFUSED, which is ADDRESS_INVALID.
 		return &handoff.ReachError{Reason: closed.ReachReason()}
 	case errors.As(err, &closed) && closed.Name() == handoff.RelayCloseUnreachable:
-		return &handoff.RelayDatabaseError{Address: closed.Address(), Reason: closed.ReachReason()}
+		return &handoff.RelayDatabaseError{Address: closed.Address()}
 	}
 	return err
 }
@@ -118,8 +118,22 @@ func relayOutcome(err error) handoff.RelayOutcome {
 // of each per agent name: a pool the engine builds anew (a reload, a
 // changed limit) keeps them, so a refused password is not sent again.
 type reserveSet struct {
+	// dir is the engine's state directory, where each agent's gate keeps
+	// the credentials the database refused through the relay; "" keeps
+	// them in memory.
+	dir string
+
 	mu sync.Mutex
 	m  map[string]agentRelayState
+}
+
+// gate is agent's first-login gate, with its refused credentials kept in
+// dir when there is one.
+func (s *reserveSet) gate(agent string) *pgdial.LoginGate {
+	if s == nil || s.dir == "" {
+		return pgdial.NewLoginGate(nil)
+	}
+	return pgdial.NewLoginGate(handofffiles.RefusedLoginFile{Dir: s.dir, Agent: agent})
 }
 
 type agentRelayState struct {
@@ -132,7 +146,7 @@ type agentRelayState struct {
 // own.
 func (s *reserveSet) of(agent string) (*pgdial.Reserve, *pgdial.LoginGate) {
 	if s == nil {
-		return pgdial.NewReserve(), pgdial.NewLoginGate()
+		return pgdial.NewReserve(), pgdial.NewLoginGate(nil)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -141,7 +155,7 @@ func (s *reserveSet) of(agent string) (*pgdial.Reserve, *pgdial.LoginGate) {
 	}
 	r, ok := s.m[agent]
 	if !ok {
-		r = agentRelayState{reserve: pgdial.NewReserve(), logins: pgdial.NewLoginGate()}
+		r = agentRelayState{reserve: pgdial.NewReserve(), logins: s.gate(agent)}
 		s.m[agent] = r
 	}
 	return r.reserve, r.logins

@@ -39,3 +39,27 @@ func TestGrantFile(t *testing.T) {
 	_, err = os.Stat(filepath.Join(dir, "bot.relay-grant.json"))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
+
+// The refused logins are kept as given, in a 0600 file next to the grant;
+// no file is none, and saving none removes it.
+func TestRefusedLoginFile(t *testing.T) {
+	t.Parallel()
+	dir := filepath.Join(t.TempDir(), "state")
+	f := RefusedLoginFile{Dir: dir, Agent: "bot"}
+	got, err := f.Load()
+	require.NoError(t, err)
+	require.Empty(t, got)
+	require.NoError(t, f.Save([]string{"aa", "bb"}))
+	fi, err := os.Stat(filepath.Join(dir, "bot.relay-refused.json"))
+	require.NoError(t, err)
+	require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	got, err = f.Load()
+	require.NoError(t, err)
+	require.Equal(t, []string{"aa", "bb"}, got)
+	got, err = RefusedLoginFile{Dir: dir, Agent: "other_bot"}.Load()
+	require.NoError(t, err)
+	require.Empty(t, got, "each agent has its own")
+	require.NoError(t, f.Save(nil))
+	_, err = os.Stat(filepath.Join(dir, "bot.relay-refused.json"))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}

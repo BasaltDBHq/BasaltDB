@@ -521,7 +521,7 @@ func wireTagFindings(pkgs map[string]*goPkg) ([]string, int) {
 // wireTagsAllowed are tags that spell another system's names.
 var wireTagsAllowed = map[string]string{
 	`internal/status/out/updatecheck/updatecheck.go: json key "tag_name"`: "GitHub's release API names the field",
-	`internal/platform/mcpserver/server.go: json key "_meta"`:             "MCP's own request field",
+	`internal/platform/mcpserver/front.go: json key "_meta"`:              "MCP's own request field",
 }
 
 func TestWireTagsSpellTheContract(t *testing.T) {

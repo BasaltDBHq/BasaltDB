@@ -2454,7 +2454,6 @@ test("TestUseAnotherAccountClearsTheTokenAndThePastedString", async () => {
   await f.describe(WEB_CODE);
   await f.exchangeSignIn("goog-code", "verifier");
   f.confirmBot();
-  f.skipSign = undefined;
   f.step = "paste";
   await f.checkSetup(MARKER);
   assert.equal(f.holdsConnectionString, true);

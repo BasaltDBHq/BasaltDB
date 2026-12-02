@@ -275,7 +275,7 @@ func TestGrantRefusalsAreProblems(t *testing.T) {
 	}{
 		{ErrGrantRevoked, ProblemRelayGrantRevoked, "turned off"},
 		{ErrAccountDeleted, ProblemRelayGrantRevoked, "account was deleted"},
-		{ErrGrantPlan, ProblemRelayPlanLimit, "plan"},
+		{ErrGrantPlan, ProblemRelayPlanLimit, "alpha limits"},
 	} {
 		f := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return "", tc.err })
 		f.clock.add(12 * time.Hour)

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The connect page signs the person in with Google for a setup code whose bot reaches the web only, before anything is pasted, and shows who is signed in, the database relay notice and the account's alpha limits above Approve. It shows its own words when the account already uses the relay for another database, when the bot's access belongs to another account, and while the bot waits for an address the account service refused. Only the setup code, the sign-in state and its PKCE verifier cross the trip to Google, in the tab's session storage, and are deleted on the return. The Remove BasaltDB tab says when the removal also ended the database's relay access, and never asks for a sign-in. Signing in stays off until BasaltVault's Google client is configured.
+
+### Changed
+
+- The engine's `RELAY_PLAN_LIMIT` message speaks of the account's alpha limits instead of a plan.
+
 ## [0.2.0-alpha] - 2026-12-01
 
 ### Added

@@ -6,6 +6,7 @@ import { NOT_A_URL } from "./page.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { deflateRawSync } from "node:zlib";
 
 import { b64urlDecode, b64urlEncode } from "./codec.js";
 // Loaded before any document exists, so the page does not start itself.
@@ -36,7 +37,8 @@ import {
   expiryCountdown,
   openLinkMessage,
 } from "./connect.js";
-import { RemoveFlow, WAIT_MS, computerLine, removalCode, removalItems, removeButtonText } from "./remove.js";
+import { REMOVAL_TEXT, RemoveFlow, WAIT_MS, computerLine, relayDone, removalCode, removalItems, removeButtonText } from "./remove.js";
+import { ACCOUNT_TEXT, GOOGLE_AUTHORIZE, SIGNIN_KEY, beginSignIn, codeNetwork, completeSignIn } from "./signin.js";
 
 // A string box checks by itself: fire its input and let the page's timer
 // (0 ms in these tests) and the answer run.
@@ -298,11 +300,40 @@ function credentials() {
 
 const CRED_ID = b64urlEncode(new Uint8Array([1, 2, 3, 4]));
 
-// A storage that fails the test if the page touches it.
+// guardStorage fails the test if the page touches web storage, with one
+// exception: the session storage key of a web-only code's sign-in
+// (getItem, setItem and removeItem of SIGNIN_KEY). log is every use of it.
 function guardStorage() {
-  const trap = new Proxy({}, { get: () => assert.fail("the page used web storage") });
-  globalThis.localStorage = trap;
-  globalThis.sessionStorage = trap;
+  globalThis.localStorage = new Proxy({}, { get: () => assert.fail("the page used local storage") });
+  const kept = new Map();
+  const log = [];
+  const allowed = (k) => {
+    if (k !== SIGNIN_KEY) assert.fail(`the page used the session storage key ${k}`);
+  };
+  const store = {
+    getItem: (k) => {
+      allowed(k);
+      log.push(["get", k]);
+      return kept.has(k) ? kept.get(k) : null;
+    },
+    setItem: (k, v) => {
+      allowed(k);
+      log.push(["set", k, String(v)]);
+      kept.set(k, String(v));
+    },
+    removeItem: (k) => {
+      allowed(k);
+      log.push(["remove", k]);
+      kept.delete(k);
+    },
+  };
+  globalThis.sessionStorage = new Proxy(store, {
+    get: (t, prop) => {
+      if (!Object.hasOwn(t, prop)) assert.fail(`the page used sessionStorage.${String(prop)}`);
+      return t[prop];
+    },
+  });
+  return { kept, log };
 }
 
 // clock is a fake time: sleep moves it on at once.
@@ -2126,4 +2157,481 @@ test("the passkey list's Remove and Create passkey buttons show their working la
   await add;
   rested(nodes["addpk-go"], label);
   assert.match(nodes["addpk-status"].textContent, /cancelled or timed out/);
+});
+
+// ---- Sign-in for a web-only code (CONTRACT.md, Accounts on the connect
+// service, Sign-in on the connect page) ----
+
+// webOnlyCode is a connect-only code whose payload says network WEB_ONLY,
+// deflated as basalt init writes it.
+const webOnlyCode = (payload = {}) =>
+  `basalt-setup.1.${b64urlEncode(deflateRawSync(Buffer.from(JSON.stringify({ format: 1, setupId: "0199c0de-0000-7000-8000-000000000001", kind: "INSTALL", network: "WEB_ONLY", ...payload }))))}.AbCdEf`;
+const WEB_CODE = webOnlyCode();
+const TOKEN = "eyJhbGciOiJSUzI1NiJ9.google-id-token-Q7.sig";
+const EMAIL = "you@gmail.com";
+const CLIENT_ID = "client-1.apps.googleusercontent.com";
+const ACCOUNT = { email: EMAIL, maxDatabases: 1, openConnections: 3, dailyBytes: "1073741824" };
+const IN_USE = { host: "db.wplmxqhtrzcy.supabase.co" };
+
+function webOnlyService(over = {}) {
+  return service({
+    DescribeSetup: () => ({ body: { summary: connectOnly(), challenge: challenge() } }),
+    ExchangeSignIn: () => ({ body: { idToken: TOKEN, email: EMAIL } }),
+    CheckSetup: () => ({ body: connectOnlyCheck({ account: ACCOUNT }) }),
+    RunSetup: () => ({ body: { passkeys: [{ credentialId: CRED_ID, label: "", checkCode: BASE_POINT_CODE }], ticket: SETUP_TICKET } }),
+    HandoffStatus: () => ({ body: { state: "COLLECTED", phase: "SET_UP", collectedAt: "2026-11-20T10:01:00Z", ticket: SETUP_TICKET } }),
+    ...over,
+  });
+}
+
+function webEnv(fetchFn, over = {}) {
+  const e = env(fetchFn, credentials(), `#${WEB_CODE}`);
+  e.googleClientId = CLIENT_ID;
+  e.went = [];
+  e.navigate = (url) => e.went.push(url);
+  return Object.assign(e, over);
+}
+
+// leave opens a web-only code's link and presses Continue with Google.
+async function leave(svc, guard) {
+  const nodes = fakeDocument();
+  const e = webEnv(svc.fetchFn);
+  const out = start(e);
+  await out.ready;
+  assert.equal(shown(nodes), "s-signin");
+  await nodes["signin-go"].click();
+  assert.equal(e.went.length, 1);
+  return { nodes, e, out, url: new URL(e.went[0]), kept: JSON.parse(guard.kept.get(SIGNIN_KEY)) };
+}
+
+// comeBack loads the page again as Google's return.
+async function comeBack(svc, search) {
+  const nodes = fakeDocument();
+  const e = webEnv(svc.fetchFn, { location: { origin: PORTAL, hash: "", pathname: "/connect/", search } });
+  const out = start(e);
+  await out.ready;
+  return { nodes, e, out, flow: out.flow };
+}
+
+// signedIn takes a web-only code through the sign-in and the passkey to
+// the paste step.
+async function signedIn(svc, guard) {
+  const { url, kept } = await leave(svc, guard);
+  const back = await comeBack(svc, `?state=${url.searchParams.get("state")}&code=goog-code&scope=openid+email`);
+  assert.equal(shown(back.nodes), "s-bot");
+  await back.nodes["same-code"].click();
+  await back.nodes["passkey-go"].click();
+  assert.equal(shown(back.nodes), "s-paste");
+  return { ...back, kept };
+}
+
+// toApprove pastes the string and goes on to the approve step.
+async function toApprove(nodes) {
+  await paste(nodes);
+  assert.equal(shown(nodes), "s-tables");
+  await nodes["tables-next"].click();
+  if (shown(nodes) === "s-labels") await nodes["labels-next"].click();
+  assert.equal(shown(nodes), "s-approve");
+}
+
+const accountRefusal = (status, code, reason, extra = {}) => ({ status, body: JSON.stringify({ code, message: "m", details: [{ type: "basalt.connect.v1.Refusal", debug: { reason, message: "The service's own words, other@example.com", ...extra } }] }) });
+
+test("codeNetwork reads WEB_ONLY from the code's own payload, and nothing from one it cannot read", async () => {
+  assert.equal(await codeNetwork(WEB_CODE), "WEB_ONLY");
+  assert.equal(await codeNetwork(webOnlyCode({ network: undefined })), "");
+  assert.equal(await codeNetwork(CODE), "", "a payload that is not deflate");
+  assert.equal(await codeNetwork("basalt-setup.1.!!.AbCdEf"), "");
+});
+
+test("TestOnlyAWebOnlyCodeShowsTheSignInScreen", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const nodes = fakeDocument();
+  await start(webEnv(svc.fetchFn)).ready;
+  assert.equal(shown(nodes), "s-signin");
+  assert.equal(nodes["signin-title"].textContent, "Sign in to continue");
+  assert.equal(nodes["signin-lead"].textContent, "familite-bot's computer can only reach the web, so its connection to your database will go through BasaltVault's database relay. The relay needs a BasaltVault account.");
+  assert.equal(nodes["signin-go"].textContent, "Continue with Google");
+  assert.equal(nodes["signin-note"].textContent, "We keep your email, your Google account id and the address of the database you connect, in the EU. Never its password or anything in it. Approving and reverting never need an account.");
+  assert.deepEqual(svc.methods(), ["DescribeSetup"]);
+  assert.deepEqual(guard.log, [], "nothing stored before the person presses Continue with Google");
+
+  // A connect-only code without the flag, and a code with a target, go
+  // straight to the code check.
+  for (const [summaryOf, code] of [[connectOnly(), CODE], [summary("INSTALL"), WEB_CODE]]) {
+    const n = fakeDocument();
+    const other = service({ DescribeSetup: () => ({ body: { summary: summaryOf, challenge: challenge() } }) });
+    await start(webEnv(other.fetchFn, { location: { origin: PORTAL, hash: `#${code}` } })).ready;
+    assert.equal(shown(n), "s-bot");
+  }
+
+  // Without a client id the page says sign-in is not available and sends
+  // nothing.
+  const n = fakeDocument();
+  const e = webEnv(svc.fetchFn, { googleClientId: "" });
+  await start(e).ready;
+  await n["signin-go"].click();
+  assert.equal(n["signin-error"].textContent, ACCOUNT_TEXT.signInUnavailable);
+  assert.deepEqual(e.went, []);
+  assert.deepEqual(guard.log, []);
+});
+
+test("TestOtherCodesNeverTouchStorage", async () => {
+  const guard = guardStorage();
+  const nodes = fakeDocument();
+  const { fetchFn, calls } = service({
+    DescribeSetup: () => ({ body: { summary: connectOnly(), challenge: challenge() } }),
+    CheckSetup: () => ({ body: connectOnlyCheck() }),
+    HandoffStatus: () => ({ body: { state: "HELD", phase: "PREVIEW", ticket: PREVIEW_TICKET, reach: { result: "REACHABLE" } } }),
+    RunSetup: () => ({ body: { passkeys: [{ credentialId: CRED_ID, label: "", checkCode: BASE_POINT_CODE }], ticket: SETUP_TICKET } }),
+  });
+  const e = env(fetchFn);
+  await toPaste(nodes, e);
+  await paste(nodes);
+  assert.equal(shown(nodes), "s-tables");
+  assert.equal(nodes["signed-in"].hidden, true);
+  assert.ok(calls.every((c) => !("signIn" in c.body)), "no sign-in is sent");
+  assert.deepEqual(guard.log, [], "the session storage key was never touched");
+});
+
+test("TestBeginSignInStoresExactlyThreeValuesUnderOneKey", async () => {
+  const ops = [];
+  const storage = { setItem: (k, v) => ops.push([k, v]) };
+  const went = [];
+  const url = new URL(await beginSignIn({ setupCode: WEB_CODE, fingerprint: "3f9a 21c0 7d44 e1b2 90ac", clientId: CLIENT_ID, redirectUri: "https://portal.basaltvault.app/connect/" }, { storage, navigate: (u) => went.push(u) }));
+  assert.equal(ops.length, 1);
+  assert.equal(ops[0][0], "basalt.connect.signin");
+  const kept = JSON.parse(ops[0][1]);
+  assert.deepEqual(Object.keys(kept).sort(), ["codeVerifier", "setupCode", "state"]);
+  assert.equal(kept.setupCode, WEB_CODE);
+  assert.match(kept.state, /^[A-Za-z0-9_-]{43}$/);
+  assert.match(kept.codeVerifier, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(went, [url.href]);
+  assert.equal(url.origin + url.pathname, GOOGLE_AUTHORIZE);
+  const q = url.searchParams;
+  assert.equal(q.get("client_id"), CLIENT_ID);
+  assert.equal(q.get("redirect_uri"), "https://portal.basaltvault.app/connect/");
+  assert.equal(q.get("response_type"), "code");
+  assert.equal(q.get("scope"), "openid email");
+  assert.equal(q.get("state"), kept.state);
+  assert.equal(q.get("nonce"), "3f9a 21c0 7d44 e1b2 90ac", "the setup fingerprint");
+  assert.equal(q.get("code_challenge_method"), "S256");
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(kept.codeVerifier)));
+  assert.equal(q.get("code_challenge"), b64urlEncode(digest));
+  assert.equal(q.has("prompt"), false);
+
+  // The page stores the same three values, for the code it read.
+  const guard = guardStorage();
+  const left = await leave(webOnlyService(), guard);
+  assert.deepEqual(Object.keys(left.kept).sort(), ["codeVerifier", "setupCode", "state"]);
+  assert.equal(left.kept.setupCode, WEB_CODE);
+  assert.equal(left.url.searchParams.get("nonce"), "3f9a 21c0 7d44 e1b2 90ac");
+  assert.deepEqual(guard.log.map((l) => l[0]), ["set"]);
+});
+
+test("TestTheConnectionStringIsNeverStored", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const { nodes } = await signedIn(svc, guard);
+  await toApprove(nodes);
+  await nodes.approve.click();
+  assert.equal(shown(nodes), "s-done");
+  const written = guard.log.filter((l) => l[0] === "set").map((l) => l[2]).join("\n");
+  assert.doesNotMatch(written, /Marker-7f3a9c|postgres/);
+  assert.ok(!written.includes(TOKEN), "nor the ID token");
+  assert.ok(!written.includes(EMAIL), "nor the email");
+  assert.equal(guard.kept.size, 0, "nothing is left stored");
+});
+
+test("TestAReturnDeletesTheStoredValuesBeforeAnythingElse", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService({
+    DescribeSetup: () => {
+      assert.equal(guard.kept.has(SIGNIN_KEY), false, "deleted before the first call");
+      return { body: { summary: connectOnly(), challenge: challenge() } };
+    },
+  });
+  // Store as the page does before it leaves.
+  await beginSignIn({ setupCode: WEB_CODE, fingerprint: "3f9a 21c0 7d44 e1b2 90ac", clientId: CLIENT_ID, redirectUri: "https://portal.basaltvault.app/connect/" }, { storage: globalThis.sessionStorage, navigate: () => {} });
+  const { state, codeVerifier } = JSON.parse(guard.kept.get(SIGNIN_KEY));
+  guard.log.length = 0;
+  const back = await comeBack(svc, `?state=${state}&code=goog-code`);
+  assert.deepEqual(guard.log.map((l) => l[0]), ["get", "remove"], "read once, then deleted, and nothing else");
+  assert.deepEqual(svc.methods(), ["DescribeSetup", "ExchangeSignIn"]);
+  assert.deepEqual(svc.calls[1].body, { code: "goog-code", codeVerifier });
+  assert.equal(shown(back.nodes), "s-bot");
+});
+
+test("TestAReturnWithoutStoredValuesStartsOver", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const back = await comeBack(svc, "?state=abc&code=goog-code");
+  assert.equal(shown(back.nodes), "s-code");
+  assert.equal(back.nodes["code-status"].textContent, ACCOUNT_TEXT.startOver);
+  assert.deepEqual(svc.methods(), [], "nothing is sent to the connect service");
+  assert.deepEqual(guard.log.map((l) => l[0]), ["get", "remove"]);
+  assert.equal(completeSignIn({ search: "?state=abc&code=c" }, { getItem: () => null, removeItem: () => {} }), null);
+});
+
+test("TestAReturnWithAWrongStateStartsOver", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const left = await leave(svc, guard);
+  const before = svc.calls.length;
+  const back = await comeBack(svc, `?state=${left.kept.state}x&code=goog-code`);
+  assert.equal(shown(back.nodes), "s-code");
+  assert.equal(back.nodes["code-status"].textContent, ACCOUNT_TEXT.startOver);
+  assert.equal(svc.calls.length, before, "nothing is sent to the connect service");
+  assert.equal(guard.kept.has(SIGNIN_KEY), false, "the stored values are gone all the same");
+});
+
+test("a return where the person cancelled at Google goes back to the sign-in", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const left = await leave(svc, guard);
+  const back = await comeBack(svc, `?state=${left.kept.state}&error=access_denied`);
+  assert.equal(shown(back.nodes), "s-signin");
+  assert.equal(back.nodes["signin-error"].textContent, ACCOUNT_TEXT.cancelled);
+  assert.ok(!svc.methods().includes("ExchangeSignIn"));
+});
+
+test("TestTheTokenIsSentWithCheckSetupAndRunSetupAndKeptOnlyInMemory", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const { nodes, flow, kept } = await signedIn(svc, guard);
+  const ex = svc.calls.find((c) => c.method === "ExchangeSignIn");
+  assert.deepEqual(ex.body, { code: "goog-code", codeVerifier: kept.codeVerifier });
+  assert.equal(nodes["signed-in"].hidden, false);
+  assert.equal(nodes["signed-in-label"].textContent, "Signed in as ");
+  assert.equal(nodes["signed-in-email"].textContent, EMAIL);
+  assert.equal(nodes["signin-other"].textContent, "Use another account");
+  assert.equal(flow.holdsSignIn, true);
+  await toApprove(nodes);
+  await nodes.approve.click();
+  const check = svc.calls.find((c) => c.method === "CheckSetup");
+  const run = svc.calls.find((c) => c.method === "RunSetup");
+  assert.equal(check.body.signIn, TOKEN);
+  assert.equal(run.body.signIn, TOKEN);
+  for (const c of svc.calls.filter((x) => !["CheckSetup", "RunSetup"].includes(x.method))) assert.ok(!c.raw.includes(TOKEN), `${c.method} carries no token`);
+  assert.ok(!everything(nodes).includes(TOKEN), "the token is on the page nowhere");
+  assert.ok(guard.log.every((l) => !String(l[2] ?? "").includes(TOKEN)), "never stored");
+});
+
+test("TestAnExpiredSignInReturnsToTheSignInScreen", async () => {
+  for (const at of ["CheckSetup", "RunSetup"]) {
+    const guard = guardStorage();
+    const svc = webOnlyService({ [at]: () => accountRefusal(401, "unauthenticated", "SIGN_IN_EXPIRED") });
+    const { nodes, flow } = await signedIn(svc, guard);
+    if (at === "CheckSetup") await paste(nodes);
+    else {
+      await toApprove(nodes);
+      await nodes.approve.click();
+    }
+    assert.equal(shown(nodes), "s-signin", at);
+    assert.equal(nodes["signin-error"].textContent, "Your sign-in expired.\nSign in again to continue.");
+    assert.equal(flow.holdsSignIn, false);
+    assert.equal(flow.holdsConnectionString, false);
+    assert.equal(flow.step, "signin");
+  }
+});
+
+test("TestUseAnotherAccountClearsTheTokenAndThePastedString", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const { nodes, flow, e } = await signedIn(svc, guard);
+  nodes["database-url"].value = MARKER;
+  await nodes["signin-other"].click();
+  assert.equal(flow.holdsSignIn, false);
+  assert.equal(flow.email, "");
+  assert.equal(nodes["database-url"].value, "", "the box is emptied");
+  assert.equal(e.went.length, 1);
+  assert.equal(new URL(e.went[0]).searchParams.get("prompt"), "select_account", "Google shows its account chooser");
+  assert.equal(JSON.parse(guard.kept.get(SIGNIN_KEY)).setupCode, WEB_CODE);
+
+  // After CheckSetup the string the flow holds is dropped too.
+  const svc2 = webOnlyService();
+  const f = new Flow({ fetch: svc2.fetchFn, credentials: credentials() });
+  await f.describe(WEB_CODE);
+  await f.exchangeSignIn("goog-code", "verifier");
+  f.confirmBot();
+  f.skipSign = undefined;
+  f.step = "paste";
+  await f.checkSetup(MARKER);
+  assert.equal(f.holdsConnectionString, true);
+  f.signInAgain();
+  assert.equal(f.holdsConnectionString, false);
+  assert.equal(f.holdsSignIn, false);
+  assert.equal(f.check, null);
+  assert.equal(f.step, "signin");
+});
+
+test("TestTheLimitMessageNamesTheDatabaseAndDisablesApprove", async () => {
+  for (const at of ["CheckSetup", "RunSetup"]) {
+    const guard = guardStorage();
+    const svc = webOnlyService({ [at]: () => accountRefusal(400, "failed_precondition", "DATABASE_LIMIT", { databaseInUse: IN_USE }) });
+    const { nodes } = await signedIn(svc, guard);
+    if (at === "CheckSetup") await paste(nodes);
+    else {
+      await toApprove(nodes);
+      await nodes.approve.click();
+    }
+    assert.equal(shown(nodes), "s-approve", at);
+    assert.equal(nodes["ap-refused"].hidden, false);
+    assert.equal(nodes["ap-refused-title"].textContent, "This account already uses the relay for another database.");
+    assert.equal(nodes["ap-refused-text"].textContent, "During the alpha, one account reaches one database through the relay: db.wplmxqhtrzcy.supabase.co. Revoke it in the console, then come back and approve.");
+    assert.equal(nodes.approve.disabled, true);
+    assert.equal(nodes["ap-relay"].hidden, true);
+    assert.equal(nodes["ap-bot"].textContent, "familite-bot");
+    assert.equal(nodes["ap-db"].textContent, "db.example.com");
+    // Back goes to the paste step, Approve on again after a new check.
+    await nodes.back.click();
+    assert.equal(shown(nodes), "s-paste", at);
+  }
+});
+
+test("TestTheOtherAccountMessageDisablesApprove", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService({ CheckSetup: () => accountRefusal(403, "permission_denied", "ACCESS_OTHER_ACCOUNT") });
+  const { nodes } = await signedIn(svc, guard);
+  await paste(nodes);
+  assert.equal(shown(nodes), "s-approve");
+  assert.equal(nodes["ap-refused-title"].textContent, "This bot's database access belongs to another BasaltVault account.");
+  assert.equal(nodes["ap-refused-text"].textContent, "Sign in with the account you set this bot up with, or revoke the access in that account first.");
+  assert.equal(nodes.approve.disabled, true);
+  assert.ok(!everything(nodes).includes("other@example.com"), "the page's own words, naming no account");
+});
+
+test("TestTheRelayNoticeAndTheAccountLineAreAboveApprove", async () => {
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const { nodes } = await signedIn(svc, guard);
+  await toApprove(nodes);
+  assert.equal(nodes["ap-relay"].hidden, false);
+  assert.equal(nodes["ap-relay-title"].textContent, "Through the database relay.");
+  assert.equal(nodes["ap-relay-text"].textContent, "This bot's computer can't reach databases directly. Its encrypted connection to aws-0-eu-central-1.pooler.supabase.com will pass through BasaltVault's database relay.");
+  assert.equal(nodes["ap-relay-sees"].textContent, "We can't read it, and any change would be detected and refused. We can see that the connection exists, when, and how much data.");
+  assert.equal(nodes["ap-account"].hidden, false);
+  assert.equal(nodes["ap-account"].textContent, "Account you@gmail.com · Alpha limits: 1 database, 3 open connections per access, 1 GB a day.");
+  assert.equal(nodes.approve.disabled, false);
+  const at = (id) => HTML.indexOf(`id="${id}"`);
+  assert.ok(at("ap-relay") < at("approve") && at("ap-account") < at("approve"), "above Approve with passkey");
+  assert.doesNotMatch(HTML + readFileSync(new URL("./signin.js", import.meta.url), "utf8"), /\bplan\b/i, "no word about plans");
+
+  // No account in CheckSetup's answer: no Approve.
+  const guard2 = guardStorage();
+  const svc2 = webOnlyService({ CheckSetup: () => ({ body: connectOnlyCheck() }) });
+  const two = await signedIn(svc2, guard2);
+  await toApprove(two.nodes);
+  assert.equal(two.nodes.approve.disabled, true);
+
+  // Any other code: neither.
+  guardStorage();
+  const n = fakeDocument();
+  const other = service({
+    DescribeSetup: () => ({ body: { summary: summary("INSTALL"), challenge: challenge() } }),
+    CheckSetup: () => ({ body: { questions: [], passkeyNeeded: false, database: { host: "db.example.com", port: 5432, database: "app" } } }),
+  });
+  await toPaste(n, env(other.fetchFn));
+  await paste(n);
+  await n["tables-next"].click();
+  assert.equal(shown(n), "s-approve");
+  assert.equal(n["ap-relay"].hidden, true);
+  assert.equal(n["ap-account"].hidden, true);
+});
+
+test("TestARefusalAtCollectIsShownWhileWatching", async () => {
+  const guard = guardStorage();
+  const seen = [];
+  let polls = 0;
+  let nodesRef = null;
+  const answers = [
+    { state: "HELD", phase: "SET_UP", ticket: "t1", collectRefusal: { reason: "DATABASE_LIMIT", message: "x", databaseInUse: IN_USE } },
+    { state: "HELD", phase: "SET_UP", ticket: "t2", collectRefusal: { reason: "ACCOUNT_SERVICE_UNAVAILABLE", message: "x" } },
+    { state: "HELD", phase: "SET_UP", ticket: "t3", collectRefusal: { reason: "ACCOUNT_DELETED", message: "x" } },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t4", collectedAt: "2026-11-20T10:01:00Z" },
+  ];
+  const svc = webOnlyService({
+    HandoffStatus: () => {
+      if (polls > 0) seen.push(nodesRef["pickup-text"].textContent);
+      return { body: answers[Math.min(polls++, answers.length - 1)] };
+    },
+  });
+  const { nodes } = await signedIn(svc, guard);
+  nodesRef = nodes;
+  await toApprove(nodes);
+  await nodes.approve.click();
+  assert.deepEqual(seen, [
+    "Your bot can't pick up the address yet: this account already uses the relay for another database (db.wplmxqhtrzcy.supabase.co). Revoke it in the console; your bot keeps trying.",
+    "BasaltVault accounts can't be reached right now. Your bot keeps trying.",
+    "Your bot can't pick up the address: the BasaltVault account this setup was approved with was deleted. Ask your bot for a new link.",
+  ]);
+  assert.match(nodes["pickup-text"].textContent, /Your bot picked up the address/);
+});
+
+test("TestRemoveShowsTheRelayLineOnlyWhenRelayAccessIsTrue", async () => {
+  assert.ok(removalItems(removeCheck({ relayAccess: true, bots: [] })).some((i) => i.text === "This database's access through the BasaltVault database relay"));
+  assert.ok(!removalItems(removeCheck({ bots: [] })).some((i) => /relay/.test(i.text)));
+  for (const relayAccess of [true, false]) {
+    guardStorage();
+    const nodes = fakeDocument();
+    const { fetchFn } = service({ CheckRemove: () => ({ body: removeCheck({ relayAccess }) }) });
+    start(env(fetchFn, credentials(), "#remove"));
+    nodes["r-database-url"].value = REMOVE_URL;
+    await submit(nodes["r-database-url"]);
+    assert.equal(shownRemove(nodes), "r-review");
+    assert.equal(/database relay/.test(nodes["r-items"].textContent), relayAccess);
+  }
+});
+
+test("TestRemoveDoneShowsTheWarningWhenTheRelayAccessWasNotEnded", async () => {
+  const cases = [
+    [{ relayAccess: true, relayResult: "NOT_ENDED" }, { step: false, note: REMOVAL_TEXT.relay.notEnded, warn: true }],
+    [{ relayAccess: true, relayResult: "ENDED" }, { step: true, note: "This database no longer counts toward your BasaltVault account's limit.", warn: false }],
+    [{}, null],
+  ];
+  for (const [answer, want] of cases) {
+    guardStorage();
+    const nodes = fakeDocument();
+    const { fetchFn } = service({
+      CheckRemove: () => ({ body: removeCheck({ relayAccess: answer.relayAccess === true }) }),
+      RunRemove: () => ({ body: { database: "shop", bots: ["sales_bot"], lines: [], ...answer } }),
+    });
+    start(env(fetchFn, credentials(), "#remove"));
+    nodes["r-database-url"].value = REMOVE_URL;
+    await submit(nodes["r-database-url"]);
+    await nodes["r-remove"].click();
+    assert.equal(shownRemove(nodes), "r-done");
+    if (!want) {
+      assert.equal(nodes["r-relay"].hidden, true);
+      assert.doesNotMatch(nodes["r-steps"].textContent, /relay/);
+      continue;
+    }
+    assert.equal(nodes["r-relay"].hidden, false);
+    assert.equal(nodes["r-relay"].textContent, want.note);
+    assert.equal(nodes["r-relay"].className, want.warn ? "strip warn" : "muted");
+    assert.equal(nodes["r-steps"].textContent.includes("✓ Database relay access ended"), want.step);
+  }
+  assert.equal(REMOVAL_TEXT.relay.notEnded, "We could not end the database relay access right now. It ends by itself within a day, or you can revoke it in the console. The agents' logins are already gone, so nothing can use it.");
+  assert.equal(relayDone({ relayAccess: false, relayResult: "ENDED" }), null);
+});
+
+test("TestRemoveNeverAsksForSignIn", async () => {
+  const guard = guardStorage();
+  const nodes = fakeDocument();
+  const { fetchFn, calls, methods } = service({
+    DescribeSetup: () => ({ body: { summary: { setupId: "s1", kind: "AGENT", target: { host: "db.example.com", port: 5432, database: "shop" } } } }),
+    CheckRemove: () => ({ body: removeCheck({ relayAccess: true }) }),
+    RunRemove: () => ({ body: { database: "shop", bots: [], lines: [], relayAccess: true, relayResult: "ENDED" } }),
+  });
+  const e = webEnv(fetchFn, { location: { origin: PORTAL, hash: `#remove=${WEB_CODE}` } });
+  await start(e).ready;
+  nodes["r-database-url"].value = REMOVE_URL;
+  await submit(nodes["r-database-url"]);
+  await nodes["r-remove"].click();
+  assert.equal(shownRemove(nodes), "r-done");
+  assert.ok(!methods().includes("ExchangeSignIn"));
+  assert.ok(calls.every((c) => !("signIn" in c.body)));
+  assert.equal(nodes["s-signin"].hidden, true);
+  assert.deepEqual(e.went, []);
+  assert.deepEqual(guard.log, []);
 });

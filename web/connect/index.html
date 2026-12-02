@@ -21,12 +21,13 @@
   <link rel="modulepreload" href="../lib/picks.js" integrity="sha384-+FO9thuxATBUglNIPSfoZYzKLFURCembsemXpxqZ5DzqX94eXf5brXAiTzN9wQ8H">
   <link rel="modulepreload" href="../lib/pickviews.js" integrity="sha384-BytItDacs/UqEsTyea9Pdd56yhISnBMtmq29BahV7Ip57MbFIOlSsp1vHJpFGDcE">
   <link rel="modulepreload" href="../lib/relay.js" integrity="sha384-oDaJA/d2qGOdBC6Lm6dHkQFE3WBholBzb2p2aeM4iAdQ/3cfHFtiKvSy+9pmTD/i">
-  <link rel="modulepreload" href="../lib/remove.js" integrity="sha384-Qsi6eQcDs/2C+oSkUvZL+3+8527xMHSwfCzLA2RqN0+9w02NwXGz9B4AAJvcharn">
+  <link rel="modulepreload" href="../lib/remove.js" integrity="sha384-+GhsHsVuHBzAtjZVIIWWI2+0GhdHZHnqEBRnS1KMiDEA0c2n9zMtL/f/aWYyQZrq">
   <link rel="modulepreload" href="../lib/repair.js" integrity="sha384-HkJl9aDNug2+VopgohfSBPxXO+/AOQLiGndqOl2w/dv8zQ3JJzzjif2AyVXG19tI">
   <link rel="modulepreload" href="../lib/requestfile.js" integrity="sha384-xiJ/EJcVadxBsme/5iGzfgTEkh7Z8n3zEK7cAKo2UVGeU6MXwWS+7s1XVP6Cbarn">
   <link rel="modulepreload" href="../lib/scope.js" integrity="sha384-1kT1XOUjrzGXpysrmDKcCXoCWsWrcavn3T8SgAPLSoC7WLbf+Er7zzprfqz8uhNb">
+  <link rel="modulepreload" href="../lib/signin.js" integrity="sha384-/LXYijgzTsNDPVMGwaBh6BSnLq7YbIeNw+FfFL4TI9Li22ps7xSO6VXQ2a7janRc">
   <link rel="modulepreload" href="../lib/transport.js" integrity="sha384-fmaF1B7m6aioKcEJxQqfEJUIzbf/1AkZfuiiV/jhdK47t9PoulK6uwbz6ho2AYws">
-  <script type="module" src="../lib/connect.js" integrity="sha384-lDBPiGGdDldkPb1krga5aDfxFYfzKCSqRcqrjrwTC3rq0aFup+Np58xWBq/tlye9"></script>
+  <script type="module" src="../lib/connect.js" integrity="sha384-V8zP1QfEgKJeSfyv0mGezDa5FBJflICGkGXkzA+Zi2h2dw0igurFeA9y1EDvCKgM"></script>
   <!-- sri:end -->
 </head>
 <body class="connect-page">
@@ -67,6 +68,14 @@
       <p id="code-status" class="muted" role="status"></p>
     </section>
 
+    <section id="s-signin" class="screen" hidden>
+      <h1 id="signin-title"></h1>
+      <p id="signin-lead" class="muted"></p>
+      <p id="signin-error" class="strip bad" role="alert" hidden></p>
+      <button id="signin-go" type="button"></button>
+      <p id="signin-note" class="muted small"></p>
+    </section>
+
     <section id="s-bot" class="screen" hidden>
       <div class="bot">
         <span id="avatar" class="avatar" aria-hidden="true"></span>
@@ -102,6 +111,7 @@
     </section>
 
     <section id="s-paste" class="screen" hidden>
+      <p id="signed-in" class="muted small" hidden><span id="signed-in-label"></span><strong id="signed-in-email"></strong> · <button id="signin-other" type="button" class="link"></button></p>
       <h1><label for="database-url">Paste your database connection string</label></h1>
       <div class="secret-field">
         <input id="database-url" class="text" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="postgresql://…">
@@ -233,6 +243,15 @@
         <p id="ap-counts" class="muted"></p>
         <p id="ap-limits" class="muted">It changes up to 10 rows alone, asks you for 11–50, never more.</p>
       </div>
+      <div id="ap-relay" class="box" hidden>
+        <p><strong id="ap-relay-title"></strong> <span id="ap-relay-text"></span></p>
+        <p id="ap-relay-sees" class="muted"></p>
+      </div>
+      <p id="ap-account" class="muted small" hidden></p>
+      <div id="ap-refused" class="strip bad" role="alert" hidden>
+        <p><strong id="ap-refused-title"></strong></p>
+        <p id="ap-refused-text"></p>
+      </div>
       <button id="approve" type="button">Approve with passkey</button>
       <p id="approve-status" class="muted" role="status"></p>
     </section>
@@ -309,6 +328,7 @@
     <section id="r-done" class="screen" role="status" hidden>
       <h1 id="r-done-title">BasaltDB is removed</h1>
       <ul id="r-steps" class="box checks"></ul>
+      <p id="r-relay" class="muted" hidden></p>
       <p id="r-done-bots" class="muted"></p>
       <ul id="r-done-warnings" hidden></ul>
       <p class="muted">Your tables and their rows are still there.</p>

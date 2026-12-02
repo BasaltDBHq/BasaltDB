@@ -189,6 +189,25 @@ func TestGrantRenewsAtHalfLife(t *testing.T) {
 	require.Equal(t, 1, f.renewer.count(), "the new grant is not due")
 }
 
+// A renewal that comes back for another access id is not stored: a grant
+// never moves to another database access, and the old grant stays.
+func TestRenewalForAnotherAccessIsRefused(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	old := grantToken(t, issued)
+	c := relaygranttest.For(grantEngine, grantHost, grantPort)
+	c.Iat, c.Exp = issued.Add(12*time.Hour).Unix(), issued.Add(36*time.Hour).Unix()
+	c.AccessID = "acc1AAAAAAAAAAAAAAAAAA"
+	next := relaygranttest.Token(t, c)
+	f := newGrantsFixture(t, old, func(string) (string, error) { return next, nil })
+
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	require.Equal(t, 1, f.renewer.count())
+	require.Equal(t, old, f.file.token, "the grant for another access is not stored")
+	require.Equal(t, old, f.g.Token(context.Background()))
+}
+
 // The loop sleeps at most a minute, so a pause (whose timers fire late) is
 // noticed soon after; a new connection after a pause renews first.
 func TestGrantRenewsBeforeDialingAfterAPause(t *testing.T) {

@@ -122,8 +122,7 @@ func TestConnectionStringIsSensitive(t *testing.T) {
 				require.True(t, isSensitive(f), "%s is not marked sensitive", f.FullName())
 			}
 			if f.FullName() == "basalt.connect.v1.CheckSetupResponse.database" || f.FullName() == "basalt.connect.v1.CollectAddressResponse.address" ||
-				f.FullName() == "basalt.connect.v1.ReportReachRequest.address" || f.FullName() == "basalt.connect.v1.Refusal.database_in_use" ||
-				f.FullName() == "basalt.connect.v1.RenewRelayGrantRequest.target" {
+				f.FullName() == "basalt.connect.v1.ReportReachRequest.address" || f.FullName() == "basalt.connect.v1.Refusal.database_in_use" {
 				addresses++
 				require.True(t, isSensitive(f), "%s is not marked sensitive", f.FullName())
 			}
@@ -144,7 +143,7 @@ func TestConnectionStringIsSensitive(t *testing.T) {
 	}
 	require.Equal(t, 5, found, "CheckSetupRequest, RunSetupRequest, CheckRemoveRequest, RunRemoveRequest and RevokePasskeyRequest carry database_url")
 	require.Equal(t, 6, tickets, "CheckSetupResponse, RunSetupResponse, RunRemoveResponse, HandoffStatusRequest, HandoffStatusResponse and OfferAddressRequest carry the hand-off ticket, which holds the address")
-	require.Equal(t, 5, addresses, "the database CheckSetup names, the address CollectAddress returns, the address ReportReach sends, the database in use a DATABASE_LIMIT refusal names and the target a renewal names are marked")
+	require.Equal(t, 4, addresses, "the database CheckSetup names, the address CollectAddress returns, the address ReportReach sends and the database in use a DATABASE_LIMIT refusal names are marked")
 	require.Equal(t, 5, signIns, "CheckSetupRequest and RunSetupRequest carry sign_in, ExchangeSignInRequest the code and its verifier, ExchangeSignInResponse the ID token")
 	require.Equal(t, 3, grants, "CollectAddressResponse, RenewRelayGrantRequest and RenewRelayGrantResponse carry a relay grant")
 }

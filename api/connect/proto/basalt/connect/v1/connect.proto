@@ -1,18 +1,22 @@
 // The connect service's API (CONTRACT.md, Connect). The connect service is
-// a hosted service of BasaltVault, used only at setup: it runs a bot's
-// setup code against the person's database, once, and writes nothing
-// anywhere of its own. For a connect-only setup code it holds the
-// database's address (never the password) in memory for up to 30 minutes:
-// from CheckSetup, for the bot's engine to test that it can reach it (the
-// reach check), and from RunSetup, until the engine collects it. The
-// portal's pages make the setup, hand-off and removal calls; the engine
-// calls CollectAddress and ReportReach.
+// a hosted service of BasaltVault, used at setup and to renew a database
+// relay grant: it runs a bot's setup code against the person's database,
+// once, and writes nothing anywhere of its own. For a connect-only setup
+// code it holds the database's address (never the password) in memory for
+// up to 30 minutes: from CheckSetup, for the bot's engine to test that it
+// can reach it (the reach check), and from RunSetup, until the engine
+// collects it. For a setup code with network WEB_ONLY it asks BasaltVault's
+// account service who the person signed in as and whether that account may
+// use the database relay for this database. The portal's pages make the
+// setup, sign-in, hand-off and removal calls; the engine calls
+// CollectAddress, ReportReach, ReportRemoved and RenewRelayGrant.
 //
 // Field names are snake_case here; the proto3 JSON names, which the connect
 // page sends and reads, are their camelCase forms. Byte values are strings
 // of base64url without padding, and enum values are SCREAMING_SNAKE_CASE
 // strings, as in the rest of the contract. Integer fields are 32-bit, so
-// proto3 JSON writes them as numbers. Proto3 JSON leaves out a field at its
+// proto3 JSON writes them as numbers, except Account.daily_bytes, which is
+// 64-bit and so a string of decimal digits there. Proto3 JSON leaves out a field at its
 // default value: an absent field is false, 0, empty or an empty list.
 syntax = "proto3";
 
@@ -24,8 +28,10 @@ option go_package = "github.com/basaltdbhq/basaltdb/api/connect/proto/basalt/con
 
 extend google.protobuf.FieldOptions {
   // A field whose value must stay out of logs: the admin connection string,
-  // and the hand-off ticket, which carries the database's address. Nothing
-  // may write it to a log, a trace, an error report or a metric label.
+  // the hand-off ticket and every field that names the person's database,
+  // the sign-in values (Google's one-time code, its verifier and the ID
+  // token) and the database relay grant. Nothing may write it to a log, a
+  // trace, an error report or a metric label.
   // The number is from the in-house range; a program that also links another
   // extension of FieldOptions with this number would not start.
   bool sensitive = 51873;
@@ -70,6 +76,13 @@ service SetupService {
   // The Update check: revokes one passkey with the admin connection, for a
   // code with a target, in one transaction. The last one may go.
   rpc RevokePasskey(RevokePasskeyRequest) returns (RevokePasskeyResponse);
+  // The page, for a setup code with network WEB_ONLY: exchanges Google's
+  // one-time code for an ID token through the account service. No database
+  // access. Stores nothing.
+  rpc ExchangeSignIn(ExchangeSignInRequest) returns (ExchangeSignInResponse);
+  // The engine: a new database relay grant for the one it holds, signed
+  // with the engine key the grant names. No database access.
+  rpc RenewRelayGrant(RenewRelayGrantRequest) returns (RenewRelayGrantResponse);
 }
 
 message DescribeSetupRequest {
@@ -155,6 +168,10 @@ message CheckSetupRequest {
   // logs in only if the server presents that same chain top, and the hold
   // carries it to the engine. Empty otherwise.
   string trust_root = 3;
+  // A setup code with network WEB_ONLY: the ID token ExchangeSignIn
+  // returned, which the account service checks against this setup's
+  // fingerprint. Ignored, and passed to no one, for every other code.
+  string sign_in = 4 [(sensitive) = true];
 }
 
 message CheckSetupResponse {
@@ -209,6 +226,25 @@ message CheckSetupResponse {
   // role is gone, or it names no tables and the role holds none). tables is
   // then the listing to tick from.
   bool ticked = 16;
+  // A setup code with network WEB_ONLY: the account the person signed in
+  // as, which may use the database relay for this database. Absent for
+  // every other code.
+  Account account = 17;
+}
+
+// The BasaltVault account a WEB_ONLY setup runs under, and its limits for
+// the database relay.
+message Account {
+  // The email of the Google account the person signed in with.
+  string email = 1;
+  // How many databases the account may use through the relay at once.
+  int32 max_databases = 2;
+  // Open connections per database access (the grant's
+  // limits.openConnections).
+  int32 open_connections = 3;
+  // Bytes a day through the relay, per account (the grant's
+  // limits.dailyBytes). 64-bit, so proto3 JSON writes it as a string.
+  int64 daily_bytes = 4;
 }
 
 // The database's certificate as the confirm step shows it.
@@ -319,6 +355,9 @@ message RunSetupRequest {
   bool rest_public = 8;
   // As in CheckSetupRequest: the chain top the person trusted on the page.
   string trust_root = 9;
+  // As in CheckSetupRequest: the ID token, for a setup code with network
+  // WEB_ONLY.
+  string sign_in = 10 [(sensitive) = true];
 }
 
 // The browser's answer to navigator.credentials.create, as in the passkey
@@ -434,6 +473,12 @@ message HandoffStatusResponse {
   // REMOVED holds only: the engine's report that it removed itself from
   // the bot's machine; absent before it.
   Removed removed = 6;
+  // SET_UP holds of a setup code with network WEB_ONLY: why the newest
+  // CollectAddress was refused (DATABASE_LIMIT, ACCESS_OTHER_ACCOUNT,
+  // ACCOUNT_DELETED, REVOKED, or ACCOUNT_SERVICE_UNAVAILABLE when the
+  // account service did not answer), with its message. Absent before the
+  // first refusal and once a collect succeeded.
+  Refusal collect_refusal = 7;
 }
 
 // What the engine reported about removing itself from the bot's machine.
@@ -488,6 +533,10 @@ message CheckRemoveResponse {
   bool nothing_to_remove = 5;
   // The sample schema basalt_demo is dropped too.
   bool sample_schema = 6;
+  // The account service knows this database: some BasaltVault account uses
+  // it through the database relay, and RunRemove ends that access. False
+  // when it does not, or did not answer.
+  bool relay_access = 7;
 }
 
 message RunRemoveRequest {
@@ -517,6 +566,16 @@ message RunRemoveResponse {
   // With a code: the hand-off ticket of the REMOVED hold, for
   // HandoffStatus. Empty without a code.
   string ticket = 5 [(sensitive) = true];
+  // As in CheckRemoveResponse, asked again after the removal committed:
+  // true when the account service knew this database and ended its relay
+  // access.
+  bool relay_access = 6;
+  // What became of the database relay access after the removal committed:
+  // ENDED (the account service ended every relay access to this database),
+  // NOT_ENDED (the account service did not answer: each access ends by
+  // itself when its grant expires, within a day), or empty (the account
+  // service answered that no account uses this database through the relay).
+  string relay_result = 7;
 }
 
 message ReportRemovedRequest {
@@ -550,6 +609,10 @@ message Refusal {
   // TRUST_ROOT_MISMATCH: the top of the chain the server presents, read with
   // the TLS handshake alone, before any password is sent.
   TrustRoot trust_root = 4;
+  // DATABASE_LIMIT only: the database the signed-in account already uses
+  // through the relay, as host and, when there is one, tenant (port and
+  // database absent). Sensitive: it names the person's database.
+  Target database_in_use = 5 [(sensitive) = true];
 }
 
 // A certificate authority a database server presents: the top of its chain
@@ -581,4 +644,39 @@ message RevokePasskeyResponse {
   int32 remaining = 1;
   // What was revoked, in fixed words.
   repeated string lines = 2;
+}
+
+message ExchangeSignInRequest {
+  // The one-time code Google returned to the connect page.
+  string code = 1 [(sensitive) = true];
+  // The PKCE verifier the page made before it sent the person to Google.
+  string code_verifier = 2 [(sensitive) = true];
+}
+
+message ExchangeSignInResponse {
+  // Google's signed ID token, which the page sends back unchanged as
+  // sign_in with CheckSetup and RunSetup and keeps in memory only.
+  string id_token = 1 [(sensitive) = true];
+  // The email of the Google account, for the page's "Signed in as" line.
+  string email = 2;
+}
+
+message RenewRelayGrantRequest {
+  // The grant the engine holds now (CONTRACT.md, Database relay, The
+  // grant), unexpired or expired up to 7 days ago.
+  string relay_grant = 1 [(sensitive) = true];
+  // The engine's signing key, SPKI DER, base64url without padding: the key
+  // whose engine id is the grant's sub.
+  string engine_public_key = 2;
+  // RFC 3339 UTC, whole seconds: when the engine signed.
+  string time = 3;
+  // ECDSA P-256 over the basalt-connect-renew.1 context (CONTRACT.md,
+  // Renewing a relay grant), 64 bytes r and s, base64url.
+  string signature = 4;
+}
+
+message RenewRelayGrantResponse {
+  // The new grant: the same sub, agent, aud, host, port and protocol, a new
+  // jti, iat and exp, and the account's current limits.
+  string relay_grant = 1 [(sensitive) = true];
 }

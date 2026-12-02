@@ -719,3 +719,15 @@ func trustRootAllowed(req setup.Request, trustRoot string) error {
 }
 
 var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// ExchangeSignIn is not served: the stand-in has no account service, as a
+// connect service with none configured (CONTRACT.md, Sign-in for a web-only
+// setup).
+func (s *Server) ExchangeSignIn(context.Context, *connect.Request[connectv1.ExchangeSignInRequest]) (*connect.Response[connectv1.ExchangeSignInResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("the stand-in connect service has no sign-in"))
+}
+
+// RenewRelayGrant is not served: the stand-in signs no relay grant.
+func (s *Server) RenewRelayGrant(context.Context, *connect.Request[connectv1.RenewRelayGrantRequest]) (*connect.Response[connectv1.RenewRelayGrantResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("the stand-in connect service renews no relay grant"))
+}

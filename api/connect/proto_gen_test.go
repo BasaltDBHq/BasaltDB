@@ -69,7 +69,7 @@ func TestGeneratedCodeMatchesProto(t *testing.T) {
 	sort.Strings(got)
 	require.Equal(t, want, got, "the generated messages differ from connect.proto: run make proto")
 
-	want, got = make([]string, 0, 6), make([]string, 0, 6)
+	want, got = make([]string, 0, 13), make([]string, 0, 13)
 	svc := protoService.FindStringSubmatch(text)
 	require.NotNil(t, svc)
 	for _, r := range protoRPC.FindAllStringSubmatch(text, -1) {
@@ -91,8 +91,10 @@ func TestGeneratedCodeMatchesProto(t *testing.T) {
 		"SetupService.CheckSetup(CheckSetupRequest) CheckSetupResponse",
 		"SetupService.CollectAddress(CollectAddressRequest) CollectAddressResponse",
 		"SetupService.DescribeSetup(DescribeSetupRequest) DescribeSetupResponse",
+		"SetupService.ExchangeSignIn(ExchangeSignInRequest) ExchangeSignInResponse",
 		"SetupService.HandoffStatus(HandoffStatusRequest) HandoffStatusResponse",
 		"SetupService.OfferAddress(OfferAddressRequest) OfferAddressResponse",
+		"SetupService.RenewRelayGrant(RenewRelayGrantRequest) RenewRelayGrantResponse",
 		"SetupService.ReportReach(ReportReachRequest) ReportReachResponse",
 		"SetupService.ReportRemoved(ReportRemovedRequest) ReportRemovedResponse",
 		"SetupService.RevokePasskey(RevokePasskeyRequest) RevokePasskeyResponse",
@@ -103,12 +105,13 @@ func TestGeneratedCodeMatchesProto(t *testing.T) {
 }
 
 // TestConnectionStringIsSensitive: every field that carries the admin
-// connection string, the hand-off ticket or the database's address is marked sensitive, so a logging interceptor can find
-// it by the option (CONTRACT.md, Connect).
+// connection string, the hand-off ticket, the database's address, a sign-in
+// value or a relay grant is marked sensitive, so a logging interceptor can
+// find it by the option (CONTRACT.md, Connect).
 func TestConnectionStringIsSensitive(t *testing.T) {
 	t.Parallel()
 	fd := connectv1.File_basalt_connect_v1_connect_proto
-	found, tickets, addresses := 0, 0, 0
+	found, tickets, addresses, signIns, grants := 0, 0, 0, 0, 0
 	msgs := fd.Messages()
 	for i := range msgs.Len() {
 		fields := msgs.Get(i).Fields()
@@ -119,7 +122,8 @@ func TestConnectionStringIsSensitive(t *testing.T) {
 				require.True(t, isSensitive(f), "%s is not marked sensitive", f.FullName())
 			}
 			if f.FullName() == "basalt.connect.v1.CheckSetupResponse.database" || f.FullName() == "basalt.connect.v1.CollectAddressResponse.address" ||
-				f.FullName() == "basalt.connect.v1.ReportReachRequest.address" {
+				f.FullName() == "basalt.connect.v1.ReportReachRequest.address" || f.FullName() == "basalt.connect.v1.Refusal.database_in_use" ||
+				f.FullName() == "basalt.connect.v1.RenewRelayGrantRequest.target" {
 				addresses++
 				require.True(t, isSensitive(f), "%s is not marked sensitive", f.FullName())
 			}
@@ -127,11 +131,22 @@ func TestConnectionStringIsSensitive(t *testing.T) {
 				tickets++
 				require.True(t, isSensitive(f), "%s is not marked sensitive", f.FullName())
 			}
+			if f.Name() == "sign_in" || f.FullName() == "basalt.connect.v1.ExchangeSignInRequest.code" ||
+				f.Name() == "code_verifier" || f.Name() == "id_token" {
+				signIns++
+				require.True(t, isSensitive(f), "%s is not marked sensitive", f.FullName())
+			}
+			if f.Name() == "relay_grant" {
+				grants++
+				require.True(t, isSensitive(f), "%s is not marked sensitive", f.FullName())
+			}
 		}
 	}
 	require.Equal(t, 5, found, "CheckSetupRequest, RunSetupRequest, CheckRemoveRequest, RunRemoveRequest and RevokePasskeyRequest carry database_url")
 	require.Equal(t, 6, tickets, "CheckSetupResponse, RunSetupResponse, RunRemoveResponse, HandoffStatusRequest, HandoffStatusResponse and OfferAddressRequest carry the hand-off ticket, which holds the address")
-	require.Equal(t, 3, addresses, "the database CheckSetup names, the address CollectAddress returns and the address ReportReach sends are marked")
+	require.Equal(t, 5, addresses, "the database CheckSetup names, the address CollectAddress returns, the address ReportReach sends, the database in use a DATABASE_LIMIT refusal names and the target a renewal names are marked")
+	require.Equal(t, 5, signIns, "CheckSetupRequest and RunSetupRequest carry sign_in, ExchangeSignInRequest the code and its verifier, ExchangeSignInResponse the ID token")
+	require.Equal(t, 3, grants, "CollectAddressResponse, RenewRelayGrantRequest and RenewRelayGrantResponse carry a relay grant")
 }
 
 func isSensitive(f protoreflect.FieldDescriptor) bool {

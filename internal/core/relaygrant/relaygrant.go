@@ -111,7 +111,8 @@ type Grant struct {
 
 // Parse reads token, a compact JWS, without checking its signature, and
 // refuses a header other than typ basalt-db-relay-grant.v1+jwt and alg
-// ES256, and anything relay-grant.schema.json refuses: an unknown or
+// ES256 (any kid is read past: it names the connect service's key for the
+// relay), and anything relay-grant.schema.json refuses: an unknown or
 // missing claim, an audience not compiled in, a host not in lowercase.
 func Parse(token string) (Grant, error) {
 	p := jwt.NewParser(jwt.WithValidMethods([]string{Algorithm}), jwt.WithStrictDecoding())

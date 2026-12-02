@@ -35,6 +35,19 @@ func TestParseReadsTheContractsClaims(t *testing.T) {
 	require.Equal(t, time.Unix(c.Iat, 0).UTC(), g.IssuedAt)
 }
 
+// The header's kid names the connect service's signing key for the relay;
+// the engine checks typ and alg only and reads past kid.
+func TestParseReadsPastTheKeyID(t *testing.T) {
+	t.Parallel()
+	c := relaygranttest.For(engineID, host, 5432)
+	for _, kid := range []string{"connect-prod-2026-12", "another-key"} {
+		token := relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "kid": kid}, relaygranttest.Map(t, c))
+		g, err := relaygrant.Parse(token)
+		require.NoError(t, err, kid)
+		require.Equal(t, relaygranttest.AccessID, g.AccessID)
+	}
+}
+
 // The core reads any TCP port: which ports a protocol may use is the
 // relay's and the store adapter's rule, not the grant parser's.
 func TestParseTakesAnyTCPPort(t *testing.T) {

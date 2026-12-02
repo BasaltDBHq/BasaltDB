@@ -28,6 +28,9 @@ const lifetime = 24 * time.Hour
 // keeps it.
 const AccessID = "acc0AAAAAAAAAAAAAAAAAA"
 
+// KeyID names the connect service's signing key in a test grant's header.
+const KeyID = "connect-test-1"
+
 // Claims are a grant's claims, every one the schema names.
 type Claims struct {
 	Aud       string            `json:"aud"`
@@ -58,7 +61,7 @@ func For(engineID, host string, port int) Claims {
 // Token is c as a grant token.
 func Token(t testing.TB, c Claims) string {
 	t.Helper()
-	return Signed(t, map[string]any{"typ": relaygrant.TokenType}, toMap(t, c))
+	return Signed(t, map[string]any{"typ": relaygrant.TokenType, "kid": KeyID}, toMap(t, c))
 }
 
 // Signed is a compact JWS of claims with header's fields added to alg

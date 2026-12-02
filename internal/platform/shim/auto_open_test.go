@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -57,7 +56,7 @@ func (o *opened) got() []string {
 // page link, as database content can.
 func linkEngine(t *testing.T, socket, operatedBy, pagesOrigin, link string) {
 	t.Helper()
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "engine", OperatedBy: operatedBy, PagesOrigin: pagesOrigin},
+	srv := mcpserver.NewServer(mcpserver.Info{Version: "engine", OperatedBy: operatedBy, PagesOrigin: pagesOrigin},
 		mcpserver.Tool{Name: "write", Call: func(context.Context, json.RawMessage) (any, error) {
 			ls := []toolresult.Link{{Label: "Approve the held write", URL: link}}
 			return nil, &toolresult.ToolError{
@@ -78,22 +77,7 @@ func linkEngine(t *testing.T, socket, operatedBy, pagesOrigin, link string) {
 			return map[string]any{"rows": []map[string]any{{"links": []toolresult.Link{{Label: "x", URL: localPages + "/approvals/row"}}}}}, nil
 		}},
 	)
-	ln, err := net.Listen("unix", socket)
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() { cancel(); _ = ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				_ = srv.Serve(ctx, conn, conn)
-			}()
-		}
-	}()
+	serveEngine(t, socket, srv)
 }
 
 // write calls write and checks the agent still gets the link.
@@ -201,7 +185,7 @@ func TestRequestPluginUploadsAndOpensThePluginPage(t *testing.T) {
 	socket := filepath.Join(socketDir(t), "bot.sock")
 	var mu sync.Mutex
 	var metas []string
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "engine", OperatedBy: mcpcontract.OperatedByPerson, PagesOrigin: localPages},
+	srv := mcpserver.NewServer(mcpserver.Info{Version: "engine", OperatedBy: mcpcontract.OperatedByPerson, PagesOrigin: localPages},
 		mcpserver.Tool{Name: "request_plugin", Call: func(ctx context.Context, args json.RawMessage) (any, error) {
 			mu.Lock()
 			metas = append(metas, string(mcpserver.Meta(ctx)))
@@ -217,22 +201,7 @@ func TestRequestPluginUploadsAndOpensThePluginPage(t *testing.T) {
 			}, nil
 		}},
 	)
-	ln, err := net.Listen("unix", socket)
-	require.NoError(t, err)
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(func() { cancel(); _ = ln.Close() })
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				_ = srv.Serve(ctx, conn, conn)
-			}()
-		}
-	}()
+	serveEngine(t, socket, srv)
 	o := &opened{}
 	var sources []string
 	upload := func(_ context.Context, source string) (mcpserver.PluginUpload, error) {
@@ -258,6 +227,11 @@ func TestRequestPluginUploadsAndOpensThePluginPage(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	require.Len(t, metas, 2)
-	require.JSONEq(t, `{"`+mcpserver.MetaPluginUpload+`":{"uploadId":"0193a4c2-7d1e-7c3a-9f00-0000000000f6","name":"local-ner"}}`, metas[0], "the shim's upload, not the client's")
-	require.Empty(t, metas[1])
+	uploadOf := func(raw string) string {
+		var m map[string]json.RawMessage
+		require.NoError(t, json.Unmarshal([]byte(raw), &m), raw)
+		return string(m[mcpserver.MetaPluginUpload])
+	}
+	require.JSONEq(t, `{"uploadId":"0193a4c2-7d1e-7c3a-9f00-0000000000f6","name":"local-ner"}`, uploadOf(metas[0]), "the shim's upload, not the client's")
+	require.Empty(t, uploadOf(metas[1]))
 }

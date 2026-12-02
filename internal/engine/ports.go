@@ -2,7 +2,6 @@ package engine
 
 import (
 	"context"
-	"io"
 	"net"
 	"os"
 	"time"
@@ -70,17 +69,12 @@ type Gate interface {
 	End()
 }
 
-// Server is an agent's MCP server: it serves one connection, each call
-// admitted by gate.
+// Server serves an agent's calls on its socket: each connection admitted by
+// peer ("" admits it, anything else is the refusal), each call by gate.
+// Once draining ends it stops taking connections and returns when its calls
+// are answered; when ctx ends it closes every connection.
 type Server interface {
-	ServeGated(ctx context.Context, in io.Reader, out io.Writer, gate Gate) error
-}
-
-// MCP writes the engine's lines in the MCP wire format.
-type MCP interface {
-	// WritePeerRefused writes the one line that refuses a peer of another
-	// OS user.
-	WritePeerRefused(w io.Writer, message string) error
+	ServeSocket(ctx, draining context.Context, ln *net.UnixListener, peer func(*net.UnixConn) string, gate Gate) error
 }
 
 // BinaryWatch finds the binary this process was started from.

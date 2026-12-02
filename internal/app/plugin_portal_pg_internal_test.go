@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -22,7 +21,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/basaltdbhq/basaltdb/internal/engine"
 	"github.com/basaltdbhq/basaltdb/internal/platform/keyfile"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/shim"
@@ -158,27 +159,19 @@ func portalSource(version string) ([]plugin.UploadFile, []string) {
 	}, []string{"bin/acme-ner"}
 }
 
-// serveAgentSocket serves caller's upload methods of p on a Unix socket under
+// serveAgentSocket serves caller's upload calls of p on a Unix socket under
 // dir, as the engine serves them on the agent's own socket, and returns its
 // path.
 func serveAgentSocket(t *testing.T, dir string, p *pluginRequests, caller string, served func() error) string {
 	t.Helper()
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}).WithMethods(p.uploadMethods(caller, served))
+	srv := mcpserver.NewServer(mcpserver.Info{Version: "test"}).WithUploads(p.uploads(caller, served))
 	sock := filepath.Join(dir, caller+".sock")
-	ln, err := net.Listen("unix", sock)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				_ = srv.Serve(context.Background(), bufio.NewReader(conn), conn)
-			}()
-		}
+		_ = srv.ServeSocket(ctx, ctx, ln, func(*net.UnixConn) string { return "" }, engine.NewCallGate())
 	}()
 	return sock
 }
@@ -209,7 +202,7 @@ func TestPluginApprovalThroughThePortal(t *testing.T) {
 		d.Status.OperatedBy, d.Status.SameUser = mcpcontract.OperatedByAgent, true
 		d.Plugin.Requests, d.Plugin.Approvals = p, pg.store
 	})
-	server := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, AgentTools(svc)...)
+	server := mcpserver.NewServer(mcpserver.Info{}, AgentTools(svc)...)
 	files, executables := portalSource("1.0.0")
 	install := func() (map[string]any, bool) {
 		t.Helper()
@@ -379,7 +372,7 @@ func callWithMeta(ctx context.Context, t *testing.T, server *mcpserver.Server, t
 	req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params})
 	require.NoError(t, err)
 	var out bytes.Buffer
-	require.NoError(t, server.Serve(ctx, bytes.NewReader(append(req, '\n')), &out))
+	require.NoError(t, mcptest.Serve(ctx, server, bytes.NewReader(append(req, '\n')), &out))
 	var resp struct {
 		Result struct {
 			Content []struct {

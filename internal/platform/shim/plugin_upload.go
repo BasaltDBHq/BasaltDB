@@ -3,8 +3,11 @@ package shim
 import (
 	"context"
 	"encoding/json"
-	"time"
+	"maps"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	agentlinkv1 "github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 )
@@ -20,74 +23,39 @@ const toolRequestPlugin = "request_plugin"
 // takes none, and a *toolresult.ToolError for an answer the agent gets as it is.
 type PluginUploader func(ctx context.Context, source string) (mcpserver.PluginUpload, error)
 
-// prepare is line as the engine gets it: for a request_plugin call, any
-// upload the client named is removed, and with source the shim's own
-// upload is added, on a session whose engine said a person operates it and
-// gave its local pages. answered is true when the shim answered the call
-// itself (the folder could not be read or uploaded): nothing is sent.
-func (r *relay) prepare(ctx context.Context, sess *session, line []byte) (out []byte, answered bool) {
-	var msg map[string]json.RawMessage
-	if json.Unmarshal(line, &msg) != nil || stringOf(msg["method"]) != "tools/call" {
-		return line, false
-	}
-	var params map[string]json.RawMessage
-	if json.Unmarshal(msg["params"], &params) != nil || stringOf(params["name"]) != toolRequestPlugin {
-		return line, false
-	}
-	meta := map[string]json.RawMessage{}
-	if raw, ok := params["_meta"]; ok && json.Unmarshal(raw, &meta) != nil {
-		// Not an object: the engine refuses what it cannot read, and it
-		// carries no upload.
-		meta = map[string]json.RawMessage{}
-	}
-	delete(meta, mcpserver.MetaPluginUpload)
-	var args struct {
-		Source string `json:"source"`
-	}
-	_ = json.Unmarshal(params["arguments"], &args)
-	if args.Source != "" && r.upload != nil && r.uploadAllowed != nil && sess.uploadsPlugins(r.uploadAllowed) {
-		up, err := r.upload(ctx, args.Source)
-		var te *toolresult.ToolError
-		switch {
-		case err == nil:
-			raw, merr := json.Marshal(up)
-			if merr == nil {
-				meta[mcpserver.MetaPluginUpload] = raw
-			}
-		case asToolError(err, &te):
-			if req, ok := mcpserver.RequestOf(line); ok {
-				_ = mcpserver.WriteToolError(r.out, req.ID, te)
-			}
-			return nil, true
+// prepare is the call as the engine gets it: for a request_plugin call, any
+// upload the client named in _meta is removed, and with source the shim's
+// own upload is added, when the engine said a person operates it and gave
+// its local pages. answered is set when the shim answers the call itself
+// (the folder could not be read or uploaded): nothing is sent.
+func (r *relay) prepare(ctx context.Context, eng *agentlinkv1.HelloResponse, name string, args json.RawMessage, meta mcp.Meta) (msg *agentlinkv1.CallToolRequest, answered *mcp.CallToolResult) {
+	msg = &agentlinkv1.CallToolRequest{Name: name, ArgumentsJson: args}
+	m := maps.Clone(meta)
+	if name == toolRequestPlugin {
+		delete(m, mcpserver.MetaPluginUpload)
+		var a struct {
+			Source string `json:"source"`
 		}
-		// Any other error (the engine takes no uploads): forward without one,
-		// and the engine says why it cannot take the plugin.
+		_ = json.Unmarshal(args, &a)
+		if a.Source != "" && r.upload != nil && r.uploadAllowed != nil && r.uploadAllowed(eng.GetOperatedBy(), eng.GetPagesOrigin()) {
+			up, err := r.upload(ctx, a.Source)
+			var te *toolresult.ToolError
+			switch {
+			case err == nil:
+				m[mcpserver.MetaPluginUpload] = up
+			case asToolError(err, &te):
+				return nil, textResult(mcpserver.ErrorText(te), true)
+			}
+			// Any other error (the engine takes no uploads): send without
+			// one, and the engine says why it cannot take the plugin.
+		}
 	}
-	if len(meta) == 0 {
-		delete(params, "_meta")
-	} else if raw, err := json.Marshal(meta); err == nil {
-		params["_meta"] = raw
+	if len(m) > 0 {
+		if raw, err := json.Marshal(m); err == nil {
+			msg.MetaJson = raw
+		}
 	}
-	rawParams, err := json.Marshal(params)
-	if err != nil {
-		return line, false
-	}
-	msg["params"] = rawParams
-	rebuilt, err := json.Marshal(msg)
-	if err != nil {
-		return line, false
-	}
-	return rebuilt, false
-}
-
-// stringOf is raw as a JSON string, "" when it is not one: an escaped
-// spelling reads as the name it spells, as the engine reads it.
-func stringOf(raw json.RawMessage) string {
-	var v string
-	if json.Unmarshal(raw, &v) != nil {
-		return ""
-	}
-	return v
+	return msg, nil
 }
 
 func asToolError(err error, te **toolresult.ToolError) bool {
@@ -96,19 +64,4 @@ func asToolError(err error, te **toolresult.ToolError) bool {
 		*te = t
 	}
 	return ok
-}
-
-// uploadsPlugins reports whether allowed (Options.UploadAllowed) lets a
-// plugin be uploaded for the engine, given who its hello answer said
-// operates it and its local page origin. An engine that has not answered
-// the hello yet gets none.
-func (s *session) uploadsPlugins(allowed func(operatedBy, pagesOrigin string) bool) bool {
-	t := time.NewTimer(helloWait)
-	defer t.Stop()
-	select {
-	case <-s.ready:
-	case <-t.C:
-		return false
-	}
-	return allowed(s.engine.OperatedBy, s.engine.PagesOrigin)
 }

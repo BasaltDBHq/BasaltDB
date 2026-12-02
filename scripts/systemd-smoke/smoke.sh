@@ -136,11 +136,15 @@ run_has() {
 # status_out is the agent's status tool through basalt mcp (basalt status is
 # removed), called as the OS user basalt init named for the agent: the
 # person running this script, as on a person's own computer.
+# stdin stays open for a while: an MCP server drops the answers it has not
+# written yet when its input ends.
 status_out() {
-	printf '%s\n%s\n' \
-		'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-		'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}' |
-		timeout 30 "$basalt" mcp --agent "$agent" 2>&1 || true
+	{
+		printf '%s\n%s\n' \
+			'{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+			'{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}'
+		sleep 10
+	} | timeout 30 "$basalt" mcp --agent "$agent" 2>&1 || true
 }
 # unavailable: the status tool names PLUGIN_UNAVAILABLE, or gave no result
 # at all (a basalt mcp call that failed is never read as healthy).

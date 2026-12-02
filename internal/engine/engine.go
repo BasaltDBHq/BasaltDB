@@ -9,12 +9,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net"
-	"os"
 	"sync"
-	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/lib/peercred"
 )
@@ -34,48 +31,27 @@ type PeerUIDFunc func(*net.UnixConn) (uint32, error)
 // Engine serves agents over their sockets.
 type Engine struct {
 	log     *slog.Logger
-	mcp     MCP
 	sockets Sockets
 	agents  []Agent
 	peerUID PeerUIDFunc
-	// drains holds, per agent, a slot for each refused connection being
-	// drained; when all are taken a refused peer is closed at once.
-	drains map[string]chan struct{}
-	// drainFor bounds how long one refused connection is drained.
-	drainFor time.Duration
 
 	restart Restart
 	gate    *CallGate
 }
 
-// refusedDrains is how many refused connections of one agent are drained
-// at a time (refusePeer); more are answered and closed at once.
-const refusedDrains = 8
-
-// New returns an engine for agents, listening on their sockets through s
-// and writing its refusals through m. It panics on a nil logger, m or s, no
-// agents, or an agent without a socket or server.
-func New(log *slog.Logger, m MCP, s Sockets, agents []Agent) *Engine {
-	if log == nil || m == nil || s == nil || len(agents) == 0 {
-		panic("engine: logger, MCP, sockets and at least one agent required")
+// New returns an engine for agents, listening on their sockets through s.
+// It panics on a nil logger or s, no agents, or an agent without a socket
+// or server.
+func New(log *slog.Logger, s Sockets, agents []Agent) *Engine {
+	if log == nil || s == nil || len(agents) == 0 {
+		panic("engine: logger, sockets and at least one agent required")
 	}
 	for _, a := range agents {
 		if a.Name == "" || a.SocketPath == "" || a.Server == nil {
 			panic("engine: agent needs a name, a socket path and a server")
 		}
 	}
-	e := &Engine{log: log, mcp: m, sockets: s, agents: agents, peerUID: peercred.UID, gate: NewCallGate(), drainFor: refuseDrain}
-	return e.WithRefusedDrains(refusedDrains)
-}
-
-// WithRefusedDrains sets how many refused connections of one agent are
-// drained at a time (tests).
-func (e *Engine) WithRefusedDrains(n int) *Engine {
-	e.drains = make(map[string]chan struct{}, len(e.agents))
-	for _, a := range e.agents {
-		e.drains[a.Name] = make(chan struct{}, n)
-	}
-	return e
+	return &Engine{log: log, sockets: s, agents: agents, peerUID: peercred.UID, gate: NewCallGate()}
 }
 
 // Serve listens on every agent's socket and serves connections until ctx is
@@ -113,13 +89,13 @@ func (e *Engine) Serve(ctx context.Context) error {
 	stopped := ctx // the caller's: done means stop, never restart
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	// draining ends when the engine stops taking calls for a restart: every
-	// connection is then read only briefly more.
+	// draining ends when the engine stops taking calls for a restart: each
+	// socket's server then shuts down once its calls are answered.
 	draining, drain := context.WithCancel(context.Background())
 	defer drain()
 	var wg sync.WaitGroup
 	for i, a := range e.agents {
-		wg.Go(func() { e.acceptLoop(ctx, draining, a, listeners[i]) })
+		wg.Go(func() { e.serveAgent(ctx, draining, a, listeners[i]) })
 	}
 	served := make(chan struct{})
 	go func() { wg.Wait(); close(served) }()
@@ -134,9 +110,9 @@ func (e *Engine) Serve(ctx context.Context) error {
 		<-served
 		return nil
 	}
-	closeAll()
 	drain()
 	e.finishDrain(ctx, cancel, served)
+	closeAll()
 	if stopped.Err() != nil {
 		// Stopped during the drain: a stop, not a restart.
 		return nil
@@ -182,98 +158,30 @@ func (e *Engine) finishDrain(ctx context.Context, cancel context.CancelFunc, ser
 	<-served
 }
 
-// unixAccepter is the listener acceptLoop reads (tests fake it).
-type unixAccepter interface {
-	AcceptUnix() (*net.UnixConn, error)
+// serveAgent serves a's socket until ctx ends, or until draining ends and
+// its calls are answered.
+func (e *Engine) serveAgent(ctx, draining context.Context, a Agent, ln *net.UnixListener) {
+	err := a.Server.ServeSocket(ctx, draining, ln, e.peerCheck(a), e.gate)
+	if err != nil && ctx.Err() == nil && !errors.Is(err, net.ErrClosed) {
+		e.log.Error("serving agent socket", "agent", a.Name, "err", err)
+	}
 }
 
-// Accept backoff after a temporary error, as net/http does.
-const (
-	acceptBackoffMin = 5 * time.Millisecond
-	acceptBackoffMax = time.Second
-)
-
-func (e *Engine) acceptLoop(ctx, draining context.Context, a Agent, ln unixAccepter) {
-	var conns sync.WaitGroup
-	defer conns.Wait()
-	var backoff time.Duration
-	for {
-		conn, err := ln.AcceptUnix()
+// peerCheck admits a connection whose peer is a's OS user, and refuses any
+// other with a message that says who may use the socket.
+func (e *Engine) peerCheck(a Agent) func(*net.UnixConn) string {
+	return func(conn *net.UnixConn) string {
+		uid, err := e.peerUID(conn)
 		if err != nil {
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				return
-			}
-			if !e.sockets.TemporaryAccept(err) {
-				e.log.Error("accept", "agent", a.Name, "err", err)
-				return
-			}
-			backoff = min(max(2*backoff, acceptBackoffMin), acceptBackoffMax)
-			e.log.Warn("accept failed, retrying", "agent", a.Name, "err", err, "in", backoff)
-			select {
-			case <-ctx.Done():
-				return
-			case <-time.After(backoff):
-			}
-			continue
+			e.log.Warn("refused connection: no peer credentials", "agent", a.Name, "err", err)
+			return "the basalt engine refused this connection: it could not read the peer's OS user"
 		}
-		backoff = 0
-		conns.Go(func() { e.serveConn(ctx, draining, a, conn) })
-	}
-}
-
-func (e *Engine) serveConn(ctx, draining context.Context, a Agent, conn *net.UnixConn) {
-	defer conn.Close()
-	uid, err := e.peerUID(conn)
-	if err != nil {
-		e.log.Warn("refused connection: no peer credentials", "agent", a.Name, "err", err)
-		return
-	}
-	if uid != a.UID {
+		if uid == a.UID {
+			return ""
+		}
 		e.log.Warn("refused connection from another OS user", "agent", a.Name, "peerUid", uid, "wantUid", a.UID)
-		e.refusePeer(ctx, conn, a.Name, uid)
-		return
+		return fmt.Sprintf("the basalt engine refused this connection: the socket of agent %q serves only that agent's OS user "+
+			"(osUser in the engine config), and this process runs as uid %d. Start the MCP client as the agent's OS user, "+
+			"or ask the person to set the agent's osUser in the engine config", a.Name, uid)
 	}
-	// Closing the connection on shutdown unblocks the server's read.
-	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
-	gate := connGate{CallGate: e.gate, conn: conn}
-	stopDrain := context.AfterFunc(draining, gate.stopReading)
-	defer stopDrain()
-	err = a.Server.ServeGated(ctx, conn, conn, gate)
-	if err != nil && ctx.Err() == nil && !errors.Is(err, net.ErrClosed) && !errors.Is(err, os.ErrDeadlineExceeded) {
-		e.log.Warn("connection ended", "agent", a.Name, "err", err)
-	}
-}
-
-// refuseDrain bounds how long a refused connection is read before it is
-// closed: closing with the client's request unread would reset it.
-const (
-	refuseDrain      = 2 * time.Second
-	refuseDrainBytes = 64 << 10
-)
-
-// refusePeer answers a peer of another OS user with one refusal line that
-// says who may use the socket, then reads (and drops) what it sent, so the
-// shim sees the refusal instead of a reset. Nothing it sent is served. At
-// most refusedDrains connections of one agent are drained at a time; past
-// that, and once ctx is done, the connection is closed after the line.
-func (e *Engine) refusePeer(ctx context.Context, conn *net.UnixConn, agentName string, uid uint32) {
-	msg := fmt.Sprintf("the basalt engine refused this connection: the socket of agent %q serves only that agent's OS user "+
-		"(osUser in the engine config), and this process runs as uid %d. Start the MCP client as the agent's OS user, "+
-		"or ask the person to set the agent's osUser in the engine config", agentName, uid)
-	if err := e.mcp.WritePeerRefused(conn, msg); err != nil {
-		return
-	}
-	_ = conn.CloseWrite()
-	slots := e.drains[agentName]
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	default:
-		return // enough refused peers are drained already
-	}
-	_ = conn.SetReadDeadline(time.Now().Add(e.drainFor))
-	stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
-	defer stop()
-	_, _ = io.Copy(io.Discard, io.LimitReader(conn, refuseDrainBytes))
 }

@@ -99,8 +99,12 @@ proto: bin/protoc-gen-go bin/protoc-gen-connect-go ## Regenerate the Go code of 
 		--go_out=api/connect/proto --go_opt=paths=source_relative \
 		--connect-go_out=api/connect/proto --connect-go_opt=paths=source_relative \
 		api/connect/proto/basalt/connect/v1/connect.proto
-	@go run mvdan.cc/gofumpt@v0.9.2 -w api/plugin/proto api/connect/proto
-	@go run golang.org/x/tools/cmd/goimports@v0.39.0 -local github.com/basaltdbhq/basaltdb -w api/plugin/proto api/connect/proto
+	@protoc -I api/agentlink/proto \
+		--go_out=api/agentlink/proto --go_opt=paths=source_relative \
+		--connect-go_out=api/agentlink/proto --connect-go_opt=paths=source_relative \
+		api/agentlink/proto/basalt/agentlink/v1/agentlink.proto
+	@go run mvdan.cc/gofumpt@v0.9.2 -w api/plugin/proto api/connect/proto api/agentlink/proto
+	@go run golang.org/x/tools/cmd/goimports@v0.39.0 -local github.com/basaltdbhq/basaltdb -w api/plugin/proto api/connect/proto api/agentlink/proto
 
 .PHONY: install-sh-check
 install-sh-check: ## POSIX syntax, default repo, and archive names for install.sh

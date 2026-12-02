@@ -156,7 +156,7 @@ func (e *rescopeEnv) start(t *testing.T, wrap func(app.SQLStore) app.SQLStore) {
 			}
 			d.Delivery.Notifier, d.Core.PagesOrigin, d.Delivery.Links, d.Delivery.Poll = e.sent, pageOrigin, secrets, testPoll
 		})).Svc
-	e.h = harness{server: mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, app.AgentTools(e.svc)...)}
+	e.h = harness{server: mcpserver.NewServer(mcpserver.Info{}, app.AgentTools(e.svc)...)}
 	e.p = newLocalPages(t, agentEnv{svc: e.svc})
 }
 

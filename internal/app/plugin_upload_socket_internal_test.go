@@ -3,7 +3,6 @@
 package app
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -78,16 +77,16 @@ func TestUploadThroughTheEnginesAgentSocket(t *testing.T) {
 	mine := uint32(os.Getuid())
 	bot := engine.Agent{
 		Name: "bot", UID: mine, SocketPath: filepath.Join(dir, "bot.sock"),
-		Server: mcpServer{mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}).WithMethods(p.uploadMethods("bot", served))},
+		Server: mcpServer{mcpserver.NewServer(mcpserver.Info{Version: "test"}).WithUploads(p.uploads("bot", served))},
 	}
 	stranger := engine.Agent{
 		Name: "other", UID: mine + 1, SocketPath: filepath.Join(dir, "other.sock"),
-		Server: mcpServer{mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}).WithMethods(p.uploadMethods("bot", served))},
+		Server: mcpServer{mcpserver.NewServer(mcpserver.Info{Version: "test"}).WithUploads(p.uploads("bot", served))},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- engine.New(slog.New(slog.DiscardHandler), mcpLines{}, engineos.OS{}, []engine.Agent{bot, stranger}).Serve(ctx)
+		done <- engine.New(slog.New(slog.DiscardHandler), engineos.OS{}, []engine.Agent{bot, stranger}).Serve(ctx)
 	}()
 	t.Cleanup(func() { cancel(); <-done })
 	require.Eventually(t, func() bool {
@@ -97,15 +96,6 @@ func TestUploadThroughTheEnginesAgentSocket(t *testing.T) {
 		}
 		return err == nil
 	}, 5*time.Second, 10*time.Millisecond)
-
-	relay, err := net.Dial("unix", bot.SocketPath)
-	require.NoError(t, err)
-	defer relay.Close()
-	_, err = relay.Write(append(mcpserver.HelloLine("test"), '\n'))
-	require.NoError(t, err)
-	hello, err := bufio.NewReader(relay).ReadBytes('\n')
-	require.NoError(t, err)
-	require.Contains(t, string(hello), `"result"`)
 
 	src, model := bigSource(t, 200<<10)
 	up, err := shim.NewPluginUploader(bot.SocketPath)(context.Background(), src)
@@ -142,31 +132,41 @@ func TestUploadMethodsAnswerWithTheirCodes(t *testing.T) {
 	part := func(raw string) json.RawMessage { return json.RawMessage(raw) }
 	ctx := context.Background()
 
-	call := func(caller, method string, served func() error, raw json.RawMessage) *toolresult.ToolError {
+	call := func(caller string, begin bool, served func() error, raw json.RawMessage) *toolresult.ToolError {
 		t.Helper()
-		_, err := p.uploadMethods(caller, served)[method](ctx, raw)
+		u := p.uploads(caller, served)
+		var err error
+		if begin {
+			_, _, err = u.Begin(ctx)
+		} else {
+			var in struct {
+				UploadID string `json:"uploadId"`
+				Path     string `json:"path"`
+				Offset   int64  `json:"offset"`
+			}
+			_ = json.Unmarshal(raw, &in)
+			_, _, err = u.Part(ctx, in.UploadID, in.Path, in.Offset, nil)
+		}
 		var te *toolresult.ToolError
 		require.ErrorAs(t, err, &te)
 		return te
 	}
 
-	te := call("bot", mcpserver.MethodPluginUploadBegin, func() error {
+	te := call("bot", true, func() error {
 		return &toolresult.ToolError{Code: "PLUGIN_REFUSED", Reason: plugin.ReasonPluginAgentOperated, Message: "operated by an agent"}
 	}, nil)
 	require.Equal(t, "PLUGIN_REFUSED", te.Code)
 	require.Equal(t, plugin.ReasonPluginAgentOperated, te.Reason, "the tool's own refusal is passed on")
 
-	te = call("other", mcpserver.MethodPluginUploadBegin, ok, nil)
+	te = call("other", true, ok, nil)
 	require.Equal(t, "PLUGIN_REFUSED", te.Code)
 	require.Equal(t, plugin.ReasonPluginAgentNotAllowed, te.Reason, "an OS user the engine does not let change plugins")
 
-	te = call("bot", mcpserver.MethodPluginUploadPart, ok, part(`{"uploadId":"x"}`))
+	te = call("bot", false, ok, part(`{"uploadId":"x"}`))
 	require.Equal(t, "INVALID_ARGUMENT", te.Code)
 	require.Equal(t, guidance.CodeInvalidArgument, te.Code)
-	te = call("bot", mcpserver.MethodPluginUploadPart, ok, part(`{"uploadId":"`+uuid.NewString()+`","path":"a","offset":0,"data":"","extra":1}`))
-	require.Equal(t, "INVALID_ARGUMENT", te.Code, "an unknown field is refused")
 
-	te = call("bot", mcpserver.MethodPluginUploadPart, ok, part(`{"uploadId":"`+uuid.NewString()+`","path":"a","offset":0,"data":""}`))
+	te = call("bot", false, ok, part(`{"uploadId":"`+uuid.NewString()+`","path":"a","offset":0,"data":""}`))
 	require.Equal(t, "NOT_FOUND", te.Code)
 	require.Equal(t, guidance.CodeNotFound, te.Code)
 }

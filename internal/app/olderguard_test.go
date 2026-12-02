@@ -3,9 +3,7 @@
 package app
 
 import (
-	"bufio"
 	"context"
-	"fmt"
 	"log/slog"
 	"net"
 	"testing"
@@ -14,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
 
@@ -52,22 +51,13 @@ func (g olderGuard) startEngine(t *testing.T) {
 	}, 10*time.Second, 20*time.Millisecond)
 }
 
-// callTool calls tool on the running engine's socket for bot, as the
-// agent's MCP client does, and returns the tools/call response line.
+// callTool calls tool on the running engine's socket for bot, as basalt
+// mcp does, and returns the result text.
 func (g olderGuard) callTool(t *testing.T, tool string) string {
 	t.Helper()
-	conn, err := net.Dial("unix", config.SocketPath(g.socketDir, "bot"))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	text, _, err := mcptest.CallSocket(ctx, config.SocketPath(g.socketDir, "bot"), tool, nil)
 	require.NoError(t, err)
-	defer conn.Close()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(30*time.Second)))
-	_, err = fmt.Fprintf(conn, "%s\n%s\n",
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"`+tool+`","arguments":{}}}`)
-	require.NoError(t, err)
-	r := bufio.NewReader(conn)
-	_, err = r.ReadString('\n')
-	require.NoError(t, err)
-	line, err := r.ReadString('\n')
-	require.NoError(t, err)
-	return line
+	return text
 }

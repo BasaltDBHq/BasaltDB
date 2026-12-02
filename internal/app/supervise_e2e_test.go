@@ -27,6 +27,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/engine/in/enginecli"
 	"github.com/basaltdbhq/basaltdb/internal/lib/pidlock"
 	"github.com/basaltdbhq/basaltdb/internal/platform/cli"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
 
@@ -98,38 +99,20 @@ func TestSuperviseRealEngineKilled(t *testing.T) {
 	require.Equal(t, "CRASH", engineStartedBy(t, sock), "the supervisor's restart says so")
 }
 
-// engineStartedBy is status.engine.startedBy as an MCP client on the agent's
-// socket reads it.
+// engineStartedBy is status.engine.startedBy as basalt mcp reads it on the
+// agent's socket.
 func engineStartedBy(t *testing.T, sock string) string {
 	t.Helper()
-	conn, err := net.Dial("unix", sock)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	text, _, err := mcptest.CallSocket(ctx, sock, "status", nil)
 	require.NoError(t, err)
-	defer conn.Close()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(30*time.Second)))
-	_, err = fmt.Fprintf(conn, "%s\n%s\n",
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}`)
-	require.NoError(t, err)
-	r := bufio.NewReader(conn)
-	_, err = r.ReadString('\n')
-	require.NoError(t, err)
-	line, err := r.ReadString('\n')
-	require.NoError(t, err)
-	var resp struct {
-		Result struct {
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(line), &resp), line)
-	require.Len(t, resp.Result.Content, 1, line)
 	var report struct {
 		Engine struct {
 			StartedBy string `json:"startedBy"`
 		} `json:"engine"`
 	}
-	require.NoError(t, json.Unmarshal([]byte(resp.Result.Content[0].Text), &report))
+	require.NoError(t, json.Unmarshal([]byte(text), &report), text)
 	return report.Engine.StartedBy
 }
 

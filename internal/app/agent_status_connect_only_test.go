@@ -154,7 +154,7 @@ func TestConnectOnlyWaitingServesOnlyStatus(t *testing.T) {
 	t.Parallel()
 	h := &fakeHandoff{st: handoff.State{Setup: connectOnlySetup(statusNow.Add(time.Hour)), Phase: handoff.PhaseWaiting}}
 	c := connectOnlyServer(t, mcpcontract.OperatedByAgent, h)
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}, degradedTools(c.Call)...)
+	srv := mcpserver.NewServer(mcpserver.Info{Version: "test"}, degradedTools(c.Call)...)
 
 	r, err := c.Status(context.Background())
 	require.NoError(t, err)
@@ -226,7 +226,7 @@ func TestConnectOnlyConfirmDatabase(t *testing.T) {
 	db := caseDatabase
 	h := &fakeHandoff{st: handoff.State{Setup: connectOnlySetup(statusNow.Add(time.Hour)), Phase: handoff.PhaseConfirm, Database: &db, DatabaseName: caseDatabaseName}}
 	c := connectOnlyServer(t, mcpcontract.OperatedByAgent, h)
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}, degradedTools(c.Call)...)
+	srv := mcpserver.NewServer(mcpserver.Info{Version: "test"}, degradedTools(c.Call)...)
 
 	r, err := c.Status(context.Background())
 	require.NoError(t, err)
@@ -278,7 +278,7 @@ func statusToolContract(t *testing.T) mcpcontract.Tool {
 func TestConfirmDatabaseOnAServedAgent(t *testing.T) {
 	t.Parallel()
 	s := NewService(deps())
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}, AgentTools(s)...)
+	srv := mcpserver.NewServer(mcpserver.Info{Version: "test"}, AgentTools(s)...)
 	body, isError := serveCall(t, srv, guidance.ToolConfirmDatabase, map[string]any{"setupId": caseSetupID, "database": databaseArgOf(caseDatabase), "answer": handoff.AnswerYes})
 	require.True(t, isError)
 	require.Equal(t, guidance.CodeInvalidArgument, body["code"])

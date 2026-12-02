@@ -6,13 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 )
 
 // statusThroughShim asks the engine-down server for status.
@@ -21,21 +21,17 @@ func statusThroughShim(t *testing.T, configPath string) map[string]any {
 	down, err := engineCLIHost{}.EngineDown("bot", configPath, slog.New(slog.DiscardHandler))
 	require.NoError(t, err)
 	srv := engineCLIHost{}.NewEngineDownServer(down)
-	var out strings.Builder
-	require.NoError(t, srv.ServeLine(context.Background(), &out,
-		[]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}`)))
-	var resp struct {
-		Result struct {
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-			IsError bool `json:"isError"`
-		} `json:"result"`
+	var text string
+	for _, tool := range srv.Tools {
+		if tool.Name == "status" {
+			var isError bool
+			text, isError = mcpserver.Call(context.Background(), tool, nil, nil, nil)
+			require.False(t, isError, text)
+		}
 	}
-	require.NoError(t, json.Unmarshal([]byte(out.String()), &resp), out.String())
-	require.False(t, resp.Result.IsError, out.String())
+	require.NotEmpty(t, text, "the engine-down tools have status")
 	var body map[string]any
-	require.NoError(t, json.Unmarshal([]byte(resp.Result.Content[0].Text), &body))
+	require.NoError(t, json.Unmarshal([]byte(text), &body))
 	return body
 }
 

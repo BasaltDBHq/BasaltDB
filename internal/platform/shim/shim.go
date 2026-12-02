@@ -1,326 +1,359 @@
-// Package shim is the agent's MCP server process: it relays the MCP client's
-// stdio to the engine's Unix socket for that agent and back. It holds no
-// secret and never parses SQL, so it starts instantly and has nothing an
-// agent could take from it. When the socket does not answer, it answers
-// the client itself from a fallback server (CONTRACT.md, Next steps,
-// Startup failures) and tries the socket again on the next message.
+// Package shim is the agent's MCP server process (`basalt mcp`). It speaks
+// MCP to the client over stdio with the official go-sdk, and calls the
+// engine over ConnectRPC on the agent's Unix socket: one CallTool per tool
+// call, with the call's context, so a client's cancel cancels the engine
+// call. It holds no secret and never parses SQL. When the socket does not
+// answer, it answers from a fallback (CONTRACT.md, Next steps, Startup
+// failures) and tries the socket again on the next call.
 package shim
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"connectrpc.com/connect"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	agentlinkv1 "github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1"
+	"github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1/agentlinkv1connect"
 	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 )
 
 const (
-	// scannerInitSize is the first read buffer; either side's message may
-	// grow it to mcpserver.MaxMessageBytes, as the engine's MCP server reads.
-	scannerInitSize = 64 * 1024
-
 	// DefaultReconnectWait is long enough for a service manager to restart
 	// the engine.
 	DefaultReconnectWait = 15 * time.Second
-	// DefaultStartWait is how long a message waits for an engine that
+	// DefaultStartWait is how long a call waits for an engine that
 	// Options.Start started, or found starting.
 	DefaultStartWait = 15 * time.Second
 	reconnectPoll    = 100 * time.Millisecond
-	retryQueue       = 64
+	// helloWait bounds one hello: an engine that stays silent is down.
+	helloWait = 3 * time.Second
+	// maxSends bounds how often one call goes to the engine: once, plus one
+	// resend after a restart or a read-only call the engine dropped.
+	maxSends = 2
 )
 
-// Fallback answers what the engine does not (statusmcp.Server).
-type Fallback interface {
-	// ServeLine answers one JSON-RPC message the engine never received.
-	ServeLine(ctx context.Context, out io.Writer, line []byte) error
-	// Abandoned answers a request the engine received but closed the
-	// connection without answering: always an error, never a replay.
-	Abandoned(ctx context.Context, out io.Writer, line []byte) error
+// JSON-RPC codes of the answers the shim gives on the engine's behalf.
+const (
+	codeServer          = -32000
+	codeVersionMismatch = -32002
+	codeRestarting      = -32003
+)
+
+// Fallback answers what the engine does not (statusmcp.EngineDown).
+type Fallback struct {
+	// Tools are the tools served while the engine does not answer.
+	Tools []mcpserver.Tool
+	// Instructions are the MCP server's instructions.
+	Instructions string
+	// Abandoned is the result text of a call the engine took but never
+	// answered: always an error, never a replay.
+	Abandoned func(tool string) string
 }
 
 // Options tune ServeWith.
 type Options struct {
-	// ReconnectWait is how long a message waits for an engine that was
-	// serving this session and went away; zero means DefaultReconnectWait,
-	// negative means do not wait.
+	// ReconnectWait is how long a call waits for an engine that was serving
+	// this session and went away; zero means DefaultReconnectWait, negative
+	// means do not wait.
 	ReconnectWait time.Duration
-
 	// MinEngineProtocol is the oldest engine protocol this shim works with
-	// (default mcpserver.MinEngineProtocol); an older engine is refused with the
-	// message that names the restart.
+	// (default mcpserver.MinEngineProtocol).
 	MinEngineProtocol int
-
-	// Start, when set, is called when a message finds no engine and the
-	// engine was not up a moment ago; it returns once it started one (or
-	// found one starting) or failed. The shim then waits up to StartWait
-	// for the socket before answering from the fallback. After an error the
-	// shim tries the socket once and does not wait.
+	// Start, when set, is called when a call finds no engine and the engine
+	// was not up a moment ago; it returns once it started one (or found one
+	// starting) or failed. The shim then waits up to StartWait for the
+	// socket before answering from the fallback.
 	Start func(ctx context.Context) error
 	// StartWait is how long to wait for the socket after Start; zero means
 	// DefaultStartWait.
 	StartWait time.Duration
-
-	// Open, when set, opens a link in the person's browser. The shim calls
-	// it for the links of the engine's answers that point to the engine's
-	// own local pages, when the engine said in its hello answer that a
-	// person operates it (CONTRACT.md, Auto-open). Nil opens nothing.
+	// Open, when set, opens a link in the person's browser (CONTRACT.md,
+	// Auto-open). Nil opens nothing.
 	Open func(ctx context.Context, link string) error
-
 	// UploadPlugin, when set, reads and uploads the plugin folder a
-	// request_plugin call names (CONTRACT.md, MCP tools, request_plugin).
-	// Nil uploads nothing, and the engine refuses such a call.
+	// request_plugin call names. Nil uploads nothing.
 	UploadPlugin PluginUploader
-	// UploadAllowed, given who the engine's hello answer says operates it
-	// and its local page origin, says whether UploadPlugin runs for it
-	// (plugin.UploadAllowed). Nil uploads nothing.
+	// UploadAllowed, given who the engine's hello says operates it and its
+	// local page origin, says whether UploadPlugin runs for it.
 	UploadAllowed func(operatedBy, pagesOrigin string) bool
 }
 
-// ServeWith relays each message the client writes to in, one JSON-RPC message
-// per line, to the engine at socketPath, and every line the engine answers
-// to out. A message that finds no engine (the socket does not answer, or the
-// engine closed the connection) is answered by fallback, and the next one
-// tries the socket again, so an engine that starts later is used from then
-// on. A request the engine received but did not answer before it closed the
-// connection is answered by fallback.Abandoned, so the client never waits
-// forever. When in ends, the write side of the socket is closed so the
-// engine finishes its answers; ServeWith returns after them, or when ctx is
-// done. An engine connection that ends in an error other than a clean close
-// is reported when it is the last one, and so is the engine's refusal of
-// this OS user, even when that connection ended before a request reached it:
-// the requests it declined are answered with the refusal.
-//
-// An engine that was serving this session and goes away (an upgrade restarts
-// it) is waited for, up to DefaultReconnectWait, before the next message
-// falls back; a read-only request the engine dropped unanswered is sent once
-// more to the engine that returns, and so is any request the engine
-// answered as not run because it was restarting (mcpserver.ErrCodeRestarting).
-// Nothing else is ever sent twice.
+// ServeWith serves MCP to the client on in and out until in ends or ctx is
+// done, calling the engine at socketPath for every tool call.
 func ServeWith(ctx context.Context, socketPath string, fallback Fallback, in io.Reader, out io.Writer, opts Options) error {
-	if fallback == nil {
+	if fallback.Abandoned == nil {
 		panic("shim: fallback server required")
 	}
-	wait := opts.ReconnectWait
-	if wait == 0 {
-		wait = DefaultReconnectWait
+	r := newRelay(socketPath, fallback, opts)
+	r.srv = mcp.NewServer(&mcp.Implementation{Name: "basalt", Version: buildinfo.Version}, &mcp.ServerOptions{
+		Instructions: fallback.Instructions,
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{ListChanged: true}},
+	})
+	if _, err := r.link(ctx); err != nil {
+		r.setTools(fallbackSpecs(fallback.Tools))
 	}
-	startWait := opts.StartWait
-	if startWait == 0 {
-		startWait = DefaultStartWait
+	err := r.srv.Run(ctx, &mcp.IOTransport{Reader: io.NopCloser(in), Writer: nopCloser{out}})
+	if errors.Is(err, context.Canceled) {
+		return nil // the caller stopped basalt mcp
 	}
-	minEngine := opts.MinEngineProtocol
-	if minEngine == 0 {
-		minEngine = mcpserver.MinEngineProtocol
-	}
-	r := &relay{
-		neg:  negotiation{build: buildinfo.Version, minEngine: minEngine},
-		path: socketPath, fallback: fallback, out: &lineWriter{w: out}, files: defaultRequestFiles(), dial: dial,
-		reconnectWait: wait, start: opts.Start, startWait: startWait, retries: make(chan []byte, retryQueue), retried: map[string]bool{},
-		opener: newAutoOpener(opts.Open), upload: opts.UploadPlugin, uploadAllowed: opts.UploadAllowed,
-	}
-	return serve(ctx, r, in)
+	return err
 }
 
-// serve is ServeWith on r.
-func serve(ctx context.Context, r *relay, in io.Reader) error {
-	defer r.drainRetries(ctx)
-	defer r.close()
+type nopCloser struct{ io.Writer }
 
-	lines := make(chan []byte)
-	readErr := make(chan error, 1)
-	go readLines(ctx, in, lines, readErr)
-	for {
-		// Requests handed back go first, so a resent call keeps its place
-		// before the client's later ones.
-		select {
-		case line := <-r.retries:
-			if err := r.send(ctx, line); err != nil {
-				return err
-			}
-			continue
-		default:
-		}
-		select {
-		case <-ctx.Done():
-			return nil
-		case line := <-r.retries:
-			if err := r.send(ctx, line); err != nil {
-				return err
-			}
-		case line, ok := <-lines:
-			if !ok {
-				if err := <-readErr; err != nil {
-					return fmt.Errorf("read from the MCP client: %w", err)
-				}
-				return r.finish(ctx)
-			}
-			if err := r.send(ctx, line); err != nil {
-				return err
-			}
-		}
-	}
-}
+func (nopCloser) Close() error { return nil }
 
-// readLines sends each non-empty line of in on lines, then closes it after
-// putting the read error (nil at EOF) on errs.
-func readLines(ctx context.Context, in io.Reader, lines chan<- []byte, errs chan<- error) {
-	defer close(lines)
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, scannerInitSize), mcpserver.MaxMessageBytes)
-	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
-		}
-		select {
-		case lines <- append([]byte(nil), line...):
-		case <-ctx.Done():
-			errs <- nil
-			return
-		}
-	}
-	errs <- sc.Err()
-}
-
-// relay holds the current engine connection, if any.
-// negotiation is what a session needs to agree on a protocol version with
-// the engine.
-type negotiation struct {
-	build     string
-	minEngine int
-}
-
-type relay struct {
-	neg      negotiation
-	path     string
-	fallback Fallback
-	out      *lineWriter
-	sess     *session
-	// files writes the request files of hash links (request_files.go).
-	files requestFiles
-	// dial opens a session with the engine (dial; tests wrap it).
-	dial func(ctx context.Context, path string, out *lineWriter, fallback Fallback, files requestFiles, neg negotiation) (*session, error)
-	// refusal is the engine's refusal of the last session that ended, ""
-	// when that session was admitted or there was none.
-	refusal string
-
-	reconnectWait time.Duration
-	// wasUp is set while the engine answered the last dial; only then does a
-	// message wait for it to come back, so a stopped engine costs one wait.
-	wasUp bool
-	// start and startWait: Options.Start and Options.StartWait.
-	start     func(ctx context.Context) error
-	startWait time.Duration
-	// opener opens the engine's local page links (Options.Open); nil when
-	// there is no opener.
-	opener *autoOpener
-	// upload reads and uploads a request_plugin call's folder
-	// (Options.UploadPlugin); nil uploads nothing.
-	upload PluginUploader
-	// uploadAllowed says whether upload runs for an engine
-	// (Options.UploadAllowed); nil uploads nothing.
-	uploadAllowed func(operatedBy, pagesOrigin string) bool
-
-	// retries carries the in-flight reads a dying session hands back to the
-	// serve loop; retried holds the ids already given their one retry.
-	retries chan []byte
-	mu      sync.Mutex
-	retried map[string]bool
-	closing bool
-}
-
-// retry takes back a request the engine never answered, once, when it is
-// safe to run again; false means the caller answers it as abandoned.
-func (r *relay) retry(line []byte) bool {
-	if !retriable(line) {
-		return false
-	}
-	return r.requeue(line)
-}
-
-// resend takes back a request the engine answered as not run because it
-// was restarting: any request, since nothing ran, but once only; false
-// means the caller passes the engine's answer on.
-func (r *relay) resend(line []byte) bool { return r.requeue(line) }
-
-// requeue hands line back to the serve loop once per request id.
-func (r *relay) requeue(line []byte) bool {
-	key := messageID(line)
-	if key == "" {
-		return false
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.closing || r.retried[key] {
-		return false
-	}
-	select {
-	case r.retries <- line:
-		r.retried[key] = true
-		return true
-	default:
-		return false
-	}
-}
-
-// drainRetries answers what is still queued once the serve loop stops.
-func (r *relay) drainRetries(ctx context.Context) {
-	r.mu.Lock()
-	r.closing = true
-	r.mu.Unlock()
-	for {
-		select {
-		case line := <-r.retries:
-			_ = r.fallback.Abandoned(context.WithoutCancel(ctx), r.out, line)
-		default:
-			return
-		}
-	}
-}
-
-// dialWaiting dials, and when the engine was up until now keeps trying for
-// reconnectWait: the engine is restarting, not gone. When it never comes
-// back, or was not up, and there is a starter, it starts one.
-func (r *relay) dialWaiting(ctx context.Context) (*session, error) {
-	sess, err := r.dial(ctx, r.path, r.out, r.fallback, r.files, r.neg)
-	if err == nil {
-		return r.up(sess), nil
-	}
-	if r.start == nil {
-		if !r.wasUp || r.reconnectWait <= 0 {
+// newLinkClient is a ConnectRPC client of the engine at socketPath that
+// says this shim's protocol on every request.
+func newLinkClient(socketPath string) agentlinkv1connect.AgentLinkServiceClient {
+	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		var d net.Dialer
+		c, err := d.DialContext(ctx, "unix", socketPath)
+		if err != nil {
 			return nil, err
 		}
-		return r.waitFor(ctx, r.reconnectWait, err)
+		return &lineSniffer{Conn: c}, nil
+	}}
+	say := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			req.Header().Set(mcpserver.HeaderShimProtocol, strconv.Itoa(mcpserver.ShimProtocol))
+			return next(ctx, req)
+		}
+	})
+	return agentlinkv1connect.NewAgentLinkServiceClient(&http.Client{Transport: tr}, "http://basalt-engine",
+		connect.WithInterceptors(say), connect.WithReadMaxBytes(mcpserver.MaxMessageBytes))
+}
+
+// relay is the shim's link to the engine.
+type relay struct {
+	client    agentlinkv1connect.AgentLinkServiceClient
+	srv       *mcp.Server
+	fallback  Fallback
+	minEngine int
+
+	reconnectWait time.Duration
+	start         func(ctx context.Context) error
+	startWait     time.Duration
+	files         requestFiles
+	opener        *autoOpener
+	upload        PluginUploader
+	uploadAllowed func(operatedBy, pagesOrigin string) bool
+
+	// linkMu is held while the shim says hello, waits or starts the engine:
+	// one call does it, the others wait for its answer.
+	linkMu sync.Mutex
+	mu     sync.Mutex
+	// engine is the hello answer of the engine the shim is linked to, nil
+	// when it must say hello again; instance is that engine's instance.
+	engine   *agentlinkv1.HelloResponse
+	instance string
+	// wasUp is set while the engine answered the last hello; only then does
+	// a call wait for it to come back, so a stopped engine costs one wait.
+	wasUp bool
+	// tools are the tools the MCP server lists, by name.
+	tools   map[string]toolSpec
+	noticed bool
+}
+
+func newRelay(socketPath string, fallback Fallback, opts Options) *relay {
+	r := &relay{
+		client: newLinkClient(socketPath), fallback: fallback, minEngine: mcpserver.MinEngineProtocol,
+		reconnectWait: DefaultReconnectWait, start: opts.Start, startWait: DefaultStartWait,
+		files: defaultRequestFiles(), opener: newAutoOpener(opts.Open), upload: opts.UploadPlugin, uploadAllowed: opts.UploadAllowed,
+		tools: map[string]toolSpec{},
 	}
-	if r.wasUp && r.reconnectWait > 0 {
-		if sess, err = r.waitFor(ctx, r.reconnectWait, err); sess != nil || ctx.Err() != nil {
-			return sess, err
+	if opts.ReconnectWait != 0 {
+		r.reconnectWait = opts.ReconnectWait
+	}
+	if opts.StartWait != 0 {
+		r.startWait = opts.StartWait
+	}
+	if opts.MinEngineProtocol != 0 {
+		r.minEngine = opts.MinEngineProtocol
+	}
+	return r
+}
+
+// linkError is an answer the engine gave instead of serving the shim: the
+// call is answered with it as a JSON-RPC error.
+type linkError struct {
+	code    int64
+	message string
+}
+
+func (e *linkError) Error() string { return e.message }
+
+func (e *linkError) wire() error { return &jsonrpc.Error{Code: e.code, Message: e.message} }
+
+// link is the engine's hello answer, saying hello first when the shim is
+// not linked: it waits for an engine that was up, or starts one, as
+// dialWaiting does. An error is a *linkError, or the engine is unreachable.
+func (r *relay) link(ctx context.Context) (*agentlinkv1.HelloResponse, error) {
+	r.linkMu.Lock()
+	defer r.linkMu.Unlock()
+	if eng := r.linked(); eng != nil {
+		return eng, nil
+	}
+	eng, err := r.hello(ctx)
+	if unreachable(err) {
+		eng, err = r.dialWaiting(ctx, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := r.syncTools(ctx); err != nil {
+		// Not linked: the next call lists the tools again.
+		r.unlink()
+		return nil, refusal(err)
+	}
+	return eng, nil
+}
+
+func (r *relay) linked() *agentlinkv1.HelloResponse {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.engine
+}
+
+// unlink makes the next call say hello again.
+func (r *relay) unlink() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.engine = nil
+}
+
+// hello asks the engine for its version. A refusal or an engine too old
+// is a *linkError.
+func (r *relay) hello(ctx context.Context) (*agentlinkv1.HelloResponse, error) {
+	hctx, cancel := context.WithTimeout(ctx, helloWait)
+	defer cancel()
+	resp, err := r.client.Hello(hctx, connect.NewRequest(&agentlinkv1.HelloRequest{Protocol: mcpserver.ShimProtocol, Build: buildinfo.Version}))
+	switch {
+	case errors.Is(err, errLineEngine):
+		return nil, r.engineTooOld(1, "")
+	case err != nil:
+		return nil, refusal(err)
+	}
+	eng := resp.Msg
+	if int(eng.GetProtocol()) < r.minEngine {
+		return nil, r.engineTooOld(int(eng.GetProtocol()), eng.GetBuild())
+	}
+	r.mu.Lock()
+	r.engine, r.instance, r.wasUp = eng, resp.Header().Get(mcpserver.HeaderEngineInstance), true
+	r.mu.Unlock()
+	return eng, nil
+}
+
+// errLineEngine is an engine's answer that starts with '{' where an HTTP
+// status line belongs: an engine of protocol 1 or older answers every line
+// it reads with a JSON-RPC line.
+var errLineEngine = errors.New("the engine answered with a JSON-RPC line, not HTTP")
+
+// lineSniffer fails the first read of a connection with errLineEngine when
+// the engine's answer starts with '{', and every write after it, so the
+// error the HTTP client reports is that one whichever side fails first.
+type lineSniffer struct {
+	net.Conn
+	looked bool // the HTTP client reads a connection from one goroutine
+	lines  atomic.Bool
+}
+
+func (c *lineSniffer) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if !c.looked && n > 0 {
+		c.looked = true
+		if p[0] == '{' {
+			c.lines.Store(true)
+			return 0, errLineEngine
 		}
 	}
+	return n, err
+}
+
+func (c *lineSniffer) Write(p []byte) (int, error) {
+	if c.lines.Load() {
+		return 0, errLineEngine
+	}
+	return c.Conn.Write(p)
+}
+
+func (r *relay) engineTooOld(protocol int, build string) *linkError {
+	me := mcpserver.Hello{Protocol: mcpserver.ShimProtocol, Build: buildinfo.Version}
+	them := mcpserver.Hello{Protocol: protocol, Build: build}
+	return &linkError{code: codeServer, message: mcpserver.EngineTooOldMessage(me, them, r.minEngine)}
+}
+
+// refusal is err as a *linkError when the engine refused the shim, and err
+// unchanged otherwise.
+func refusal(err error) error {
+	if !connect.IsWireError(err) {
+		return err
+	}
+	if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+		return &linkError{code: codeVersionMismatch, message: connectMessage(err)}
+	}
+	return &linkError{code: codeServer, message: connectMessage(err)}
+}
+
+func connectMessage(err error) string {
+	var ce *connect.Error
+	if errors.As(err, &ce) {
+		return ce.Message()
+	}
+	return err.Error()
+}
+
+// unreachable reports whether err says no engine answered at all.
+func unreachable(err error) bool {
+	var le *linkError
+	return err != nil && !errors.As(err, &le) && !errors.Is(err, context.Canceled)
+}
+
+// dialWaiting says hello again, and when the engine was up until now keeps
+// trying for reconnectWait: the engine is restarting, not gone. When it
+// never comes back, or was not up, and there is a starter, it starts one.
+func (r *relay) dialWaiting(ctx context.Context, err error) (*agentlinkv1.HelloResponse, error) {
+	r.mu.Lock()
+	wasUp := r.wasUp
+	r.mu.Unlock()
+	if wasUp && r.reconnectWait > 0 {
+		if eng, werr := r.waitFor(ctx, r.reconnectWait, err); eng != nil || !unreachable(werr) || ctx.Err() != nil {
+			return eng, werr
+		}
+	}
+	r.mu.Lock()
 	r.wasUp = false
-	return r.startEngine(ctx, err)
+	r.mu.Unlock()
+	if r.start == nil {
+		return nil, err
+	}
+	began := time.Now()
+	serr := r.start(ctx)
+	// The engine may already answer, and a short wait would end before the
+	// first poll.
+	eng, herr := r.hello(ctx)
+	if !unreachable(herr) || serr != nil {
+		return eng, herr
+	}
+	// The starter's own wait counts: a call never waits longer than
+	// startWait in all.
+	return r.waitFor(ctx, max(r.startWait-time.Since(began), 0), herr)
 }
 
-// up marks the engine as up and gives sess the relay's retry hooks.
-func (r *relay) up(sess *session) *session {
-	sess.retry, sess.resend = r.retry, r.resend
-	sess.opener.Store(r.opener)
-	r.wasUp = true
-	return sess
-}
-
-// waitFor dials every reconnectPoll until wait passes; it returns the
-// session, or nil with the last dial error (wasUp is then false).
-func (r *relay) waitFor(ctx context.Context, wait time.Duration, err error) (*session, error) {
+// waitFor says hello every reconnectPoll until wait passes.
+func (r *relay) waitFor(ctx context.Context, wait time.Duration, err error) (*agentlinkv1.HelloResponse, error) {
 	deadline := time.NewTimer(wait)
 	defer deadline.Stop()
 	tick := time.NewTicker(reconnectPoll)
@@ -330,380 +363,194 @@ func (r *relay) waitFor(ctx context.Context, wait time.Duration, err error) (*se
 		case <-ctx.Done():
 			return nil, err
 		case <-deadline.C:
-			r.wasUp = false
 			return nil, err
 		case <-tick.C:
-			sess, derr := r.dial(ctx, r.path, r.out, r.fallback, r.files, r.neg)
-			if derr == nil {
-				return r.up(sess), nil
+			eng, herr := r.hello(ctx)
+			if !unreachable(herr) {
+				return eng, herr
 			}
-			err = derr
+			err = herr
 		}
 	}
 }
 
-// startEngine calls the starter, then waits up to startWait for the socket
-// from the call (one try when the starter failed).
-func (r *relay) startEngine(ctx context.Context, err error) (*session, error) {
-	began := time.Now()
-	serr := r.start(ctx)
-	// The engine may already answer, and a short wait would end before the
-	// first poll.
-	sess, derr := r.dial(ctx, r.path, r.out, r.fallback, r.files, r.neg)
-	if derr == nil {
-		return r.up(sess), nil
-	}
-	if serr != nil {
-		return nil, err
-	}
-	// The starter's own wait counts: a message never waits longer than
-	// startWait in all.
-	return r.waitFor(ctx, max(r.startWait-time.Since(began), 0), derr)
-}
-
-// send forwards line to the engine, dialing when there is no live
-// connection, or answers it from the fallback when the engine does not take
-// it. A connection the engine refused before it could take line (its
-// refusal and close came first) answers line with that refusal.
-func (r *relay) send(ctx context.Context, line []byte) error {
-	if r.sess != nil {
-		prepared, answered := r.prepare(ctx, r.sess, line)
-		if answered || r.sess.forward(prepared) {
-			return nil
+// handle is the MCP handler of every tool: it calls the engine, and answers
+// from the fallback while the engine does not answer.
+func (r *relay) handle(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	name, args := req.Params.Name, req.Params.Arguments
+	for sends := 0; ; sends++ {
+		eng, err := r.link(ctx)
+		if err != nil {
+			return r.unlinked(ctx, name, args, err)
 		}
-	}
-	r.close()
-	sess, err := r.dialWaiting(ctx)
-	if err == nil {
-		r.sess = sess
-		prepared, answered := r.prepare(ctx, sess, line)
-		if answered || sess.forward(prepared) {
-			return nil
+		msg, answered := r.prepare(ctx, eng, name, args, req.Params.Meta)
+		if answered != nil {
+			return answered, nil
 		}
-		r.close()
-		if r.refusal != "" {
-			return refuse(r.out, line, r.refusal)
+		resp, err := r.client.CallTool(ctx, connect.NewRequest(msg))
+		if err == nil {
+			r.seen(ctx, resp.Header().Get(mcpserver.HeaderEngineInstance))
+			return r.result(ctx, eng, resp.Msg), nil
 		}
-	}
-	return r.fallback.ServeLine(ctx, r.out, line)
-}
-
-// finish closes the write side of a live connection and waits for the
-// engine's last answers. With no live connection it reports the refusal of
-// the last one, if the engine refused it.
-func (r *relay) finish(ctx context.Context) error {
-	defer r.drainRetries(ctx)
-	if r.sess == nil && r.refusal != "" {
-		return errors.New(r.refusal)
-	}
-	if r.sess == nil {
-		return nil
-	}
-	_ = r.sess.conn.CloseWrite()
-	select {
-	case <-r.sess.done:
-		return r.sess.err
-	case <-ctx.Done():
-		return nil
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		r.unlink()
+		resend, out, oerr := r.failed(name, err, sends+1 < maxSends)
+		if !resend {
+			return out, oerr
+		}
 	}
 }
 
-// restartingClose is how long a session whose engine said it is
-// restarting is still read before it is closed: the engine ends it soon
-// after its last answer, and the answers still coming are its other
-// "not run" answers.
-const restartingClose = time.Second
+// failed is how a call the engine did not answer is answered: resend is true
+// when it goes to the engine once more (nothing ran, or it reads only).
+func (r *relay) failed(name string, err error, mayResend bool) (resend bool, out *mcp.CallToolResult, werr error) {
+	if !connect.IsWireError(err) {
+		if mayResend && (neverSent(err) || readOnlyTools[name]) {
+			return true, nil, nil
+		}
+		return false, &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: r.fallback.Abandoned(name)}}, IsError: true}, nil
+	}
+	if connect.CodeOf(err) == connect.CodeUnavailable {
+		// The engine is restarting and did not run it.
+		if mayResend {
+			return true, nil, nil
+		}
+		return false, nil, &jsonrpc.Error{Code: codeRestarting, Message: mcpserver.RestartingMessage}
+	}
+	if connect.CodeOf(err) == connect.CodeNotFound {
+		return false, nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: connectMessage(err)}
+	}
+	var le *linkError
+	errors.As(refusal(err), &le)
+	return false, nil, le.wire()
+}
 
-func (r *relay) close() {
-	if r.sess == nil {
+// neverSent reports whether err failed before the request left: the
+// connection could not be opened.
+func neverSent(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
+}
+
+// unlinked answers a call no engine took: the engine's refusal, or the
+// fallback's tool.
+func (r *relay) unlinked(ctx context.Context, name string, args json.RawMessage, err error) (*mcp.CallToolResult, error) {
+	var le *linkError
+	if errors.As(err, &le) {
+		return nil, le.wire()
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	for _, t := range r.fallback.Tools {
+		if t.Name == name {
+			text, isError := mcpserver.Call(ctx, t, args, nil, nil)
+			return textResult(text, isError), nil
+		}
+	}
+	return nil, &jsonrpc.Error{Code: codeServer, Message: "the basalt engine does not answer on this agent's socket"}
+}
+
+// seen relinks in the background when an answer came from another engine
+// instance than the hello: the engine restarted, and its tools may differ.
+func (r *relay) seen(ctx context.Context, instance string) {
+	r.mu.Lock()
+	changed := instance != "" && instance != r.instance
+	r.mu.Unlock()
+	if !changed {
 		return
 	}
-	if r.sess.isRestarting() {
-		t := time.NewTimer(restartingClose)
-		select {
-		case <-r.sess.done:
-		case <-t.C:
-		}
-		t.Stop()
+	r.unlink()
+	go func() { _, _ = r.link(context.WithoutCancel(ctx)) }()
+}
+
+// result is the engine's answer as the client gets it: request files
+// written, the notice added to the first successful one, and the links of
+// a person-operated engine's local pages opened.
+func (r *relay) result(ctx context.Context, eng *agentlinkv1.HelloResponse, msg *agentlinkv1.CallToolResponse) *mcp.CallToolResult {
+	text := r.files.attachResult(msg.GetText())
+	res := textResult(text, msg.GetIsError())
+	if msg.GetNotice() != "" && r.firstNotice() {
+		res.Content = append(res.Content, &mcp.TextContent{Text: msg.GetNotice()})
 	}
-	r.sess.conn.Close()
-	<-r.sess.done
-	r.refusal = r.sess.refusal // read only once the session is done
-	r.sess = nil
+	r.opener.answer(ctx, eng.GetOperatedBy(), eng.GetPagesOrigin(), text)
+	return res
 }
 
-// session is one connection to the engine and the goroutine copying its
-// answers to the client. It keeps the requests the engine has not answered
-// yet, by id, and answers them through the fallback when the connection
-// ends.
-type session struct {
-	conn      *net.UnixConn
-	fallback  Fallback
-	files     requestFiles
-	neg       negotiation
-	done      chan struct{}
-	ready     chan struct{} // closed once the hello is answered or the session ends
-	readyOnce sync.Once
-	// err is the read error that ended the session, set before done closes;
-	// nil for a clean close.
-	err error
-
-	// refusal is the engine's refusal of this OS user (mcpserver.PeerRefusal),
-	// "" when it admitted the peer.
-	refusal string
-	// retry takes back an unanswered request that is safe to run again.
-	retry func(line []byte) bool
-	// resend takes back a request the engine did not run because it is
-	// restarting.
-	resend func(line []byte) bool
-	// beforeWrite, when set (tests), runs once a request is pending and
-	// before it is written.
-	beforeWrite func()
-	// engine is the engine's hello answer, read only by copyAnswers;
-	// opener opens the links of its answers (relay.opener).
-	engine mcpserver.Hello
-	opener atomic.Pointer[autoOpener]
-
-	// wmu is held by forward from recording a request as pending until its
-	// write returns, and by abandon while it takes the pending requests.
-	wmu   sync.Mutex
-	mu    sync.Mutex
-	ended bool
-	// restarting is set once the engine answered a request as not run
-	// because it is restarting: nothing more is sent on this session.
-	restarting bool
-	pending    map[string][]byte
+func (r *relay) firstNotice() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	first := !r.noticed
+	r.noticed = true
+	return first
 }
 
-func dial(ctx context.Context, path string, out *lineWriter, fallback Fallback, files requestFiles, neg negotiation) (*session, error) {
-	var d net.Dialer
-	c, err := d.DialContext(ctx, "unix", path)
+func textResult(text string, isError bool) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: isError}
+}
+
+// toolSpec is a tool as the MCP server lists it.
+type toolSpec struct {
+	description string
+	schema      string
+}
+
+func fallbackSpecs(tools []mcpserver.Tool) map[string]toolSpec {
+	out := make(map[string]toolSpec, len(tools))
+	for _, t := range tools {
+		raw, err := t.SchemaJSON()
+		if err != nil {
+			continue
+		}
+		out[t.Name] = toolSpec{description: t.Description, schema: string(raw)}
+	}
+	return out
+}
+
+// syncTools lists the engine's tools and serves them; a list it cannot read
+// keeps the tools served now. The call that links may be cancelled: the list
+// is read to the end anyway.
+func (r *relay) syncTools(ctx context.Context) error {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), helloWait)
+	defer cancel()
+	resp, err := r.client.ListTools(lctx, connect.NewRequest(&agentlinkv1.ListToolsRequest{}))
 	if err != nil {
-		return nil, err
+		return err
 	}
-	conn, ok := c.(*net.UnixConn)
-	if !ok {
-		c.Close()
-		return nil, fmt.Errorf("%s is not a Unix socket", path)
+	want := make(map[string]toolSpec, len(resp.Msg.GetTools()))
+	for _, t := range resp.Msg.GetTools() {
+		want[t.GetName()] = toolSpec{description: t.GetDescription(), schema: string(t.GetInputSchemaJson())}
 	}
-	s := &session{conn: conn, fallback: fallback, files: files, neg: neg, done: make(chan struct{}), ready: make(chan struct{}), pending: map[string][]byte{}}
-	// The first line on every connection: the shim's protocol version. A
-	// write that fails (a refused peer) shows up as the connection ending.
-	_, _ = conn.Write(mcpserver.HelloLine(neg.build))
-	go s.copyAnswers(ctx, out)
-	return s, nil
+	r.setTools(want)
+	return nil
 }
 
-// copyAnswers writes each line the engine sends to out until the engine
-// closes the connection, then answers what it left unanswered.
-func (s *session) copyAnswers(ctx context.Context, out *lineWriter) {
-	defer close(s.done)
-	defer s.markReady()
-	defer s.abandon(ctx, out)
-	sc := bufio.NewScanner(s.conn)
-	sc.Buffer(make([]byte, scannerInitSize), mcpserver.MaxMessageBytes)
-	for sc.Scan() {
-		if msg := mcpserver.PeerRefusal(sc.Bytes()); msg != "" {
-			// Not a request's answer: the requests left pending get its
-			// message when the engine closes.
-			s.refusal = msg
-			continue
+// setTools serves want. Only tools that changed are added or removed, so
+// the client gets tools/list_changed (from the SDK) only when the list
+// differs.
+func (r *relay) setTools(want map[string]toolSpec) {
+	r.mu.Lock()
+	var gone []string
+	for name := range r.tools {
+		if _, ok := want[name]; !ok {
+			gone = append(gone, name)
 		}
-		if hello, known, ok := mcpserver.HelloAnswer(sc.Bytes()); ok {
-			if known {
-				s.engine = hello
-			}
-			if known && s.engineTooOld(hello) {
-				// Not ready yet: the deferred abandon marks the session ended
-				// first, then releases forward, which then finds it ended.
-				s.conn.Close()
-				return
-			}
-			s.markReady()
-			continue
+	}
+	var add []string
+	for name, spec := range want {
+		if have, ok := r.tools[name]; !ok || have != spec {
+			add = append(add, name)
 		}
-		if s.takeBackRestarting(sc.Bytes()) {
-			continue
-		}
-		s.answered(sc.Bytes())
-		if err := out.writeLine(s.files.attach(sc.Bytes())); err != nil {
-			s.err = fmt.Errorf("write to the MCP client: %w", err)
-			return
-		}
-		s.opener.Load().answer(ctx, s.engine, sc.Bytes())
 	}
-	if err := sc.Err(); err != nil && !errors.Is(err, net.ErrClosed) {
-		s.err = fmt.Errorf("relay from engine: %w", err)
+	r.tools = want
+	r.mu.Unlock()
+	if len(gone) > 0 {
+		r.srv.RemoveTools(gone...)
 	}
-	if s.refusal != "" {
-		s.err = errors.New(s.refusal)
+	for _, name := range add {
+		spec := want[name]
+		r.srv.AddTool(&mcp.Tool{Name: name, Description: spec.description, InputSchema: json.RawMessage(spec.schema)}, r.handle)
 	}
-}
-
-// abandon ends the session and answers every request still pending.
-// engineTooOld records the refusal for an engine that is older than this
-// shim works with; the pending requests and every later one are answered
-// with it.
-func (s *session) engineTooOld(engine mcpserver.Hello) bool {
-	if engine.Protocol >= s.neg.minEngine {
-		return false
-	}
-	me := mcpserver.Hello{Protocol: mcpserver.ShimProtocol, Build: s.neg.build}
-	s.refusal = mcpserver.EngineTooOldMessage(me, engine, s.neg.minEngine)
-	return true
-}
-
-func (s *session) abandon(ctx context.Context, out *lineWriter) {
-	// A write still in progress settles first whether its request reached
-	// the engine. It ends soon: the engine has closed its side, and a socket
-	// the peer closed fails the write.
-	s.wmu.Lock()
-	s.mu.Lock()
-	s.ended = true
-	left := s.pending
-	s.pending = nil
-	s.mu.Unlock()
-	s.wmu.Unlock()
-	for _, line := range left {
-		if s.refusal != "" {
-			_ = refuse(out, line, s.refusal)
-			continue
-		}
-		if s.retry != nil && s.retry(line) {
-			continue
-		}
-		_ = s.fallback.Abandoned(context.WithoutCancel(ctx), out, line)
-	}
-}
-
-// refuse answers a request with the engine's refusal of this OS user; any
-// other message gets no answer.
-func refuse(out io.Writer, line []byte, refusal string) error {
-	req, ok := mcpserver.RequestOf(line)
-	if !ok {
-		return nil
-	}
-	return mcpserver.WriteError(out, req.ID, mcpserver.ErrCodeServer, refusal)
-}
-
-func (s *session) markReady() { s.readyOnce.Do(func() { close(s.ready) }) }
-
-// helloWait is how long the first request waits for the engine's answer to
-// the hello; an engine that stays silent is served as if it had answered.
-const helloWait = 3 * time.Second
-
-// forward hands line to the engine and reports whether the session took
-// it: false when the session has ended or the write failed, and the caller
-// answers it some other way.
-func (s *session) forward(line []byte) bool {
-	// No request reaches the engine before its version is known, so an
-	// engine that is too old never runs one.
-	select {
-	case <-s.ready:
-	default:
-		t := time.NewTimer(helloWait)
-		select {
-		case <-s.ready:
-		case <-t.C:
-		}
-		t.Stop()
-	}
-	// abandon waits for this write: a request whose write failed never
-	// reached the engine, so it is not answered as dropped but taken back
-	// here, for the caller to send to the engine that comes back.
-	s.wmu.Lock()
-	defer s.wmu.Unlock()
-	key := messageID(line)
-	s.mu.Lock()
-	if s.ended || s.restarting {
-		s.mu.Unlock()
-		return false
-	}
-	if key != "" {
-		s.pending[key] = line
-	}
-	s.mu.Unlock()
-	if s.beforeWrite != nil {
-		s.beforeWrite()
-	}
-	if _, err := s.conn.Write(append(append([]byte(nil), line...), '\n')); err == nil {
-		return true
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, still := s.pending[key]; key != "" && !still {
-		return true // the session ended meanwhile and already answered it
-	}
-	delete(s.pending, key)
-	return false
-}
-
-// takeBackRestarting hands the request of an answer that says the engine
-// is restarting and did not run it back to the relay, to be sent to the
-// engine that comes back; false when line is another answer, or the
-// request was already sent once more (the answer is then passed on).
-func (s *session) takeBackRestarting(line []byte) bool {
-	key, ok := mcpserver.Restarting(line)
-	if !ok {
-		return false
-	}
-	s.mu.Lock()
-	s.restarting = true
-	req, pending := s.pending[key]
-	delete(s.pending, key)
-	s.mu.Unlock()
-	return pending && s.resend != nil && s.resend(req)
-}
-
-func (s *session) isRestarting() bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.restarting
-}
-
-// answered drops the request an engine answer is for.
-func (s *session) answered(line []byte) {
-	key := messageID(line)
-	if key == "" {
-		return
-	}
-	s.mu.Lock()
-	delete(s.pending, key)
-	s.mu.Unlock()
-}
-
-// messageID is a JSON-RPC message's id in one canonical spelling; "" for a
-// notification or a line that is not JSON.
-func messageID(line []byte) string {
-	var m struct {
-		ID any `json:"id"`
-	}
-	if json.Unmarshal(line, &m) != nil || m.ID == nil {
-		return ""
-	}
-	raw, err := json.Marshal(m.ID)
-	if err != nil {
-		return ""
-	}
-	return string(raw)
-}
-
-// lineWriter writes whole lines to the client, one at a time: the engine's
-// answers and the fallback's never interleave.
-type lineWriter struct {
-	mu sync.Mutex
-	w  io.Writer
-}
-
-// Write takes one encoded JSON-RPC message, newline included, from the
-// fallback server.
-func (l *lineWriter) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.w.Write(p)
-}
-
-func (l *lineWriter) writeLine(line []byte) error {
-	_, err := l.Write(append(append([]byte(nil), line...), '\n'))
-	return err
 }

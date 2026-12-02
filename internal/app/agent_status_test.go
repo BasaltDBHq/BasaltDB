@@ -36,6 +36,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/ledger"
@@ -485,7 +486,7 @@ func degraded(t *testing.T, probe *fakeProbe, setup *config.Setup) (*mcpserver.S
 	d.Status.Setup = setup
 	d.Core.Now = func() time.Time { return statusNow }
 	tools := AgentTools(NewService(d))
-	return mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, tools...), tools
+	return mcpserver.NewServer(mcpserver.Info{}, tools...), tools
 }
 
 func serveCall(t *testing.T, srv *mcpserver.Server, tool string, args map[string]any) (map[string]any, bool) {
@@ -493,7 +494,7 @@ func serveCall(t *testing.T, srv *mcpserver.Server, tool string, args map[string
 	req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
 	require.NoError(t, err)
 	var out strings.Builder
-	require.NoError(t, srv.ServeLine(context.Background(), &out, req))
+	require.NoError(t, mcptest.ServeLine(context.Background(), srv, &out, req))
 	var resp struct {
 		Result struct {
 			Content []struct {
@@ -916,7 +917,7 @@ func TestStatusStartedBy(t *testing.T) {
 // serverOf is svc's MCP server and tools.
 func serverOf(svc *Service) (*mcpserver.Server, []mcpserver.Tool) {
 	tools := AgentTools(svc)
-	return mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, tools...), tools
+	return mcpserver.NewServer(mcpserver.Info{}, tools...), tools
 }
 
 // failingFinisher is a finisher whose Finish fails with the error it holds.

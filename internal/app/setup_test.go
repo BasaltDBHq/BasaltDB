@@ -30,7 +30,6 @@ type fakeHost struct {
 	sudoErr   error
 	sudo      [][]string
 	sudoIn    []string
-	probed    []string
 	ran       [][]string
 	// claudeHas lists the servers claude mcp get finds; get calls are
 	// recorded in got, not ran.
@@ -40,8 +39,7 @@ type fakeHost struct {
 	openErr   error
 	pagesUp   bool
 	sys       *fakeSys
-	// probeErr is what Probe returns; engineLog what EngineLog reads.
-	probeErr  error
+	// engineLog is what EngineLog reads.
 	engineLog string
 	// dialogs are the scripts the administrator dialog ran; noDialog is
 	// what DialogAvailable says, dialogErr what the dialog run returns.
@@ -152,11 +150,6 @@ func (h *fakeHost) OpenURL(_ context.Context, link string) error {
 func (h *fakeHost) PagesUp(context.Context, string) bool { return h.pagesUp }
 
 func (h *fakeHost) System(io.Writer, io.Writer) cli.System { return h.sys }
-
-func (h *fakeHost) Probe(_ context.Context, socket string) error {
-	h.probed = append(h.probed, socket)
-	return h.probeErr
-}
 
 func (h *fakeHost) EngineLog(context.Context, string) (string, error) { return h.engineLog, nil }
 

@@ -1,7 +1,6 @@
 package shim
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,10 +25,11 @@ const (
 	requestFileMode  = 0o600
 )
 
+const requestFileKey = `requestFile`
+
 var (
 	requestFileName = regexp.MustCompile(`^basalt-(approval|revert)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.txt$`)
 	requestFileText = regexp.MustCompile(`^2\.[A-Za-z0-9_-]+$`)
-	requestFileKey  = []byte(`requestFile`)
 )
 
 // requestFiles writes request files under dir; dir "" writes none.
@@ -48,51 +48,17 @@ func defaultRequestFiles() requestFiles {
 	return requestFiles{dir: filepath.Join(cache, "basalt", "requests"), now: time.Now}
 }
 
-// attach returns line with path added to every requestFile in its tool
-// result, or line unchanged when it carries none or a file cannot be
-// written: the agent then copies text, as the contract allows.
-func (f requestFiles) attach(line []byte) []byte {
-	if f.dir == "" || !bytes.Contains(line, requestFileKey) {
-		return line
+// attachResult returns text, a tool result, with path added to every
+// requestFile in it, or text unchanged when it carries none or a file cannot
+// be written: the agent then copies text, as the contract allows.
+func (f requestFiles) attachResult(text string) string {
+	if f.dir == "" || !strings.Contains(text, requestFileKey) {
+		return text
 	}
-	dec := json.NewDecoder(bytes.NewReader(line))
-	dec.UseNumber()
-	var msg map[string]any
-	if dec.Decode(&msg) != nil {
-		return line
+	if withPaths, ok := f.attachText(text); ok {
+		return withPaths
 	}
-	result, ok := msg["result"].(map[string]any)
-	if !ok {
-		return line
-	}
-	content, ok := result["content"].([]any)
-	if !ok {
-		return line
-	}
-	changed := false
-	for _, c := range content {
-		item, ok := c.(map[string]any)
-		if !ok {
-			continue
-		}
-		text, ok := item["text"].(string)
-		if !ok || !strings.Contains(text, string(requestFileKey)) {
-			continue
-		}
-		if withPaths, ok := f.attachText(text); ok {
-			item["text"], changed = withPaths, true
-		}
-	}
-	if !changed {
-		return line
-	}
-	var out bytes.Buffer
-	enc := json.NewEncoder(&out)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(msg); err != nil {
-		return line
-	}
-	return bytes.TrimRight(out.Bytes(), "\n")
+	return text
 }
 
 // attachText writes each request file the tool result text names and adds

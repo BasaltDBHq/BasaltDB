@@ -20,6 +20,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/budget"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/resultsize"
@@ -65,7 +66,7 @@ func newHarnessConns(t *testing.T, agentURL string, limits action.Limits, conns 
 	t.Helper()
 	env := agenttest.PgService(t, agentURL, agenttest.WithLimits(limits), agenttest.WithConns(conns))
 	return harness{
-		server: mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, app.AgentTools(env.Svc)...),
+		server: mcpserver.NewServer(mcpserver.Info{}, app.AgentTools(env.Svc)...),
 		reader: env.Reader,
 	}
 }
@@ -86,7 +87,7 @@ func (h harness) call(t *testing.T, tool string, args any) (map[string]any, bool
 	})
 	require.NoError(t, err)
 	var out bytes.Buffer
-	require.NoError(t, h.server.Serve(context.Background(), bytes.NewReader(append(req, '\n')), &out))
+	require.NoError(t, mcptest.Serve(context.Background(), h.server, bytes.NewReader(append(req, '\n')), &out))
 	var resp struct {
 		Result struct {
 			Content []struct {

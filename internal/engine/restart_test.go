@@ -3,13 +3,10 @@
 package engine_test
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"os"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -38,7 +35,7 @@ func newRestartTools(build string) *restartTools {
 }
 
 func (r *restartTools) server() *mcpserver.Server {
-	return mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: r.build},
+	return mcpserver.NewServer(mcpserver.Info{Version: r.build},
 		mcpserver.Tool{Name: "write", Call: func(context.Context, json.RawMessage) (any, error) {
 			r.writes.Add(1)
 			return map[string]string{"build": r.build}, nil
@@ -66,7 +63,7 @@ type restartingEngine struct {
 func startRestarting(t *testing.T, socket string, tools *restartTools, upgrade <-chan struct{}, idle, drain time.Duration) *restartingEngine {
 	t.Helper()
 	a := engine.Agent{Name: "bot", UID: myUID(), SocketPath: socket, Server: mcpServer{tools.server()}}
-	e := engine.New(slog.New(slog.DiscardHandler), mcpLines{}, engineos.OS{}, []engine.Agent{a}).WithRestart(engine.Restart{
+	e := engine.New(slog.New(slog.DiscardHandler), engineos.OS{}, []engine.Agent{a}).WithRestart(engine.Restart{
 		Upgrade: func(ctx context.Context) error {
 			select {
 			case <-upgrade:
@@ -96,90 +93,15 @@ func (r *restartingEngine) stopped(t *testing.T) error {
 	}
 }
 
-// shimClient is an MCP client on basalt mcp's stdio that may send several
-// requests before reading the answers, as clients with parallel tool calls
-// do.
-type shimClient struct {
-	in      *io.PipeWriter
-	mu      sync.Mutex
-	answers map[float64]chan map[string]any
-}
-
-func startShimClient(t *testing.T, socket string) *shimClient {
-	t.Helper()
-	inR, inW := io.Pipe()
-	outR, outW := io.Pipe()
-	c := &shimClient{in: inW, answers: map[float64]chan map[string]any{}}
-	go func() {
-		_ = shim.ServeWith(context.Background(), socket, fallback, inR, outW, shim.Options{ReconnectWait: 10 * time.Second})
-		_ = outW.Close()
-	}()
-	go func() {
-		sc := bufio.NewScanner(outR)
-		for sc.Scan() {
-			var m map[string]any
-			if json.Unmarshal(sc.Bytes(), &m) != nil {
-				continue
-			}
-			id, _ := m["id"].(float64)
-			c.mu.Lock()
-			ch := c.answers[id]
-			c.mu.Unlock()
-			if ch != nil {
-				ch <- m
-			}
-		}
-	}()
-	t.Cleanup(func() { _ = inW.Close() })
-	return c
-}
-
-// send sends a tools/call of tool with id and returns where its answer
-// arrives.
-func (c *shimClient) send(t *testing.T, id int, tool string) <-chan map[string]any {
-	t.Helper()
-	ch := make(chan map[string]any, 1)
-	c.mu.Lock()
-	c.answers[float64(id)] = ch
-	c.mu.Unlock()
-	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": map[string]any{"name": tool}})
-	require.NoError(t, err)
-	_, err = c.in.Write(append(raw, '\n'))
-	require.NoError(t, err)
-	return ch
-}
-
-// answer waits for an answer and returns the tool's body (or the JSON-RPC
-// error's message under "error").
-func answer(t *testing.T, ch <-chan map[string]any) map[string]any {
-	t.Helper()
-	select {
-	case m := <-ch:
-		if e, ok := m["error"].(map[string]any); ok {
-			return map[string]any{"error": e["message"]}
-		}
-		res, _ := m["result"].(map[string]any)
-		content, _ := res["content"].([]any)
-		require.NotEmpty(t, content, "%v", m)
-		first, _ := content[0].(map[string]any)
-		text, _ := first["text"].(string)
-		var body map[string]any
-		require.NoError(t, json.Unmarshal([]byte(text), &body), text)
-		return body
-	case <-time.After(15 * time.Second):
-		t.Fatal("no answer")
-		return nil
-	}
-}
-
 func TestAnIdleEngineRestartsAndTheNextCallReachesTheNewOne(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	socket := shortDir(t) + "/bot.sock"
 	oldTools, newTools := newRestartTools("old"), newRestartTools("new")
 	upgrade := make(chan struct{})
 	old := startRestarting(t, socket, oldTools, upgrade, time.Minute, time.Minute)
-	c := startShimClient(t, socket)
-	require.Equal(t, "old", answer(t, c.send(t, 1, "write"))["build"])
+	c := startClient(t, socket, shim.Options{ReconnectWait: 10 * time.Second})
+	require.Equal(t, "old", answer(t, c.callAsync(ctx, "write"))["build"])
 
 	close(upgrade)
 	require.ErrorIs(t, old.stopped(t), engine.ErrRestart)
@@ -187,7 +109,7 @@ func TestAnIdleEngineRestartsAndTheNextCallReachesTheNewOne(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist, "the socket is gone, so a shim waits for the new engine")
 
 	// The new binary starts, as exec does, while the next call waits.
-	next := c.send(t, 2, "write")
+	next := c.callAsync(ctx, "write")
 	time.Sleep(200 * time.Millisecond)
 	startRestarting(t, socket, newTools, make(chan struct{}), time.Minute, time.Minute)
 	body := answer(t, next)
@@ -198,19 +120,20 @@ func TestAnIdleEngineRestartsAndTheNextCallReachesTheNewOne(t *testing.T) {
 
 func TestARestartLetsTheRunningCallFinishAndSendsTheQueuedOneToTheNewEngine(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	socket := shortDir(t) + "/bot.sock"
 	oldTools, newTools := newRestartTools("old"), newRestartTools("new")
 	upgrade := make(chan struct{})
 	// No idle moment within 10 ms: the gate closes while slow runs.
 	old := startRestarting(t, socket, oldTools, upgrade, 10*time.Millisecond, time.Minute)
-	c := startShimClient(t, socket)
+	c := startClient(t, socket, shim.Options{ReconnectWait: 10 * time.Second})
 
-	slow := c.send(t, 1, "slow")
+	slow := c.callAsync(ctx, "slow")
 	<-oldTools.started
 	close(upgrade)
 	time.Sleep(100 * time.Millisecond)
 	// A write the client sends now waits behind slow on its connection.
-	write := c.send(t, 2, "write")
+	write := c.callAsync(ctx, "write")
 	time.Sleep(100 * time.Millisecond)
 	close(oldTools.release)
 
@@ -226,13 +149,14 @@ func TestARestartLetsTheRunningCallFinishAndSendsTheQueuedOneToTheNewEngine(t *t
 
 func TestARestartWaitsForAMomentWithNoCallRunning(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	socket := shortDir(t) + "/bot.sock"
 	tools := newRestartTools("old")
 	upgrade := make(chan struct{})
 	old := startRestarting(t, socket, tools, upgrade, time.Minute, time.Minute)
-	c := startShimClient(t, socket)
+	c := startClient(t, socket, shim.Options{ReconnectWait: 10 * time.Second})
 
-	slow := c.send(t, 1, "slow")
+	slow := c.callAsync(ctx, "slow")
 	<-tools.started
 	close(upgrade)
 	select {
@@ -247,13 +171,14 @@ func TestARestartWaitsForAMomentWithNoCallRunning(t *testing.T) {
 
 func TestACallStillRunningAfterTheDrainWaitIsCancelled(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	socket := shortDir(t) + "/bot.sock"
 	tools := newRestartTools("old")
 	upgrade := make(chan struct{})
 	old := startRestarting(t, socket, tools, upgrade, 10*time.Millisecond, 100*time.Millisecond)
-	c := startShimClient(t, socket)
+	c := startClient(t, socket, shim.Options{ReconnectWait: 10 * time.Second})
 
-	slow := c.send(t, 1, "slow")
+	slow := c.callAsync(ctx, "slow")
 	<-tools.started
 	close(upgrade)
 	require.ErrorIs(t, old.stopped(t), engine.ErrRestart)
@@ -264,12 +189,13 @@ func TestACallStillRunningAfterTheDrainWaitIsCancelled(t *testing.T) {
 
 func TestStoppingTheEngineDuringTheIdleWaitIsAPlainStop(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	socket := shortDir(t) + "/bot.sock"
 	tools := newRestartTools("old")
 	upgrade := make(chan struct{})
 	old := startRestarting(t, socket, tools, upgrade, time.Minute, time.Minute)
-	c := startShimClient(t, socket)
-	slow := c.send(t, 1, "slow")
+	c := startClient(t, socket, shim.Options{ReconnectWait: 10 * time.Second})
+	slow := c.callAsync(ctx, "slow")
 	<-tools.started
 	close(upgrade)
 	time.Sleep(50 * time.Millisecond)
@@ -280,17 +206,92 @@ func TestStoppingTheEngineDuringTheIdleWaitIsAPlainStop(t *testing.T) {
 
 func TestStoppingTheEngineDuringTheDrainIsAPlainStop(t *testing.T) {
 	t.Parallel()
+	ctx := context.Background()
 	socket := shortDir(t) + "/bot.sock"
 	tools := newRestartTools("old")
 	upgrade := make(chan struct{})
 	// The gate closes at once (10 ms) while slow runs; the drain waits.
 	old := startRestarting(t, socket, tools, upgrade, 10*time.Millisecond, time.Minute)
-	c := startShimClient(t, socket)
-	slow := c.send(t, 1, "slow")
+	c := startClient(t, socket, shim.Options{ReconnectWait: 10 * time.Second})
+	slow := c.callAsync(ctx, "slow")
 	<-tools.started
 	close(upgrade)
 	time.Sleep(100 * time.Millisecond)
 	old.cancel()
 	require.NoError(t, old.stopped(t), "a stop, so the new binary is not run")
 	_ = slow
+}
+
+// An engine restart onto the same tool set does not tell the client the
+// list changed.
+func TestARestartOntoTheSameToolsSendsNoListChanged(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	socket := shortDir(t) + "/bot.sock"
+	upgrade := make(chan struct{})
+	old := startRestarting(t, socket, newRestartTools("old"), upgrade, time.Minute, time.Minute)
+	c := startClient(t, socket, shim.Options{ReconnectWait: 10 * time.Second})
+	require.Equal(t, "old", c.call(ctx, "write")["build"])
+	close(upgrade)
+	require.ErrorIs(t, old.stopped(t), engine.ErrRestart)
+	startRestarting(t, socket, newRestartTools("new"), make(chan struct{}), time.Minute, time.Minute)
+	require.Equal(t, "new", c.call(ctx, "write")["build"])
+	select {
+	case <-c.changed:
+		t.Fatal("tools/list_changed for an unchanged list")
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// The engine dies during a call: a write may have run, so it is answered
+// as abandoned and never sent again; a read is sent once more, to the
+// engine that comes back.
+func TestACallTheEngineDroppedIsAbandonedUnlessItOnlyReads(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	for _, tc := range []struct {
+		tool   string
+		resent bool
+	}{{"write", false}, {"query", true}} {
+		socket := shortDir(t) + "/bot.sock"
+		var runs atomic.Int32
+		started := make(chan struct{}, 2)
+		hung := make(chan struct{})
+		t.Cleanup(func() { close(hung) })
+		blocking := func(build string) mcpserver.Tool {
+			return mcpserver.Tool{Name: tc.tool, Call: func(cctx context.Context, _ json.RawMessage) (any, error) {
+				runs.Add(1)
+				started <- struct{}{}
+				if build == "old" {
+					<-hung // a crash: the call never answers
+					return nil, cctx.Err()
+				}
+				return map[string]string{"build": build}, nil
+			}}
+		}
+		serve := func(build string) context.CancelFunc {
+			a := engine.Agent{Name: "bot", UID: myUID(), SocketPath: socket, Server: mcpServer{mcpserver.NewServer(mcpserver.Info{Version: build}, blocking(build))}}
+			ectx, cancel := context.WithCancel(context.Background())
+			go func() { _ = engine.New(slog.New(slog.DiscardHandler), engineos.OS{}, []engine.Agent{a}).Serve(ectx) }()
+			t.Cleanup(cancel)
+			waitListening(t, socket)
+			return cancel
+		}
+		kill := serve("old")
+		c := startClient(t, socket, shim.Options{ReconnectWait: 10 * time.Second})
+		got := c.callAsync(ctx, tc.tool)
+		<-started
+		kill()
+		time.Sleep(100 * time.Millisecond)
+		serve("new")
+		body := answer(t, got)
+		if tc.resent {
+			require.Equal(t, "new", body["build"], "%v", body)
+			require.EqualValues(t, 2, runs.Load())
+			continue
+		}
+		require.Equal(t, true, body["isError"], "%v", body)
+		require.Contains(t, body["message"], "abandoned")
+		require.EqualValues(t, 1, runs.Load(), "a write is never sent twice")
+	}
 }

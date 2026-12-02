@@ -10,7 +10,6 @@ package app
 // real password before the person's YES, and none at all after a NO.
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -28,6 +27,7 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/platform/keyfile"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/setup"
 
 	"github.com/google/uuid"
@@ -239,33 +239,13 @@ func (e handoffEngine) waitServing(t *testing.T) {
 // text, and whether it is an error.
 func (e handoffEngine) call(t *testing.T, tool string, args map[string]any) (map[string]any, bool) {
 	t.Helper()
-	conn, err := net.Dial("unix", e.socket)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	text, isError, err := mcptest.CallSocket(ctx, e.socket, tool, args)
 	require.NoError(t, err)
-	defer conn.Close()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(60*time.Second)))
-	rawArgs, err := json.Marshal(args)
-	require.NoError(t, err)
-	_, err = fmt.Fprintf(conn, "%s\n%s\n", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"`+tool+`","arguments":`+string(rawArgs)+`}}`)
-	require.NoError(t, err)
-	r := bufio.NewReader(conn)
-	_, err = r.ReadString('\n')
-	require.NoError(t, err)
-	line, err := r.ReadString('\n')
-	require.NoError(t, err)
-	var resp struct {
-		Result struct {
-			IsError bool `json:"isError"`
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(line), &resp), line)
-	require.Len(t, resp.Result.Content, 1, line)
 	var out map[string]any
-	require.NoError(t, json.Unmarshal([]byte(resp.Result.Content[0].Text), &out), line)
-	return out, resp.Result.IsError
+	require.NoError(t, json.Unmarshal([]byte(text), &out), text)
+	return out, isError
 }
 
 func setupOf(t *testing.T, status map[string]any) map[string]any {

@@ -73,7 +73,7 @@ func piiService(t *testing.T, obs agentsvc.PIIObserver) (*app.Service, *guardtes
 
 // servedHarness serves svc's tools as the engine does.
 func servedHarness(svc *app.Service) harness {
-	return harness{server: mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, app.AgentTools(svc)...)}
+	return harness{server: mcpserver.NewServer(mcpserver.Info{}, app.AgentTools(svc)...)}
 }
 
 func TestQueryAddsIdentifierValuesBeforeItReturns(t *testing.T) {

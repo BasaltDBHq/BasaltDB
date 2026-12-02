@@ -1,10 +1,8 @@
 package plugin
 
 import (
-	"bufio"
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net"
 	"path/filepath"
@@ -80,64 +78,67 @@ func (c keptClient) PluginUpload(ctx context.Context, files []UploadFile) (uuid.
 	return begun.UploadID, nil
 }
 
-// serveAgentSocket serves caller's upload methods of p on a Unix socket
+// serveAgentSocket serves caller's upload calls of p on a Unix socket
 // under dir, as the engine serves them on the agent's own socket, and
 // returns its path.
 func serveAgentSocket(t *testing.T, dir string, p *Requests, caller string, served func() error) string {
 	t.Helper()
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt", Version: "test"}).WithMethods(uploadMethods(p, caller, served))
+	srv := mcpserver.NewServer(mcpserver.Info{Version: "test"})
+	if p != nil {
+		srv = srv.WithUploads(testUploads{p: p, caller: caller, served: served})
+	}
 	sock := filepath.Join(dir, caller+".sock")
-	ln, err := net.Listen("unix", sock)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: sock, Net: "unix"})
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = ln.Close() })
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			go func() {
-				defer conn.Close()
-				_ = srv.Serve(context.Background(), bufio.NewReader(conn), conn)
-			}()
-		}
+		_ = srv.ServeSocket(ctx, ctx, ln, func(*net.UnixConn) string { return "" }, openGate{})
 	}()
 	return sock
 }
 
-// uploadMethods is the plumbing of the engine's upload methods on an agent's
+type openGate struct{}
+
+func (openGate) Begin() bool { return true }
+func (openGate) End()        {}
+
+// testUploads is the plumbing of the engine's upload calls on an agent's
 // socket, for the tests that send files through the shim. It maps only the
-// refusals they look at; the app's own methods, and every code they answer
-// with, are tested in the app (TestUploadMethodsAnswerWithTheirCodes).
-func uploadMethods(p *Requests, caller string, served func() error) map[string]mcpserver.MethodFunc {
-	if p == nil {
-		return nil
+// refusals they look at.
+type testUploads struct {
+	p      *Requests
+	caller string
+	served func() error
+}
+
+func uploadFail(err error) *toolresult.ToolError {
+	var te *toolresult.ToolError
+	var r *PluginRefusedError
+	switch {
+	case errors.As(err, &te):
+		return te
+	case errors.As(err, &r):
+		return &toolresult.ToolError{Code: "PLUGIN_REFUSED", Reason: r.Reason, Message: r.Message}
 	}
-	fail := func(err error) *toolresult.ToolError {
-		var te *toolresult.ToolError
-		var r *PluginRefusedError
-		switch {
-		case errors.As(err, &te):
-			return te
-		case errors.As(err, &r):
-			return &toolresult.ToolError{Code: "PLUGIN_REFUSED", Reason: r.Reason, Message: r.Message}
-		}
-		return &toolresult.ToolError{Code: guidance.CodeInternal, Message: err.Error()}
+	return &toolresult.ToolError{Code: guidance.CodeInternal, Message: err.Error()}
+}
+
+func (u testUploads) Begin(ctx context.Context) (string, int, error) {
+	out, err := u.p.UploadBegin(ctx, u.caller, u.served)
+	if err != nil {
+		return "", 0, uploadFail(err)
 	}
-	return map[string]mcpserver.MethodFunc{
-		mcpserver.MethodPluginUploadBegin: func(ctx context.Context, _ json.RawMessage) (any, error) {
-			out, err := p.UploadBegin(ctx, caller, served)
-			if err != nil {
-				return nil, fail(err)
-			}
-			return out, nil
-		},
-		mcpserver.MethodPluginUploadPart: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			out, err := p.UploadPart(ctx, caller, served, raw)
-			if err != nil {
-				return nil, fail(err)
-			}
-			return out, nil
-		},
+	return out.UploadID.String(), out.MaxPartBytes, nil
+}
+
+func (u testUploads) Part(ctx context.Context, uploadID, path string, off int64, data []byte) (string, int64, error) {
+	id, _ := uuid.Parse(uploadID)
+	out, err := u.p.UploadPart(ctx, u.caller, u.served, PluginUploadPartParams{
+		UploadID: id, Path: path, Offset: off, Data: base64.RawURLEncoding.EncodeToString(data),
+	})
+	if err != nil {
+		return "", 0, uploadFail(err)
 	}
+	return out.Path, out.Size, nil
 }

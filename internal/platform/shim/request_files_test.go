@@ -19,35 +19,13 @@ const (
 	rfName2 = "basalt-revert-0193a4c2-7d1e-7c3a-9f00-0000000000b2.txt"
 )
 
-// toolAnswer is a tools/call answer as the engine writes it: the body as
+// toolAnswer is a tool result as the engine writes it: the body as
 // indented JSON text.
-func toolAnswer(t *testing.T, body any) []byte {
+func toolAnswer(t *testing.T, body any) string {
 	t.Helper()
 	text, err := json.MarshalIndent(body, "", "  ")
 	require.NoError(t, err)
-	line, err := json.Marshal(map[string]any{
-		"jsonrpc": "2.0", "id": 7,
-		"result": map[string]any{"content": []map[string]any{{"type": "text", "text": string(text)}}, "isError": true},
-	})
-	require.NoError(t, err)
-	return line
-}
-
-func answerText(t *testing.T, line []byte) string {
-	t.Helper()
-	var msg struct {
-		ID     json.Number `json:"id"`
-		Result struct {
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-			IsError bool `json:"isError"`
-		} `json:"result"`
-	}
-	require.NoError(t, json.Unmarshal(line, &msg))
-	require.Equal(t, json.Number("7"), msg.ID)
-	require.True(t, msg.Result.IsError)
-	return msg.Result.Content[0].Text
+	return string(text)
 }
 
 func TestAttachWritesTheRequestFileAndAddsItsPath(t *testing.T) {
@@ -65,7 +43,7 @@ func TestAttachWritesTheRequestFileAndAddsItsPath(t *testing.T) {
 			"requestFile": map[string]any{"fileName": rfName2, "text": "2.Zz"},
 		}},
 	}
-	text := answerText(t, f.attach(toolAnswer(t, body)))
+	text := f.attachResult(toolAnswer(t, body))
 
 	want := filepath.Join(dir, rfName)
 	content, err := os.ReadFile(want)
@@ -97,12 +75,12 @@ func TestAttachLeavesOtherAnswersAlone(t *testing.T) {
 	t.Parallel()
 	f := requestFiles{dir: filepath.Join(t.TempDir(), "requests"), now: time.Now}
 	plain := toolAnswer(t, map[string]any{"rows": 1})
-	require.Equal(t, plain, f.attach(plain))
-	notJSON := []byte(`{"requestFile": nope`)
-	require.Equal(t, notJSON, f.attach(notJSON))
+	require.Equal(t, plain, f.attachResult(plain))
+	notJSON := `{"requestFile": nope`
+	require.Equal(t, notJSON, f.attachResult(notJSON))
 	off := requestFiles{}
 	withFile := toolAnswer(t, requestBody())
-	require.Equal(t, withFile, off.attach(withFile), "no cache dir: the agent copies text")
+	require.Equal(t, withFile, off.attachResult(withFile), "no cache dir: the agent copies text")
 }
 
 func TestAttachRefusesANameOrTextOutsideTheSchema(t *testing.T) {
@@ -117,7 +95,7 @@ func TestAttachRefusesANameOrTextOutsideTheSchema(t *testing.T) {
 	} {
 		rf["x"] = 0
 		line := toolAnswer(t, map[string]any{"revertUrl": "https://p/reverts/y#h=" + links.RequestHash(rfText), "requestFile": rf})
-		require.Equal(t, line, f.attach(line))
+		require.Equal(t, line, f.attachResult(line))
 	}
 	_, err := os.Stat(dir)
 	require.True(t, os.IsNotExist(err), "nothing written")
@@ -133,7 +111,7 @@ func TestAttachPrunesOldRequestFiles(t *testing.T) {
 	now := time.Now()
 	require.NoError(t, os.Chtimes(old, now.Add(-25*time.Hour), now.Add(-25*time.Hour)))
 	f := requestFiles{dir: dir, now: func() time.Time { return now }}
-	f.attach(toolAnswer(t, requestBody()))
+	f.attachResult(toolAnswer(t, requestBody()))
 	_, err := os.Stat(old)
 	require.True(t, os.IsNotExist(err))
 	_, err = os.Stat(fresh)
@@ -170,7 +148,7 @@ func TestAttachIgnoresRequestFilesInData(t *testing.T) {
 		},
 	} {
 		line := toolAnswer(t, body)
-		require.Equal(t, line, f.attach(line), name)
+		require.Equal(t, line, f.attachResult(line), name)
 	}
 	_, err := os.Stat(dir)
 	require.True(t, os.IsNotExist(err), "nothing written")
@@ -180,7 +158,7 @@ func TestAttachIgnoresRequestFilesInData(t *testing.T) {
 	body := requestBody()
 	body["items"] = []any{map[string]any{"plan": map[string]any{"fileName": rfName, "x": 1}}}
 	line := toolAnswer(t, body)
-	require.Equal(t, line, f.attach(line))
+	require.Equal(t, line, f.attachResult(line))
 }
 
 // The request file directory must be this user's and closed to others.
@@ -191,7 +169,7 @@ func TestAttachRefusesAnOpenDirectory(t *testing.T) {
 	require.NoError(t, os.Chmod(dir, 0o777))
 	f := requestFiles{dir: dir, now: time.Now}
 	line := toolAnswer(t, requestBody())
-	require.Equal(t, line, f.attach(line))
+	require.Equal(t, line, f.attachResult(line))
 	_, err := os.Stat(filepath.Join(dir, rfName))
 	require.True(t, os.IsNotExist(err))
 }

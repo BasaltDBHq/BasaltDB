@@ -93,13 +93,9 @@ func TestServeStartOnLaterMessage(t *testing.T) {
 			return nil
 		},
 	})
-	// Message 1: the engine is down and not started by anything but Start,
-	// which does not bring it up the first time.
-	_, isError := c.call(t, "query")
-	require.True(t, isError)
+	// The session's start (at initialize) does not bring the engine up;
+	// the first call finds it down and starts it again, which does.
 	require.EqualValues(t, 1, started.Load())
-
-	// Message 2: Start brings an engine up.
 	body, isError := c.call(t, "query")
 	require.False(t, isError, "%v", body)
 	<-engineUp

@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/pluginmodel"
-	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
 
 // Requests serve the agents' request_plugin calls with the
@@ -299,16 +297,14 @@ func (p *Requests) UploadBegin(ctx context.Context, caller string, served func()
 	return out, nil
 }
 
-// UploadPart is the upload method that adds a part of a file to an upload;
-// raw is its parameters, which are decoded strictly.
-func (p *Requests) UploadPart(ctx context.Context, caller string, served func() error, raw json.RawMessage) (PluginUploadPartResult, error) {
+// UploadPart is the upload method that adds part in to an upload.
+func (p *Requests) UploadPart(ctx context.Context, caller string, served func() error, in PluginUploadPartParams) (PluginUploadPartResult, error) {
 	k, uid, err := p.admitUpload(caller, served)
 	if err != nil {
 		return PluginUploadPartResult{}, err
 	}
-	var in PluginUploadPartParams
-	if strictjson.Decode(raw, &in) != nil || in.UploadID == uuid.Nil || in.Path == "" {
-		return PluginUploadPartResult{}, &guidance.ArgumentError{Message: "a part needs uploadId, path, offset and data, and nothing else"}
+	if in.UploadID == uuid.Nil || in.Path == "" {
+		return PluginUploadPartResult{}, &guidance.ArgumentError{Message: "a part needs uploadId, path, offset and data"}
 	}
 	out, err := k.UploadPart(ctx, uid, in)
 	if err != nil {

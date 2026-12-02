@@ -801,7 +801,7 @@ export class Flow {
   async runSetup(answers, choices = {}) {
     if (this.step !== "questions") throw new Error("not at the approve step");
     if (this.passkeyMissing) throw new Refusal("PASSKEY_REQUIRED", "Create the passkey first.");
-    if (this.webOnly && !this.check?.account) throw new Refusal("UNKNOWN", ACCOUNT_TEXT.noAccount);
+    if (this.webOnly && !this.check?.account) throw new Refusal("NO_ACCOUNT", ACCOUNT_TEXT.noAccount);
     const req = { code: this.code, databaseUrl: this.#databaseUrl, answers };
     if (this.#trustRoot !== "") req.trustRoot = this.#trustRoot;
     if (this.webOnly) req.signIn = this.#signIn;

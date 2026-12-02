@@ -9,7 +9,7 @@ import (
 )
 
 // The contract's test vector for the setup fingerprint's two forms
-// (contract/connect-accounts.md, Signing in). web/lib/signin.test.mjs
+// (contract/connect-accounts.md, Signing in). web/lib/connect.test.mjs
 // checks the same vector.
 const (
 	fingerprintDisplay   = "734b aaea 804e 1065 4148"

@@ -93,6 +93,18 @@ curl -sI "https://portal.basaltvault.app/connect" | grep -iE 'content-security-p
 # connect-src https://connect.basaltvault.app; Cache-Control: no-store
 ```
 
+## A staging portal
+
+A staging copy of the portal is a second Pages project, set up and locked down as above, on its own host under `basaltvault.app` (the passkeys' relying party), that calls a staging connect service. Its build command names the hosts on the `make` command line:
+
+```sh
+make portal-build PORTAL_HOST=<staging portal host> CONNECT_HOST=<staging connect host> PORTAL_EDGE=1
+```
+
+`RELAY_HOST=<host>` also moves the Vault (`wss://`) when there is a staging one; each host is optional. `scripts/portal-hosts.mjs` replaces each production host in the files of `dist/portal` that name it, by exact string, fails when a file names it more or fewer times than it lists, and recomputes the pages' integrity hashes in `dist/portal`. `PORTAL_EDGE=1` also rewrites `web/edge/portal.js` in the checkout, because Cloudflare builds the edge function from `functions/` in the checkout, not from `dist/portal`: use it only in the Pages build, never in a working copy. The hosts are read from the command line only; set in the environment they stop the build, so a variable on the production project cannot change it. Without them `make portal-build` copies `web/` byte for byte, as `scripts/portal-hosts.test.mjs` checks.
+
+The engine checks only the production portal (`make portal-verify`, the daily portal check), so a staging portal's pages differ from those in any released `basalt`.
+
 ## Keep Cloudflare Web Analytics off
 
 Leave Web Analytics off on the Pages project and on the `basaltvault.app` zone. When it is on, Cloudflare adds a `<script ... src='https://static.cloudflareinsights.com/beacon.min.js'>` tag before `</body>` of every HTML page it serves. The live pages then no longer match the bytes built from this repository, `make portal-verify` reports `DIFFERS` on each of them, and every engine's daily portal check reports `PORTAL_MISMATCH`.

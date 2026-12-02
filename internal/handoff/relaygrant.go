@@ -51,8 +51,8 @@ var (
 
 // ErrGrantNotOurs is a grant the engine refuses before it stores it: not a
 // grant in the contract's form, for another engine, or for another host or
-// port than the address it collected (CONTRACT.md, Database relay, The
-// invariant, 5).
+// port than the address it collected, or a renewal for another access id
+// (CONTRACT.md, Database relay, The invariant, 5).
 var ErrGrantNotOurs = errors.New("the database relay grant does not match this engine and the collected address")
 
 // The status problems of the relay path (CONTRACT.md, Database relay,
@@ -308,10 +308,10 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 }
 
 // renewed stores next, the grant renewal returned for old, once it is a
-// grant for the same engine, host and port.
+// grant for the same access id, engine, agent, host and port.
 func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 	gr, err := relaygrant.Parse(next)
-	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Matches(old.Host, old.Port) {
+	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Renews(old) {
 		return ErrGrantNotOurs
 	}
 	if err := g.file.Save(next); err != nil {

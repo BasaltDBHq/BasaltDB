@@ -26,12 +26,26 @@ func TestParseReadsTheContractsClaims(t *testing.T) {
 	require.Equal(t, "db-relay-us.basaltvault.app", g.RelayHost)
 	require.Equal(t, engineID, g.EngineID)
 	require.Equal(t, c.Jti, g.GrantID)
+	require.Equal(t, relaygranttest.AccessID, g.AccessID)
 	require.Equal(t, relaygrant.ProtocolPostgres, g.Protocol)
 	require.Equal(t, host, g.Host)
 	require.Equal(t, 5432, g.Port)
 	require.Equal(t, 3, g.Limits.OpenConnections)
 	require.Equal(t, time.Unix(c.Exp, 0).UTC(), g.ExpiresAt)
 	require.Equal(t, time.Unix(c.Iat, 0).UTC(), g.IssuedAt)
+}
+
+// The header's kid names the connect service's signing key for the relay;
+// the engine checks typ and alg only and reads past kid.
+func TestParseReadsPastTheKeyID(t *testing.T) {
+	t.Parallel()
+	c := relaygranttest.For(engineID, host, 5432)
+	for _, kid := range []string{"connect-prod-2026-12", "another-key"} {
+		token := relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "kid": kid}, relaygranttest.Map(t, c))
+		g, err := relaygrant.Parse(token)
+		require.NoError(t, err, kid)
+		require.Equal(t, relaygranttest.AccessID, g.AccessID)
+	}
 }
 
 // The core reads any TCP port: which ports a protocol may use is the
@@ -67,6 +81,10 @@ func TestParseRefusesWhatTheSchemaRefuses(t *testing.T) {
 		"no account":                  edit(func(c *relaygranttest.Claims) { c.AccountID = "" }),
 		"an email account":            edit(func(c *relaygranttest.Claims) { c.AccountID = "a@b.example" }),
 		"a bad jti":                   edit(func(c *relaygranttest.Claims) { c.Jti = "not-a-uuid" }),
+		"no access id":                edit(func(c *relaygranttest.Claims) { c.AccessID = "" }),
+		"a short access id":           edit(func(c *relaygranttest.Claims) { c.AccessID = "acc0AAAAAAAAAAAAAAAAA" }),
+		"a long access id":            edit(func(c *relaygranttest.Claims) { c.AccessID = "acc0AAAAAAAAAAAAAAAAAAA" }),
+		"an access id with a dot":     edit(func(c *relaygranttest.Claims) { c.AccessID = "acc0AAAAAAAAAAAAAAAAA." }),
 		"no connections":              edit(func(c *relaygranttest.Claims) { c.Limits.OpenConnections = 0 }),
 		"one connection":              edit(func(c *relaygranttest.Claims) { c.Limits.OpenConnections = 1 }),
 	}
@@ -82,23 +100,25 @@ func TestParseRefusesWhatTheSchemaRefuses(t *testing.T) {
 		return m
 	}
 	for name, token := range map[string]string{
-		"an unknown claim":  relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["sslmode"] = "disable" })),
-		"an old format":     relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["format"] = 1 })),
-		"no limits":         relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "limits") })),
-		"no exp":            relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "exp") })),
-		"no iat":            relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "iat") })),
-		"an aud array":      relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["aud"] = []string{relaygrant.RelayHosts[0]} })),
-		"a fractional exp":  relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["exp"] = 1.5 })),
-		"no typ":            relaygranttest.Signed(t, nil, claims(func(jwt.MapClaims) {})),
-		"another typ":       relaygranttest.Signed(t, map[string]any{"typ": "JWT"}, claims(func(jwt.MapClaims) {})),
-		"an older typ":      relaygranttest.Signed(t, map[string]any{"typ": "basalt-db-relay-grant.v0+jwt"}, claims(func(jwt.MapClaims) {})),
-		"alg none":          relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "none"}, claims(func(jwt.MapClaims) {})),
-		"alg HS256":         relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "HS256"}, claims(func(jwt.MapClaims) {})),
-		"alg ES384":         relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "ES384"}, claims(func(jwt.MapClaims) {})),
-		"the old prefix":    "basalt-db-relay-grant.1." + relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432)),
-		"two segments":      strings.Join(strings.Split(relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432)), ".")[:2], "."),
-		"a short signature": shortSig(t),
-		"":                  "",
+		"an unknown claim":   relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["sslmode"] = "disable" })),
+		"an old format":      relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["format"] = 1 })),
+		"no limits":          relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "limits") })),
+		"no accessId":        relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "accessId") })),
+		"a numeric accessId": relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["accessId"] = 7 })),
+		"no exp":             relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "exp") })),
+		"no iat":             relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "iat") })),
+		"an aud array":       relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["aud"] = []string{relaygrant.RelayHosts[0]} })),
+		"a fractional exp":   relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["exp"] = 1.5 })),
+		"no typ":             relaygranttest.Signed(t, nil, claims(func(jwt.MapClaims) {})),
+		"another typ":        relaygranttest.Signed(t, map[string]any{"typ": "JWT"}, claims(func(jwt.MapClaims) {})),
+		"an older typ":       relaygranttest.Signed(t, map[string]any{"typ": "basalt-db-relay-grant.v0+jwt"}, claims(func(jwt.MapClaims) {})),
+		"alg none":           relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "none"}, claims(func(jwt.MapClaims) {})),
+		"alg HS256":          relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "HS256"}, claims(func(jwt.MapClaims) {})),
+		"alg ES384":          relaygranttest.Signed(t, map[string]any{"typ": relaygrant.TokenType, "alg": "ES384"}, claims(func(jwt.MapClaims) {})),
+		"the old prefix":     "basalt-db-relay-grant.1." + relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432)),
+		"two segments":       strings.Join(strings.Split(relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432)), ".")[:2], "."),
+		"a short signature":  shortSig(t),
+		"":                   "",
 	} {
 		_, err := relaygrant.Parse(token)
 		require.ErrorIs(t, err, relaygrant.ErrInvalid, name)
@@ -119,4 +139,27 @@ func TestMatchesComparesTheCanonicalHostAndThePort(t *testing.T) {
 	require.True(t, g.Matches(strings.ToUpper(host)+".", 5432))
 	require.False(t, g.Matches(host, 6543))
 	require.False(t, g.Matches("db.zzzzzzzzzzzzzzzzzzzz.supabase.co", 5432))
+}
+
+// A renewal is the same access: the engine refuses a renewed grant for
+// another access id, engine, agent, host or port.
+func TestRenewsKeepsTheAccess(t *testing.T) {
+	t.Parallel()
+	old := relaygranttest.Grant(t, relaygranttest.For(engineID, host, 5432))
+	next := relaygranttest.For(engineID, host, 5432)
+	next.Jti = "0193a1f7-8c52-7b8a-9c3a-9f0000000002"
+	next.Limits.OpenConnections = 5
+	require.True(t, relaygranttest.Grant(t, next).Renews(old), "a new jti and new limits for the same access")
+
+	for name, f := range map[string]func(*relaygranttest.Claims){
+		"another access id": func(c *relaygranttest.Claims) { c.AccessID = "acc1AAAAAAAAAAAAAAAAAA" },
+		"another engine":    func(c *relaygranttest.Claims) { c.Sub = "BBBBBBBBBBBBBBBBBBBBBB" },
+		"another agent":     func(c *relaygranttest.Claims) { c.Agent = "other_bot" },
+		"another host":      func(c *relaygranttest.Claims) { c.Host = "db.zzzzzzzzzzzzzzzzzzzz.supabase.co" },
+		"another port":      func(c *relaygranttest.Claims) { c.Port = 6543 },
+	} {
+		c := relaygranttest.For(engineID, host, 5432)
+		f(&c)
+		require.False(t, relaygranttest.Grant(t, c).Renews(old), name)
+	}
 }

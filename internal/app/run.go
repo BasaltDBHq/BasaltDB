@@ -358,7 +358,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if site != nil {
 		wg.Go(func() { site.serve(ctx, log) })
 	}
-	err = engine.New(log, mcpLines{}, engineos.OS{}, agents).WithGate(gate).WithRestart(restart.Restart).Serve(ctx)
+	err = engine.New(log, engineos.OS{}, agents).WithGate(gate).WithRestart(restart.Restart).Serve(ctx)
 	select {
 	case <-reloading:
 		if errors.Is(err, engine.ErrRestart) {
@@ -432,7 +432,7 @@ func startAgents(ctx context.Context, cfg config.Config, env agentEnv, uids map[
 			Name:       a.Name,
 			UID:        uids[a.Name],
 			SocketPath: cfg.SocketPath(a.Name),
-			Server:     mcpServer{mcpserver.NewServer(env.serverInfo(rt.svc.UpdateNotice, log.With("agent", a.Name)), AgentTools(rt.svc)...).WithMethods(env.requests.uploadMethods(a.Name, rt.svc.PluginUploadsServed))},
+			Server:     mcpServer{mcpserver.NewServer(env.serverInfo(rt.svc.UpdateNotice, log.With("agent", a.Name)), AgentTools(rt.svc)...).WithUploads(env.requests.uploads(a.Name, rt.svc.PluginUploadsServed))},
 		})
 	}
 	return out, nil
@@ -449,7 +449,7 @@ func (env agentEnv) serverInfo(notice func() string, log *slog.Logger) mcpserver
 		operatedBy = mcpcontract.OperatedByAgent
 	}
 	return mcpserver.Info{
-		Name: "basalt", Version: buildinfo.Version, Instructions: Instructions, Notice: notice, OnPanic: env.onPanic(log),
+		Version: buildinfo.Version, Notice: notice, OnPanic: env.onPanic(log),
 		OperatedBy: operatedBy, PagesOrigin: env.pagesOrigin,
 	}
 }

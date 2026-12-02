@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 )
@@ -129,7 +130,7 @@ func requireEveryToolAndErrorPinned(t *testing.T, gs ...*servedGolden) {
 func (h harness) toolsList(t *testing.T) map[string]any {
 	t.Helper()
 	var out bytes.Buffer
-	require.NoError(t, h.server.Serve(context.Background(),
+	require.NoError(t, mcptest.Serve(context.Background(), h.server,
 		bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`+"\n")), &out))
 	var resp struct {
 		Result map[string]any `json:"result"`

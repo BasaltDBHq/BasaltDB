@@ -52,7 +52,7 @@ The rules below hold for every job, whichever page runs the SQL.
 
 ### `basalt mcp`
 
-`basalt mcp [--agent NAME]`. Run by the MCP client. It finds the config ([Config discovery](#config-discovery)), connects to the agent's socket and serves MCP on stdio. When the engine is down it answers `status` from the config. It starts the engine itself (`basalt engine --config <the path it found> --supervise --started-by mcp`) only for a same-user config, never a service engine's ([`basalt mcp` starts a same-user engine](next-steps.md#next-steps)); a service engine is the service manager's to start.
+`basalt mcp [--agent NAME]`. Run by the MCP client. It finds the config ([Config discovery](#config-discovery)), serves MCP on stdio ([How MCP is served](mcp-tools.md#mcp-tools)) and runs each tool call in the engine over the agent's socket ([The engine link](next-steps.md#next-steps)). When the engine is down it answers `status` from the config. It starts the engine itself (`basalt engine --config <the path it found> --supervise --started-by mcp`) only for a same-user config, never a service engine's ([`basalt mcp` starts a same-user engine](next-steps.md#next-steps)); a service engine is the service manager's to start.
 
 ### Auto-open
 
@@ -61,7 +61,7 @@ When the engine is person-operated (`operatedBy: PERSON`) and a result carries a
 - It opens only a link that parses and whose origin (scheme, host and port) equals the engine's local page origin. It never opens any other URL from a result.
 - It never opens anything on an agent-operated engine.
 - There is no flag to turn it on or off.
-- `basalt mcp` learns both from the engine's answer to its hello ([Version negotiation](next-steps.md#next-steps): `operatedBy` and `pagesOrigin`), not from `engine.json`, which a service engine's agent cannot read. An engine that gives neither (one older than this rule, or one that stays silent) gets nothing opened. The answers of `basalt mcp` itself, while the engine is down, open nothing.
+- `basalt mcp` learns both from the engine's answer to its hello ([The engine link](next-steps.md#next-steps): `operatedBy` and `pagesOrigin`), not from `engine.json`, which a service engine's agent cannot read. An engine that gives neither (one older than this rule, or one that stays silent) gets nothing opened. The answers of `basalt mcp` itself, while the engine is down, open nothing.
 - It reads the links only from the result's `links` lists of the call that hands the link over (the body's and its `approval`'s: a held write, `request_revert`, a plugin approval, a passkey or setup page), never from list items (`list_pending`), status problems, free text or query rows, and opens each link once per `basalt mcp` process. The result reaches the agent unchanged and never waits on the browser.
 
 ### `basalt engine`

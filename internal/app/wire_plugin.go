@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +17,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pluginledger"
 	"github.com/basaltdbhq/basaltdb/internal/plugin"
+	"github.com/basaltdbhq/basaltdb/internal/plugin/in/pluginmcp"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/pluginfs"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/pluginpath"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/pluginstate"
@@ -167,27 +167,11 @@ func newPluginRequests(uids map[string]uint32, admitted []uint32) *pluginRequest
 	return &pluginRequests{Requests: plugin.NewRequests(uids, admitted)}
 }
 
-// uploadMethods are the methods basalt mcp calls on a second connection to
-// caller's own socket to upload a plugin's files (CONTRACT.md, MCP tools,
-// request_plugin).
-func (p *pluginRequests) uploadMethods(caller string, served func() error) map[string]mcpserver.MethodFunc {
+// uploads take the plugin files basalt mcp uploads for caller over its own
+// socket (CONTRACT.md, MCP tools, request_plugin).
+func (p *pluginRequests) uploads(caller string, served func() error) mcpserver.Uploads {
 	if p == nil {
 		return nil
 	}
-	return map[string]mcpserver.MethodFunc{
-		mcpserver.MethodPluginUploadBegin: func(ctx context.Context, _ json.RawMessage) (any, error) {
-			out, err := p.UploadBegin(ctx, caller, served)
-			if err != nil {
-				return nil, plugin.UploadError(err)
-			}
-			return out, nil
-		},
-		mcpserver.MethodPluginUploadPart: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			out, err := p.UploadPart(ctx, caller, served, raw)
-			if err != nil {
-				return nil, plugin.UploadError(err)
-			}
-			return out, nil
-		},
-	}
+	return pluginmcp.Uploads(p.Requests, caller, served)
 }

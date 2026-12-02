@@ -252,28 +252,6 @@ func Run(ctx context.Context, args []string, out, errw io.Writer) error {
 	return cmd.Run()
 }
 
-// Probe timing: a service manager starts the engine within seconds.
-const (
-	probeTimeout  = 20 * time.Second
-	probeInterval = 500 * time.Millisecond
-)
-
-// Probe waits until the engine answers MCP initialize on socket.
-func Probe(ctx context.Context, socket string) error {
-	deadline := time.Now().Add(probeTimeout)
-	for {
-		err := probeOnce(socket)
-		if err == nil || time.Now().After(deadline) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(probeInterval):
-		}
-	}
-}
-
 // engineLogTail is how much of the engine service's log init reads when
 // the engine does not answer: its last start's lines.
 const (

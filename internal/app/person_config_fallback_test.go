@@ -1,8 +1,10 @@
 package app
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -52,12 +54,32 @@ func TestMCPFindsThePerUserConfigWithoutTheConfigFlag(t *testing.T) {
 	cfg := `{"socketDir": "` + filepath.Join(dir, "run") + `", "operatedBy": "AGENT", "pagesUrl": "https://portal.basaltvault.app", "mode": "SAME_USER",
 		"agents": [{"name": "bot", "osUser": "bot", "store": {"kind": "POSTGRES", "credentialFile": "` + filepath.Join(dir, "agents", "bot.url") + `"}, "initArgs": ["--agent=bot"]}]}`
 	require.NoError(t, os.WriteFile(path, []byte(cfg), 0o600))
+	// run calls status after initialize, holding input open until it is
+	// answered: the server ends without answering once its input ends.
 	run := func(args ...string) string {
-		var out, errOut bytes.Buffer
-		in := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"status","arguments":{}}}` + "\n"
-		code := enginecli.RunMCPOn(context.Background(), args, cli.Stdio{In: strings.NewReader(in), Out: &out, Err: &errOut}, h, engineCLIHost{})
-		require.Equal(t, cli.ExitOK, code, errOut.String())
-		return out.String()
+		var errOut bytes.Buffer
+		in, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		exited := make(chan int, 1)
+		go func() {
+			exited <- enginecli.RunMCPOn(context.Background(), args, cli.Stdio{In: in, Out: outW, Err: &errOut}, h, engineCLIHost{})
+			_ = in.Close()
+			_ = outW.Close()
+		}()
+		_, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`+"\n"+
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}`+"\n"+
+			`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}`+"\n")
+		require.NoError(t, err, errOut.String())
+		r := bufio.NewReader(outR)
+		var line string
+		for !strings.Contains(line, `"id":2`) {
+			line, err = r.ReadString('\n')
+			require.NoError(t, err, errOut.String())
+		}
+		require.NoError(t, inW.Close())
+		go func() { _, _ = io.Copy(io.Discard, outR) }()
+		require.Equal(t, cli.ExitOK, <-exited, errOut.String())
+		return line
 	}
 	require.Contains(t, run("--agent", "bot"), "basalt engine --config ")
 	require.Contains(t, run("--agent", "bot"), path)

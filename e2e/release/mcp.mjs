@@ -12,7 +12,13 @@ export class McpClient {
   #pending = new Map();
   #stderr = "";
 
-  constructor(bin, args, env) {
+  #protocol;
+
+  // protocol: "2025-06-18" (the default: initialize first) or "2026-07-28" (no
+  // initialize; every request carries its protocol version, client
+  // capabilities and client info in params._meta).
+  constructor(bin, args, env, { protocol = "2025-06-18" } = {}) {
+    this.#protocol = protocol;
     this.#child = spawn(bin, ["mcp", ...args], { env, stdio: ["pipe", "pipe", "pipe"] });
     this.#child.stderr.on("data", (d) => {
       this.#stderr += d.toString();
@@ -61,11 +67,25 @@ export class McpClient {
           reject(e);
         },
       });
-      this.#send({ jsonrpc: "2.0", id, method, params });
+      this.#send({ jsonrpc: "2.0", id, method, params: this.#withMeta(params) });
     });
   }
 
+  #withMeta(params) {
+    if (this.#protocol !== "2026-07-28") return params;
+    return {
+      ...params,
+      _meta: {
+        ...params?._meta,
+        "io.modelcontextprotocol/protocolVersion": this.#protocol,
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": { name: "basalt-release-e2e", version: "1" },
+      },
+    };
+  }
+
   async initialize() {
+    if (this.#protocol === "2026-07-28") return undefined; // that version has no initialize
     const result = await this.#request("initialize", {
       protocolVersion: "2025-06-18",
       capabilities: {},

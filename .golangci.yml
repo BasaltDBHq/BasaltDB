@@ -146,6 +146,17 @@ linters:
           deny:
             - pkg: github.com/basaltdbhq/basalt-plugin-go
               desc: only the test notifier and the systemd smoke probe import the plugin SDK
+        # basalt mcp (internal/platform/shim) is the only MCP server: it serves
+        # MCP to the client with the go-sdk and calls the engine over the
+        # ConnectRPC link. The engine holds no MCP code, so a new MCP revision
+        # changes basalt mcp only.
+        mcp-sdk-only-in-shim:
+          files:
+            - "!**/internal/platform/shim/**"
+            - "!$test"
+          deny:
+            - pkg: github.com/modelcontextprotocol/go-sdk
+              desc: only basalt mcp (internal/platform/shim) imports the MCP SDK; the engine speaks the ConnectRPC link
         # The agent service, its MCP tools and the agent service's code in
         # internal/app (agent_*.go) talk to the store only through the store
         # ports (internal/agent: the StoreSet; app: Store, SQLStore): no

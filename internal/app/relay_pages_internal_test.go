@@ -19,6 +19,7 @@ import (
 	revertsvc "github.com/basaltdbhq/basaltdb/internal/revert"
 
 	"github.com/basaltdbhq/basaltdb/internal/platform/keyfile"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -105,7 +106,7 @@ func newRelayEnvWith(t *testing.T, opts vaulttest.Options) *relayEnv {
 	})
 	require.Eventually(t, ev.Client.Connected, 5*time.Second, 5*time.Millisecond)
 	relay.c.Store(ev.Client)
-	return &relayEnv{d: d, person: person, server: mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, AgentTools(svc)...), svc: svc, v: v, keys: keys, relay: relay}
+	return &relayEnv{d: d, person: person, server: mcpserver.NewServer(mcpserver.Info{}, AgentTools(svc)...), svc: svc, v: v, keys: keys, relay: relay}
 }
 
 // call runs one tools/call as the agent would and returns its body and
@@ -124,7 +125,7 @@ func (e *relayEnv) callErr(tool string, args any) (map[string]any, bool, error) 
 		return nil, false, err
 	}
 	var out bytes.Buffer
-	if err := e.server.Serve(context.Background(), bytes.NewReader(append(req, '\n')), &out); err != nil {
+	if err := mcptest.Serve(context.Background(), e.server, bytes.NewReader(append(req, '\n')), &out); err != nil {
 		return nil, false, err
 	}
 	var resp struct {
@@ -292,7 +293,7 @@ func TestRelayToolsTakeNoPastedCode(t *testing.T) {
 	req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 	require.NoError(t, err)
 	var out bytes.Buffer
-	require.NoError(t, e.server.Serve(context.Background(), bytes.NewReader(append(req, '\n')), &out))
+	require.NoError(t, mcptest.Serve(context.Background(), e.server, bytes.NewReader(append(req, '\n')), &out))
 	var list struct {
 		Result struct {
 			Tools []struct {

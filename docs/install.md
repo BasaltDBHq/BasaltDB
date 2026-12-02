@@ -204,7 +204,7 @@ A container usually has no service manager: PID 1 is your process or a small ini
 
 ## If something is off
 
-- `/mcp` shows the server failed, or the connection closes at once: the engine admits only the OS user the setup page named. Start the client as that user. The engine log is `/Library/Logs/Basalt/engine.log` on macOS and `journalctl -u basalt-engine` on Linux.
+- Each call fails with a message that only the agent's OS user may use the socket: the engine admits only the OS user the setup page named. Start the client as that user. The engine log is `/Library/Logs/Basalt/engine.log` on macOS and `journalctl -u basalt-engine` on Linux.
 - Your agent says the guard is outdated: update it as in "Update" above.
 - Your agent reads zero rows from a table that has rows: row-level security is on with no policy for the agent. Ask your agent for a new setup link and answer the row-level security question for that table on the page.
 - Setup says the service's copy of `basalt` is not owned by root, or could not be copied: the service runs only a copy that root owns and that group and others cannot change, which the password dialog makes. Ask your agent to run `basalt init` again.

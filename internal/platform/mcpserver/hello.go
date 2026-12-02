@@ -1,89 +1,35 @@
 package mcpserver
 
 import (
-	"encoding/json"
 	"fmt"
 )
 
 // Protocol versions of the link between `basalt mcp` (the shim) and the
 // engine. The version is an integer, raised only when a change would make
-// an older shim or engine misbehave (CONTRACT.md, Version negotiation). A
-// peer that does not say a version, because it predates the negotiation,
-// is version 0.
+// an older shim or engine misbehave (CONTRACT.md, Next steps, The engine link).
+// Protocol 2 is the ConnectRPC link; 1 and older spoke JSON-RPC lines.
 const (
 	// ShimProtocol is the version this build speaks.
-	ShimProtocol = 1
+	ShimProtocol = 2
 	// MinShimProtocol is the oldest shim this build's engine serves.
-	MinShimProtocol = 0
+	MinShimProtocol = 2
 	// MinEngineProtocol is the oldest engine this build's shim works with.
-	MinEngineProtocol = 0
+	MinEngineProtocol = 2
 )
 
-// HelloMethod is the request the shim sends first on every connection to
-// the engine; HelloID is its id, so the shim can tell its answer from the
-// client's.
+// Headers of the link: the shim's protocol on every request, and the
+// engine's instance on every answer, so the shim says hello again and
+// reloads the tools after the engine restarted.
 const (
-	HelloMethod = "basalt/hello"
-	HelloID     = "basalt-hello"
+	HeaderShimProtocol   = "basalt-shim-protocol"
+	HeaderEngineInstance = "basalt-engine-instance"
 )
 
-// ErrCodeVersionMismatch is the JSON-RPC error code of an answer that
-// refuses a request because the shim and the engine do not agree on a
-// protocol version.
-const ErrCodeVersionMismatch = -32002
-
-// Hello is the params of the hello request and the result of its answer.
-// The shim sends Protocol and Build; the engine answers with its own
-// Protocol and Build and the oldest shim it serves.
+// Hello is one side's version: the shim's in its hello, the engine's in
+// the answer.
 type Hello struct {
-	Protocol        int    `json:"protocol"`
-	Build           string `json:"build"`
-	MinShimProtocol *int   `json:"minShimProtocol,omitempty"`
-	// OperatedBy and PagesOrigin are in the engine's answer only: who runs
-	// its machine steps (PERSON or AGENT), and the origin of the local pages
-	// it serves ("" when it serves none). The shim opens a link on that
-	// origin only when the engine says PERSON (CONTRACT.md, Auto-open).
-	OperatedBy  string `json:"operatedBy,omitempty"`
-	PagesOrigin string `json:"pagesOrigin,omitempty"`
-}
-
-type helloRequest struct {
-	JSONRPC string `json:"jsonrpc"`
-	ID      string `json:"id"`
-	Method  string `json:"method"`
-	Params  Hello  `json:"params"`
-}
-
-// HelloLine is the hello request line for a shim of the given build.
-func HelloLine(build string) []byte {
-	raw, err := json.Marshal(helloRequest{JSONRPC: "2.0", ID: HelloID, Method: HelloMethod, Params: Hello{Protocol: ShimProtocol, Build: build}})
-	if err != nil {
-		panic(err) // a fixed struct of strings and ints
-	}
-	return append(raw, '\n')
-}
-
-// HelloAnswer decodes line as the answer to a hello; ok is false for any
-// other line. An engine from before the negotiation answers method not
-// found, which is version 0. known is false when the answer says nothing
-// about the engine's version (the engine refused this shim with
-// ErrCodeVersionMismatch, or failed in another way).
-func HelloAnswer(line []byte) (h Hello, known, ok bool) {
-	var r struct {
-		ID     any             `json:"id"`
-		Result json.RawMessage `json:"result"`
-		Error  *RPCError       `json:"error"`
-	}
-	if json.Unmarshal(line, &r) != nil || r.ID != HelloID {
-		return Hello{}, false, false
-	}
-	if r.Error != nil {
-		return Hello{}, r.Error.Code == rpcErrMethodNotFound, true
-	}
-	if json.Unmarshal(r.Result, &h) != nil {
-		return Hello{}, false, true
-	}
-	return h, true, true
+	Protocol int
+	Build    string
 }
 
 // ShimTooOldMessage is what an agent is told when its shim is older than

@@ -3,7 +3,7 @@ package statusmcp
 import (
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"log/slog"
 	"runtime"
 	"time"
@@ -166,49 +166,16 @@ func LoadEngineDown(name, configPath string, manager guidance.ServiceManager, ho
 	return EngineDown{Name: name, Commands: cmds, Config: cfg, ConfigErr: cfgErr, Log: log, Now: time.Now, ConfigPath: configPath, Host: host}, nil
 }
 
-// Server is what basalt mcp answers with itself while the engine is down:
-// the engine-down tools, and the answer to a request the engine took but
-// closed the connection without answering.
-type Server struct {
-	*mcpserver.Server
-	down EngineDown
-}
-
-// NewServer serves tools, the engine-down tools of down that internal/app
-// built from down.Call, as an agent's MCP server with instructions.
-func NewServer(down EngineDown, instructions string, tools []mcpserver.Tool) Server {
-	info := mcpserver.Info{Name: "basalt", Version: buildinfo.Version, Instructions: instructions}
-	return Server{Server: mcpserver.NewServer(info, tools...), down: down}
-}
-
-// Abandoned answers a request the engine took and never answered
-// (AnswerAbandoned).
-func (s Server) Abandoned(_ context.Context, out io.Writer, line []byte) error {
-	return s.down.AnswerAbandoned(out, line)
-}
-
-// AnswerAbandoned answers on out a request line the engine took and never
+// AbandonedText is the result text of a call the engine took and never
 // answered (it closed the connection: it stopped, or it refused the peer),
-// always with an error and never by running the call again: a tools/call
-// gets UNAVAILABLE ENGINE_UNREACHABLE with its steps (Abandoned), any other
-// request a JSON-RPC error. A notification gets nothing.
-func (d EngineDown) AnswerAbandoned(out io.Writer, line []byte) error {
-	req, ok := mcpserver.RequestOf(line)
-	if !ok {
-		return nil
+// always an error and never a replay: UNAVAILABLE ENGINE_UNREACHABLE with
+// its steps, or engine.AbandonedMessage alone when that cannot be built.
+func (d EngineDown) AbandonedText(tool string) string {
+	if te := d.Abandoned(tool); te != nil {
+		return mcpserver.ErrorText(te)
 	}
-	if req.Method != "tools/call" {
-		return mcpserver.WriteError(out, req.ID, mcpserver.ErrCodeServer, engine.AbandonedMessage)
-	}
-	var p struct {
-		Name string `json:"name"`
-	}
-	_ = json.Unmarshal(req.Params, &p) // a call without a name is still answered
-	te := d.Abandoned(p.Name)
-	if te == nil {
-		return mcpserver.WriteError(out, req.ID, mcpserver.ErrCodeServer, engine.AbandonedMessage)
-	}
-	return mcpserver.WriteToolError(out, req.ID, te)
+	text, _ := mcpserver.Render(nil, errors.New(engine.AbandonedMessage))
+	return text
 }
 
 // commands are d's commands for the operatedBy of the config the shim

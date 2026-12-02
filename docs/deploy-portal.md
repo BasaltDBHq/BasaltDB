@@ -95,13 +95,13 @@ curl -sI "https://portal.basaltvault.app/connect" | grep -iE 'content-security-p
 
 ## A staging portal
 
-A staging copy of the portal is a second Pages project, set up and locked down as above, on its own host under `basaltvault.app` (the passkeys' relying party), that calls a staging connect service. Its build command names the hosts on the `make` command line:
+A staging copy of the portal is a second Pages project, set up and locked down as above, on its own host under `basaltvault.app` (the passkeys' relying party), that calls a staging connect service. Its build command builds the production portal, then points it at the staging hosts in a second, explicit step:
 
 ```sh
-make portal-build PORTAL_HOST=<staging portal host> CONNECT_HOST=<staging connect host> PORTAL_EDGE=1
+make portal-build && node scripts/portal-hosts.mjs dist/portal --portal <staging portal host> --connect <staging connect host> --edge web/edge/portal.js
 ```
 
-`RELAY_HOST=<host>` also moves the Vault (`wss://`) when there is a staging one; each host is optional. `scripts/portal-hosts.mjs` replaces each production host in the files of `dist/portal` that name it, by exact string, fails when a file names it more or fewer times than it lists, and recomputes the pages' integrity hashes in `dist/portal`. `PORTAL_EDGE=1` also rewrites `web/edge/portal.js` in the checkout, because Cloudflare builds the edge function from `functions/` in the checkout, not from `dist/portal`: use it only in the Pages build, never in a working copy. The hosts are read from the command line only; set in the environment they stop the build, so a variable on the production project cannot change it. Without them `make portal-build` copies `web/` byte for byte, as `scripts/portal-hosts.test.mjs` checks.
+`--relay <host>` also moves the Vault (`wss://`) when there is a staging one; each host is optional, and `--edge` is required whenever `--connect` or `--relay` is given. `scripts/portal-hosts.mjs` replaces each production host in the files of `dist/portal` that name it, by exact string, fails when a file names it more or fewer times than it lists, and recomputes the pages' integrity hashes in `dist/portal`. `--edge` rewrites `web/edge/portal.js` in the checkout, because Cloudflare builds the edge function from `functions/` in the checkout, not from `dist/portal`: use it only in the Pages build, never in a working copy. The script writes no other file under `web/`. `make portal-build` reads no host, from its command line, the environment or `MAKEFLAGS`, so a variable on the production project cannot change it: it always copies `web/` byte for byte, as `scripts/portal-hosts.test.mjs` checks.
 
 The engine checks only the production portal (`make portal-verify`, the daily portal check), so a staging portal's pages differ from those in any released `basalt`.
 

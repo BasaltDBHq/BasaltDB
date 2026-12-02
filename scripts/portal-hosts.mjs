@@ -1,19 +1,20 @@
 // Points a portal build at other hosts, for a staging copy of the portal
-// (docs/deploy-portal.md, A staging portal). make portal-build runs it only
-// when a host is given on its command line; without one the build is the
-// plain copy of web/, byte for byte.
+// (docs/deploy-portal.md, A staging portal). make portal-build never runs it
+// and reads no host: it always copies web/ byte for byte. The staging Pages
+// build runs this script as its own second step, with the hosts as arguments:
 //
 //   node scripts/portal-hosts.mjs <distdir> [--portal HOST] [--connect HOST] [--relay HOST] [--edge FILE]
 //
 // Each host replaces one production host in the files that name it, by exact
 // string, and the run fails unless every file names it exactly as often as
 // listed below: a new occurrence in web/ has to be added here on purpose.
-// The integrity hashes of the pages are then recomputed in <distdir>. web/
-// itself is never written: the engine embeds it and checks the production
-// portal against it. --edge also rewrites the edge function's module
-// (web/edge/portal.js), which Cloudflare builds from the checkout rather
-// than from <distdir>: pass it only in a throwaway checkout, such as the
-// staging Pages build.
+// The integrity hashes of the pages are then recomputed in <distdir>. The
+// served files of web/, which the engine embeds and checks the production
+// portal against, are never written. --edge rewrites the edge function's
+// module (web/edge/portal.js), which Cloudflare builds from the checkout
+// rather than from <distdir>; it is required whenever --connect or --relay
+// is given, so the edge policy never keeps production's hosts. Pass it only
+// in a throwaway checkout, such as the staging Pages build.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -81,7 +82,7 @@ export function retargetEdge(file, from, to) {
   writeFileSync(file, text);
 }
 
-function parse(argv) {
+export function parse(argv) {
   const [dir, ...rest] = argv;
   if (!dir || dir.startsWith("--")) throw new Error("usage: portal-hosts.mjs <distdir> [--portal HOST] [--connect HOST] [--relay HOST] [--edge FILE]");
   const to = {};
@@ -95,6 +96,9 @@ function parse(argv) {
     else throw new Error(`unknown or repeated flag ${flag}`);
   }
   if (Object.keys(to).length === 0) throw new Error("no host given: a production build does not run this script");
+  if ((to.connect !== undefined || to.relay !== undefined) && edge === undefined) {
+    throw new Error("--connect and --relay need --edge: the edge function's policy names those hosts too");
+  }
   checkHosts(to);
   return { dir: resolve(dir), to, edge };
 }

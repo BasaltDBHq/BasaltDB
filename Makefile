@@ -179,9 +179,6 @@ web-sri: ## After editing web/: rewrite the integrity hashes in web/*/index.html
 PORTAL_DIR ?= dist/portal
 
 .PHONY: portal-build
-# A staging portal (docs/deploy-portal.md) gives its hosts on the command
-# line: make portal-build PORTAL_HOST=... CONNECT_HOST=... [RELAY_HOST=...]
-# [PORTAL_EDGE=1]. Without them the output is web/'s files byte for byte.
 portal-build: ## Copy only the served portal files to dist/portal (Cloudflare Pages output)
 	@rm -rf "$(PORTAL_DIR)"
 	@mkdir -p "$(PORTAL_DIR)/lib" "$(PORTAL_DIR)/fonts"
@@ -190,8 +187,6 @@ portal-build: ## Copy only the served portal files to dist/portal (Cloudflare Pa
 	@cp web/fonts/*.woff2 web/fonts/OFL.txt "$(PORTAL_DIR)/fonts/"
 	@cp web/index.html web/404.html web/style.css web/_headers web/_redirects web/_routes.json "$(PORTAL_DIR)/"
 	@if find "$(PORTAL_DIR)" \( -name '*.test.mjs' -o -name '*.go' \) | grep -q .; then echo 'portal-build: test or Go files in output' >&2; exit 1; fi
-	@$(foreach v,PORTAL_HOST CONNECT_HOST RELAY_HOST,$(if $(and $(filter environment%,$(origin $(v))),$($(v))),$(error $(v) is read from the make command line only, never the environment)))
-	@$(if $(PORTAL_HOST)$(CONNECT_HOST)$(RELAY_HOST),node scripts/portal-hosts.mjs "$(PORTAL_DIR)" $(if $(PORTAL_HOST),--portal "$(PORTAL_HOST)") $(if $(CONNECT_HOST),--connect "$(CONNECT_HOST)") $(if $(RELAY_HOST),--relay "$(RELAY_HOST)") $(if $(PORTAL_EDGE),--edge web/edge/portal.js),:)
 
 .PHONY: portal-verify
 portal-verify: ## Compare the hosted portal with the pages this build embeds and web/portal.sha256 (the release workflow runs it)

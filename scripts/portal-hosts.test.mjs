@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { embedded } from "./web-sri.mjs";
-import { PRODUCTION, checkHosts, retarget, retargetEdge } from "./portal-hosts.mjs";
+import { PRODUCTION, checkHosts, parse, retarget, retargetEdge } from "./portal-hosts.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const web = join(repo, "web");
@@ -23,14 +23,22 @@ function tmp(t) {
   return d;
 }
 
-// build runs make portal-build into a temp dir with the given make
-// arguments, and returns the dir.
-function build(t, ...args) {
+// build runs make portal-build into a temp dir, then, when hosts are given,
+// scripts/portal-hosts.mjs on it as the staging Pages build does, with
+// --edge on a temp copy of the edge function. It returns the dir. env is
+// added to a copy of the environment.
+function build(t, hosts = {}, env = {}) {
   const out = join(tmp(t), "portal");
-  const env = { ...process.env };
-  for (const k of ["PORTAL_HOST", "CONNECT_HOST", "RELAY_HOST", "PORTAL_EDGE"]) delete env[k];
-  const r = spawnSync("make", ["-s", "-C", repo, "portal-build", `PORTAL_DIR=${out}`, ...args], { encoding: "utf8", env });
+  const e = { ...process.env, ...env };
+  const r = spawnSync("make", ["-s", "-C", repo, "portal-build", `PORTAL_DIR=${out}`], { encoding: "utf8", env: e });
   assert.equal(r.status, 0, r.stderr);
+  const args = Object.entries(hosts).flatMap(([k, v]) => [`--${k}`, v]);
+  if (args.length > 0) {
+    const edge = join(tmp(t), "portal.js");
+    cpSync(join(web, "edge", "portal.js"), edge);
+    const n = spawnSync("node", [join(repo, "scripts", "portal-hosts.mjs"), out, ...args, "--edge", edge], { encoding: "utf8" });
+    assert.equal(n.status, 0, n.stderr);
+  }
   return out;
 }
 
@@ -70,7 +78,7 @@ test("TestAProductionBuildIsUnchanged", (t) => {
 // it is the production build byte for byte. No production host is left.
 test("TestStagingConfigurationChangesOnlyTheListedValues", (t) => {
   const prodDir = build(t);
-  const stgDir = build(t, `PORTAL_HOST=${STAGING.portal}`, `CONNECT_HOST=${STAGING.connect}`, `RELAY_HOST=${STAGING.relay}`);
+  const stgDir = build(t, STAGING);
   const prod = tree(prodDir);
   const stg = tree(stgDir);
   assert.deepEqual([...stg.keys()].sort(), [...prod.keys()].sort());
@@ -90,7 +98,7 @@ test("TestStagingConfigurationChangesOnlyTheListedValues", (t) => {
 // Each host is optional; one given changes only its own files.
 test("one host changes only its own files", (t) => {
   const prod = tree(build(t));
-  const stg = tree(build(t, `CONNECT_HOST=${STAGING.connect}`));
+  const stg = tree(build(t, { connect: STAGING.connect }));
   const changed = [...stg].filter(([f, b]) => !b.equals(prod.get(f))).map(([f]) => f).sort();
   assert.deepEqual(changed, ["connect/index.html", "lib/connect.js"].concat(
     // Every page that loads connect.js carries its hash.
@@ -131,8 +139,47 @@ test("hosts are checked", () => {
   checkHosts(STAGING);
 });
 
-test("a host from the environment is refused", () => {
-  const r = spawnSync("make", ["-s", "-C", repo, "portal-build", `PORTAL_DIR=${join(tmpdir(), "portal-hosts-env-never-built")}`], { encoding: "utf8", env: { ...process.env, CONNECT_HOST: STAGING.connect } });
-  assert.notEqual(r.status, 0);
-  assert.match(r.stderr, /CONNECT_HOST is read from the make command line only/);
+// make portal-build reads no host at all: not from the environment, and not
+// from MAKEFLAGS, which GNU make treats as command-line variables. A variable
+// on a Pages project cannot retarget the production build.
+test("hosts in the environment or MAKEFLAGS leave the production build unchanged", (t) => {
+  const prod = tree(build(t));
+  const hosts = `PORTAL_HOST=${STAGING.portal} CONNECT_HOST=${STAGING.connect} RELAY_HOST=${STAGING.relay} PORTAL_EDGE=1`;
+  const vars = { PORTAL_HOST: STAGING.portal, CONNECT_HOST: STAGING.connect, RELAY_HOST: STAGING.relay, PORTAL_EDGE: "1" };
+  const edge = readFileSync(join(web, "edge", "portal.js"));
+  for (const env of [{ MAKEFLAGS: hosts }, { MAKEFLAGS: `s ${hosts}` }, vars]) {
+    const got = tree(build(t, {}, env));
+    assert.deepEqual([...got.keys()].sort(), [...prod.keys()].sort(), JSON.stringify(env));
+    for (const [f, b] of prod) assert.ok(b.equals(got.get(f)), `${f} differs with ${JSON.stringify(env)}`);
+    assert.ok(readFileSync(join(web, "edge", "portal.js")).equals(edge), "web/edge/portal.js was written");
+  }
+});
+
+// Every integrity attribute of a staging page is the hash of the file it
+// names, in the staging output.
+test("staging integrity attributes match the staging files", (t) => {
+  const dir = build(t, STAGING);
+  const files = tree(dir);
+  let n = 0;
+  for (const [f, b] of files) {
+    if (!/^[^/]+\/index\.html$/.test(f)) continue;
+    for (const m of b.toString("utf8").matchAll(/(?:src|href)="([^"]+)" integrity="(sha384-[^"]+)"/g)) {
+      const target = join(dir, dirname(f), m[1]);
+      const want = "sha384-" + createHash("sha384").update(readFileSync(target)).digest("base64");
+      assert.equal(m[2], want, `${f}: ${m[1]}`);
+      n++;
+    }
+  }
+  assert.ok(n > 0, "no integrity attribute found");
+  // connect.js changed, so a page that loads it carries a new hash.
+  const prod = tree(build(t));
+  assert.ok(!files.get("connect/index.html").equals(prod.get("connect/index.html")));
+});
+
+test("--connect and --relay need --edge", () => {
+  for (const argv of [["d", "--connect", STAGING.connect], ["d", "--relay", STAGING.relay], ["d", "--portal", STAGING.portal, "--connect", STAGING.connect]]) {
+    assert.throws(() => parse(argv), /need --edge/, argv.join(" "));
+  }
+  parse(["d", "--portal", STAGING.portal]);
+  parse(["d", "--connect", STAGING.connect, "--edge", "e.js"]);
 });

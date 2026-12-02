@@ -107,8 +107,20 @@ type client struct {
 	changed chan struct{}
 }
 
-// startClient runs basalt mcp for socket and connects an MCP client to it.
+// legacyVersion is the protocol version of the clients in use today: an
+// initialize handshake, and list_changed on the session.
+const legacyVersion = "2025-06-18"
+
+// startClient runs basalt mcp for socket and connects an MCP client of the
+// legacy protocol to it.
 func startClient(t *testing.T, socket string, opts shim.Options) *client {
+	t.Helper()
+	return startClientAt(t, socket, opts, legacyVersion)
+}
+
+// startClientAt is startClient with the client's protocol version ("" for
+// the SDK's latest).
+func startClientAt(t *testing.T, socket string, opts shim.Options, version string) *client {
 	t.Helper()
 	clientIn, shimOut := io.Pipe()
 	shimIn, clientOut := io.Pipe()
@@ -123,7 +135,7 @@ func startClient(t *testing.T, socket string, opts shim.Options) *client {
 	mc := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, &mcp.ClientOptions{
 		ToolListChangedHandler: func(context.Context, *mcp.ToolListChangedRequest) { c.changed <- struct{}{} },
 	})
-	cs, err := mc.Connect(ctx, &mcp.IOTransport{Reader: clientIn, Writer: clientOut}, nil)
+	cs, err := mc.Connect(ctx, &mcp.IOTransport{Reader: clientIn, Writer: clientOut}, &mcp.ClientSessionOptions{ProtocolVersion: version})
 	require.NoError(t, err)
 	c.cs = cs
 	t.Cleanup(func() { _ = cs.Close(); _ = clientOut.Close(); cancel(); <-done })
@@ -302,29 +314,31 @@ func TestAnEngineThatStartsLaterTakesOverTheSession(t *testing.T) {
 // A client's cancel ends the engine's call: the tool's context is done.
 func TestACancelledCallCancelsTheEngineCall(t *testing.T) {
 	t.Parallel()
-	dir := shortDir(t)
-	started, cancelled := make(chan struct{}), make(chan struct{})
-	bot := agent("bot", dir, myUID())
-	bot.Server = mcpServer{mcpserver.NewServer(mcpserver.Info{Version: "test"}, mcpserver.Tool{
-		Name: "slow", Call: func(ctx context.Context, _ json.RawMessage) (any, error) {
-			close(started)
-			<-ctx.Done()
-			close(cancelled)
-			return nil, ctx.Err()
-		},
-	})}
-	startEngine(t, bot)
-	c := startClient(t, bot.SocketPath, shim.Options{})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := c.callAsync(ctx, "slow")
-	<-started
-	cancel()
-	select {
-	case <-cancelled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the engine's call was not cancelled")
+	for _, version := range []string{legacyVersion, ""} {
+		dir := shortDir(t)
+		started, cancelled := make(chan struct{}), make(chan struct{})
+		bot := agent("bot", dir, myUID())
+		bot.Server = mcpServer{mcpserver.NewServer(mcpserver.Info{Version: "test"}, mcpserver.Tool{
+			Name: "slow", Call: func(ctx context.Context, _ json.RawMessage) (any, error) {
+				close(started)
+				<-ctx.Done()
+				close(cancelled)
+				return nil, ctx.Err()
+			},
+		})}
+		startEngine(t, bot)
+		c := startClientAt(t, bot.SocketPath, shim.Options{}, version)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := c.callAsync(ctx, "slow")
+		<-started
+		cancel()
+		select {
+		case <-cancelled:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("version %q: the engine's call was not cancelled", version)
+		}
+		<-done
 	}
-	<-done
 }
 
 func TestNewPanicsWithoutAgents(t *testing.T) {

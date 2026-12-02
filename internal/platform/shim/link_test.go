@@ -3,8 +3,10 @@
 package shim_test
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"net"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -73,4 +75,32 @@ func TestAShimTooOldForTheEngineIsRefused(t *testing.T) {
 	require.EqualValues(t, -32002, we.Code)
 	require.Contains(t, we.Message, "Reconnect the MCP server")
 	require.Zero(t, runs.Load())
+}
+
+// An engine of protocol 1 reads JSON-RPC lines and answers the shim's HTTP
+// request with a JSON-RPC parse error: the shim says the engine is too old.
+func TestAnEngineThatSpeaksLinesIsTooOld(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(socketDir(t), "bot.sock")
+	ln, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_, _ = bufio.NewReader(conn).ReadString('\n')
+				_, _ = conn.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}` + "\n"))
+			}()
+		}
+	}()
+	c, _ := startShimWith(t, socket, shim.Options{ReconnectWait: -1})
+	_, err = c.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "query", Arguments: map[string]any{}})
+	var we *jsonrpc.Error
+	require.ErrorAs(t, err, &we)
+	require.Contains(t, we.Message, "restart the basalt engine")
 }

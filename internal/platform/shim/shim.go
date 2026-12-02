@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -127,7 +128,8 @@ func newLinkClient(socketPath string) agentlinkv1connect.AgentLinkServiceClient 
 			return next(ctx, req)
 		}
 	})
-	return agentlinkv1connect.NewAgentLinkServiceClient(&http.Client{Transport: tr}, "http://basalt-engine", connect.WithInterceptors(say))
+	return agentlinkv1connect.NewAgentLinkServiceClient(&http.Client{Transport: tr}, "http://basalt-engine",
+		connect.WithInterceptors(say), connect.WithReadMaxBytes(mcpserver.MaxMessageBytes))
 }
 
 // relay is the shim's link to the engine.
@@ -230,19 +232,31 @@ func (r *relay) hello(ctx context.Context) (*agentlinkv1.HelloResponse, error) {
 	hctx, cancel := context.WithTimeout(ctx, helloWait)
 	defer cancel()
 	resp, err := r.client.Hello(hctx, connect.NewRequest(&agentlinkv1.HelloRequest{Protocol: mcpserver.ShimProtocol, Build: buildinfo.Version}))
-	if err != nil {
+	switch {
+	case err != nil && strings.Contains(err.Error(), lineEngineAnswer):
+		// An engine of protocol 1 or older answered with a JSON-RPC line.
+		return nil, r.engineTooOld(1, "")
+	case err != nil:
 		return nil, refusal(err)
 	}
 	eng := resp.Msg
 	if int(eng.GetProtocol()) < r.minEngine {
-		me := mcpserver.Hello{Protocol: mcpserver.ShimProtocol, Build: buildinfo.Version}
-		them := mcpserver.Hello{Protocol: int(eng.GetProtocol()), Build: eng.GetBuild()}
-		return nil, &linkError{code: codeServer, message: mcpserver.EngineTooOldMessage(me, them, r.minEngine)}
+		return nil, r.engineTooOld(int(eng.GetProtocol()), eng.GetBuild())
 	}
 	r.mu.Lock()
 	r.engine, r.instance, r.wasUp = eng, resp.Header().Get(mcpserver.HeaderEngineInstance), true
 	r.mu.Unlock()
 	return eng, nil
+}
+
+// lineEngineAnswer is in the HTTP client's error when the engine answered
+// with a JSON line: it speaks the link of protocol 1 or older.
+const lineEngineAnswer = "malformed HTTP"
+
+func (r *relay) engineTooOld(protocol int, build string) *linkError {
+	me := mcpserver.Hello{Protocol: mcpserver.ShimProtocol, Build: buildinfo.Version}
+	them := mcpserver.Hello{Protocol: protocol, Build: build}
+	return &linkError{code: codeServer, message: mcpserver.EngineTooOldMessage(me, them, r.minEngine)}
 }
 
 // refusal is err as a *linkError when the engine refused the shim, and err

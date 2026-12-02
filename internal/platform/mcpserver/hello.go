@@ -6,7 +6,7 @@ import (
 
 // Protocol versions of the link between `basalt mcp` (the shim) and the
 // engine. The version is an integer, raised only when a change would make
-// an older shim or engine misbehave (CONTRACT.md, Version negotiation).
+// an older shim or engine misbehave (CONTRACT.md, Next steps, The engine link).
 // Protocol 2 is the ConnectRPC link; 1 and older spoke JSON-RPC lines.
 const (
 	// ShimProtocol is the version this build speaks.

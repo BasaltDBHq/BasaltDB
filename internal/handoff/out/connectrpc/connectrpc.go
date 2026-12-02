@@ -117,13 +117,11 @@ func (c *Client) ReportRemoved(ctx context.Context, req connecthandoff.RemovedRe
 	return nil
 }
 
-// RenewRelayGrant asks for a new relay grant for req.RelayGrant. Neither
-// grant nor the target is ever put in an error.
+// RenewRelayGrant asks for a new relay grant for req.RelayGrant. No grant
+// is ever put in an error.
 func (c *Client) RenewRelayGrant(ctx context.Context, req connecthandoff.RenewRequest) (string, error) {
-	t := req.Target
 	res, err := c.rpc.RenewRelayGrant(ctx, connect.NewRequest(&connectv1.RenewRelayGrantRequest{
 		RelayGrant: req.RelayGrant, EnginePublicKey: req.EnginePublicKey, Time: req.Time, Signature: req.Signature,
-		Target: &connectv1.Target{Host: t.Host, Port: int32(t.Port), Database: t.Database, Tenant: t.Tenant},
 	}))
 	if err != nil {
 		return "", refusal(err)

@@ -11,7 +11,6 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/connecthandoff"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
-	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/pkg/setup"
 )
@@ -40,11 +39,9 @@ func TestVerifyConnectRenewChecksTheEnginesRenewal(t *testing.T) {
 	now := time.Date(2026, 12, 2, 6, 0, 0, 0, time.UTC)
 	c := relaygranttest.For(channel.EngineIDOf(keys.PublicKeySPKI()), "aws-0-eu-west-1.pooler.supabase.com", 6543)
 	svc := &renewService{}
-	_, err = handoff.NewClient(svc, keys, func() time.Time { return now }).Renew(context.Background(), relaygranttest.Token(t, c),
-		setupcode.Address{Host: "AWS-0-eu-west-1.pooler.supabase.com", Port: 6543, Database: "postgres"})
+	_, err = handoff.NewClient(svc, keys, func() time.Time { return now }).Renew(context.Background(), relaygranttest.Token(t, c))
 	require.NoError(t, err)
 	require.Equal(t, at, svc.got.Time)
-	require.Equal(t, "aws-0-eu-west-1.pooler.supabase.com", svc.got.Target.Host, "the target is sent in its canonical form")
 
 	b64 := base64.RawURLEncoding
 	key, err := b64.DecodeString(svc.got.EnginePublicKey)

@@ -235,22 +235,19 @@ func TestAServiceThatIsGoneIsUnavailable(t *testing.T) {
 	require.ErrorIs(t, err, handoff.ErrUnavailable)
 }
 
-// RenewRelayGrant sends the signed request with its target and reads the
-// new grant; an answer without one is an error.
+// RenewRelayGrant sends the signed request, which names no database, and
+// reads the new grant; an answer without one is an error.
 func TestRenewRelayGrantSendsTheSignedCallAndReadsTheGrant(t *testing.T) {
 	s := &setupService{renew: func() (*connectv1.RenewRelayGrantResponse, error) {
 		return &connectv1.RenewRelayGrantResponse{RelayGrant: "next"}, nil
 	}}
 	got, err := serve(t, s).RenewRelayGrant(context.Background(), connecthandoff.RenewRequest{
 		RelayGrant: "grant", EnginePublicKey: "key", Time: "at", Signature: "sig",
-		Target: setupcode.Address{Host: "db.example.com", Port: 6543, Database: "app", Tenant: "ref"},
 	})
 	require.NoError(t, err)
 	require.Equal(t, "next", got)
 	r := s.renewed
 	require.Equal(t, []string{"grant", "key", "at", "sig"}, []string{r.GetRelayGrant(), r.GetEnginePublicKey(), r.GetTime(), r.GetSignature()})
-	require.Equal(t, []any{"db.example.com", int32(6543), "app", "ref"},
-		[]any{r.GetTarget().GetHost(), r.GetTarget().GetPort(), r.GetTarget().GetDatabase(), r.GetTarget().GetTenant()})
 
 	s.renew = func() (*connectv1.RenewRelayGrantResponse, error) { return &connectv1.RenewRelayGrantResponse{}, nil }
 	_, err = serve(t, s).RenewRelayGrant(context.Background(), connecthandoff.RenewRequest{})

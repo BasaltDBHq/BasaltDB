@@ -30,14 +30,15 @@ type GrantFile interface {
 
 // GrantRenewer renews a grant with the connect service (CONTRACT.md,
 // Accounts on the connect service, Renewing a relay grant): *Client. It
-// sends the current token for the agent's database target, signed afresh
-// with the engine's key, and returns the new token, or one of the renewal
+// sends the current token, signed afresh with the engine's key, and names
+// no database: the access is the grant's signed accessId. It returns the
+// new token, or one of the renewal
 // refusals (ErrGrantRevoked, ErrGrantPlan, ErrAccountDeleted,
 // ErrGrantTooOld, ErrGrantInvalid). Any other error (ErrUnavailable,
 // ErrClockSkew, RATE_LIMITED, a service that did not answer) leaves the
 // grant: the engine keeps it and tries again later.
 type GrantRenewer interface {
-	Renew(ctx context.Context, token string, target setupcode.Address) (string, error)
+	Renew(ctx context.Context, token string) (string, error)
 }
 
 // The renewal refusals: the connect service issues no new grant. The same
@@ -163,10 +164,6 @@ type RelayGrants struct {
 	limitChanged func()
 	token        string
 	grant        relaygrant.Grant
-	// target is the agent's database, from its credential (SetTarget) or
-	// the address the grant came with (Adopt): a renewal names it. Zero
-	// until one of them ran.
-	target setupcode.Address
 	// refused is the renewal refusal that stopped renewing, until a new
 	// grant is stored.
 	refused error
@@ -232,20 +229,7 @@ func (g *RelayGrants) Adopt(token string, a setupcode.Address) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.token, g.grant, g.refused, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, 0, time.Time{}, RelayOutcome{}, time.Time{}
-	g.target = a
 	return nil
-}
-
-// SetTarget records the agent's database as its credential names it: the
-// target a renewal names (CONTRACT.md, Accounts on the connect service,
-// Renewing a relay grant).
-// A new target ends the backoff of a renewal that had none to name.
-func (g *RelayGrants) SetTarget(a setupcode.Address) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.target != a {
-		g.target, g.failures, g.retryAt = a, 0, time.Time{}
-	}
 }
 
 // DropFor forgets the stored grant when it is for a's host and port: the
@@ -310,7 +294,7 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 		return g.wait(now)
 	}
 	g.mu.Lock()
-	token, old, target := g.token, g.grant, g.target
+	token, old := g.token, g.grant
 	g.mu.Unlock()
 	if now.After(old.ExpiresAt.Add(grantRenewWindow)) {
 		g.refuse(ErrGrantTooOld)
@@ -319,19 +303,9 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	if g.renewer == nil {
 		return grantRecheck
 	}
-	var (
-		next string
-		err  error
-	)
-	if target == (setupcode.Address{}) || !old.Matches(target.Host, target.Port) {
-		// No credential read yet, or one for another host and port than
-		// the grant's: nothing to name, so nothing is asked.
-		err = errNoTarget
-	} else {
-		ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
-		next, err = g.renewer.Renew(ctx, token, target)
-		cancel()
-	}
+	ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
+	next, err := g.renewer.Renew(ctx, token)
+	cancel()
 	if err == nil {
 		err = g.renewed(next, old)
 	}
@@ -355,12 +329,10 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	return g.wait(g.now())
 }
 
-// errNoTarget is a renewal with no database to name: the agent's credential
-// was not read yet, or names another host and port than the grant.
-var errNoTarget = errors.New("the access's database is not known yet, so the grant is not renewed now")
-
 // renewed stores next, the grant renewal returned for old, once it is a
-// grant for the same access id, engine, agent, host and port.
+// grant for the same access id, engine, agent, host and port: a renewed
+// grant for another access id is refused (ErrGrantNotOurs) and the old one
+// kept.
 func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 	gr, err := relaygrant.Parse(next)
 	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Renews(old) {

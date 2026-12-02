@@ -52,13 +52,11 @@ type RemovedReport struct {
 
 // RenewRequest is a signed RenewRelayGrant call (CONTRACT.md, Accounts on
 // the connect service, Renewing a relay grant). RelayGrant is the grant the
-// engine holds now, Target the agent's database from its credential
-// (canonical); EnginePublicKey, Time and Signature are as in
-// CollectRequest. The grant and the target name the person's database:
-// nothing logs them.
+// engine holds now; EnginePublicKey, Time and Signature are as in
+// CollectRequest. It names no database: the access is the grant's
+// accessId. The grant names the person's database: nothing logs it.
 type RenewRequest struct {
 	RelayGrant      string
-	Target          setupcode.Address
 	EnginePublicKey string
 	Time            string
 	Signature       string
@@ -142,7 +140,7 @@ var (
 	// days ago.
 	ErrRelayGrantTooOld = errors.New("the database relay grant ran out more than 7 days ago")
 	// ErrRelayGrantInvalid is GRANT_INVALID: the connect service does not
-	// accept the grant, the key, the signature or the target.
+	// accept the grant, the key or the signature.
 	ErrRelayGrantInvalid = errors.New("the connect service does not accept the database relay grant")
 )
 

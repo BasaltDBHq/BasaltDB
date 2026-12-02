@@ -150,13 +150,13 @@ func (c *Client) Report(ctx context.Context, setupID, fingerprint string, a setu
 }
 
 // Renew asks the connect service for a new relay grant for token, the
-// agent's grant now, whose database is target (from the agent's credential;
-// CONTRACT.md, Accounts on the connect service, Renewing a relay grant). It
-// signs the grant's jti and the time; the target is sent in its canonical
-// form and is not signed. Its errors are the renewal refusals
+// agent's grant now (CONTRACT.md, Accounts on the connect service, Renewing
+// a relay grant). It signs the grant's jti and the time and names no
+// database: the access is the grant's accessId, which the connect service
+// signed. Its errors are the renewal refusals
 // (ErrGrantRevoked and the rest), ErrUnavailable, ErrClockSkew, a
 // *RateLimitedError, or another error for a service that did not answer.
-func (c *Client) Renew(ctx context.Context, token string, target setupcode.Address) (string, error) {
+func (c *Client) Renew(ctx context.Context, token string) (string, error) {
 	gr, err := relaygrant.Parse(token)
 	if err != nil {
 		return "", ErrGrantNotOurs
@@ -169,7 +169,7 @@ func (c *Client) Renew(ctx context.Context, token string, target setupcode.Addre
 	ctx, cancel := context.WithTimeout(ctx, collectTimeout)
 	defer cancel()
 	return c.rpc.RenewRelayGrant(ctx, connecthandoff.RenewRequest{
-		RelayGrant: token, Target: target.Canonical(),
+		RelayGrant:      token,
 		EnginePublicKey: b64.EncodeToString(c.signer.PublicKeySPKI()), Time: at, Signature: b64.EncodeToString(sig),
 	})
 }

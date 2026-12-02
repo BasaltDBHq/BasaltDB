@@ -44,17 +44,16 @@ func (f *memGrantFile) Save(token string) error {
 func (f *memGrantFile) Remove() error { f.mu.Lock(); defer f.mu.Unlock(); f.token = ""; return nil }
 
 // fakeRenewer answers each renewal with next(token), and records the
-// targets it was sent.
+// tokens it was sent.
 type fakeRenewer struct {
-	mu      sync.Mutex
-	calls   []string
-	targets []setupcode.Address
-	next    func(token string) (string, error)
+	mu    sync.Mutex
+	calls []string
+	next  func(token string) (string, error)
 }
 
-func (r *fakeRenewer) Renew(_ context.Context, token string, target setupcode.Address) (string, error) {
+func (r *fakeRenewer) Renew(_ context.Context, token string) (string, error) {
 	r.mu.Lock()
-	r.calls, r.targets = append(r.calls, token), append(r.targets, target)
+	r.calls = append(r.calls, token)
 	r.mu.Unlock()
 	return r.next(token)
 }
@@ -98,7 +97,6 @@ func newGrantsFixture(t *testing.T, stored string, next func(string) (string, er
 		File: f.file, Renewer: f.renewer, EngineID: grantEngine, Agent: "bot", Now: f.clock.now,
 		Log: slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
-	f.g.SetTarget(grantAddr)
 	return f
 }
 
@@ -520,39 +518,20 @@ func TestGrantIsForTheAgentItIsStoredFor(t *testing.T) {
 	require.Equal(t, old, f.file.token, "a renewal for another agent is not stored")
 }
 
-// A renewal names the agent's database from its credential (SetTarget), or
-// the address the grant came with (Adopt). With none to name, or one for
-// another host and port than the grant's, nothing is asked and the engine
-// tries again; a target set later ends that wait at once.
-func TestGrantRenewalSendsTheAgentsDatabase(t *testing.T) {
+// A renewal names no database (the access is the grant's accessId): a
+// grant just adopted with its collected address, before any credential is
+// read, renews with only the grant it holds.
+func TestGrantRenewalNamesNoDatabase(t *testing.T) {
 	t.Parallel()
-	issued := time.Unix(1_800_000_000, 0)
-	var next string
-	f := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return next, nil })
-	next = grantToken(t, issued.Add(12*time.Hour))
-	f.g.SetTarget(setupcode.Address{})
+	f := newGrantsFixture(t, "", nil)
+	adopted := grantToken(t, f.clock.now())
+	next := grantToken(t, f.clock.now().Add(12*time.Hour))
+	f.renewer.next = func(string) (string, error) { return next, nil }
+	require.NoError(t, f.g.Adopt(adopted, grantAddr))
 	f.clock.add(12 * time.Hour)
 	f.g.Step(context.Background())
-	require.Zero(t, f.renewer.count(), "no database to name: nothing is asked")
-	ps, _ := f.problemsOf(t)
-	require.Empty(t, ps, "the grant still runs")
-
-	f.g.SetTarget(setupcode.Address{Host: "db.abcdefghijklmnopqrst.supabase.co", Port: 5432, Database: "postgres"})
-	f.g.Step(context.Background())
-	require.Zero(t, f.renewer.count(), "a credential for another host and port than the grant's: nothing is asked")
-
-	withTenant := setupcode.Address{Host: grantHost, Port: grantPort, Database: "postgres", Tenant: "abcdefghijklmnopqrst"}
-	f.g.SetTarget(withTenant)
-	f.g.Step(context.Background())
-	require.Equal(t, []setupcode.Address{withTenant}, f.renewer.targets, "a new target renews at once, naming the credential's database")
+	require.Equal(t, []string{adopted}, f.renewer.calls, "the renewal sends the grant it holds and nothing else")
 	require.Equal(t, next, f.file.token)
-
-	f = newGrantsFixture(t, "", func(string) (string, error) { return next, nil })
-	f.g.SetTarget(setupcode.Address{})
-	require.NoError(t, f.g.Adopt(grantToken(t, f.clock.now()), grantAddr))
-	f.clock.add(12 * time.Hour)
-	f.g.Step(context.Background())
-	require.Equal(t, []setupcode.Address{grantAddr}, f.renewer.targets, "the collected address is the target until the credential is read")
 }
 
 // A renewal the account service could not answer (the code unavailable)

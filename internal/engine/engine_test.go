@@ -3,7 +3,6 @@
 package engine_test
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -222,35 +221,6 @@ func TestPeerCredentialFailureRefusesTheCall(t *testing.T) {
 
 	body := startClient(t, bot.SocketPath, shim.Options{}).call(context.Background(), "whoami")
 	require.Contains(t, body["error"], "refused this connection")
-}
-
-// A shim of protocol 1 writes JSON-RPC lines; the engine answers with the
-// one refusal line it turns into the reconnect step for every request.
-func TestAnOldShimGetsTheReconnectStep(t *testing.T) {
-	t.Parallel()
-	dir := shortDir(t)
-	bot := agent("bot", dir, myUID())
-	startEngine(t, bot)
-
-	conn, err := net.Dial("unix", bot.SocketPath)
-	require.NoError(t, err)
-	defer conn.Close()
-	_, err = conn.Write([]byte(`{"jsonrpc":"2.0","id":"basalt-hello","method":"basalt/hello","params":{"protocol":1,"build":"0.1.0-alpha"}}` + "\n"))
-	require.NoError(t, err)
-	require.NoError(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
-	line, err := bufio.NewReader(conn).ReadString('\n')
-	require.NoError(t, err)
-	var r struct {
-		ID    any `json:"id"`
-		Error struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(line), &r), line)
-	require.Nil(t, r.ID)
-	require.Equal(t, -32001, r.Error.Code)
-	require.Contains(t, r.Error.Message, "Reconnect the MCP server")
 }
 
 func TestStaleSocketIsReplacedButOtherFilesAreNot(t *testing.T) {

@@ -67,8 +67,6 @@ func (osHost) System(out, errw io.Writer) cli.System {
 	return osservice.OSSystem{Stdout: out, Stderr: errw}
 }
 
-func (osHost) Probe(ctx context.Context, socket string) error { return osservice.Probe(ctx, socket) }
-
 func (osHost) EngineLog(ctx context.Context, goos string) (string, error) {
 	return osservice.EngineLog(ctx, goos, engine.DarwinEngineLog)
 }

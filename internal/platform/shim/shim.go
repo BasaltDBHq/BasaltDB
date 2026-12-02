@@ -15,8 +15,8 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect"
@@ -120,7 +120,11 @@ func (nopCloser) Close() error { return nil }
 func newLinkClient(socketPath string) agentlinkv1connect.AgentLinkServiceClient {
 	tr := &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
-		return d.DialContext(ctx, "unix", socketPath)
+		c, err := d.DialContext(ctx, "unix", socketPath)
+		if err != nil {
+			return nil, err
+		}
+		return &lineSniffer{Conn: c}, nil
 	}}
 	say := connect.UnaryInterceptorFunc(func(next connect.UnaryFunc) connect.UnaryFunc {
 		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
@@ -233,8 +237,7 @@ func (r *relay) hello(ctx context.Context) (*agentlinkv1.HelloResponse, error) {
 	defer cancel()
 	resp, err := r.client.Hello(hctx, connect.NewRequest(&agentlinkv1.HelloRequest{Protocol: mcpserver.ShimProtocol, Build: buildinfo.Version}))
 	switch {
-	case err != nil && strings.Contains(err.Error(), lineEngineAnswer):
-		// An engine of protocol 1 or older answered with a JSON-RPC line.
+	case errors.Is(err, errLineEngine):
 		return nil, r.engineTooOld(1, "")
 	case err != nil:
 		return nil, refusal(err)
@@ -249,9 +252,38 @@ func (r *relay) hello(ctx context.Context) (*agentlinkv1.HelloResponse, error) {
 	return eng, nil
 }
 
-// lineEngineAnswer is in the HTTP client's error when the engine answered
-// with a JSON line: it speaks the link of protocol 1 or older.
-const lineEngineAnswer = "malformed HTTP"
+// errLineEngine is an engine's answer that starts with '{' where an HTTP
+// status line belongs: an engine of protocol 1 or older answers every line
+// it reads with a JSON-RPC line.
+var errLineEngine = errors.New("the engine answered with a JSON-RPC line, not HTTP")
+
+// lineSniffer fails the first read of a connection with errLineEngine when
+// the engine's answer starts with '{', and every write after it, so the
+// error the HTTP client reports is that one whichever side fails first.
+type lineSniffer struct {
+	net.Conn
+	looked bool // the HTTP client reads a connection from one goroutine
+	lines  atomic.Bool
+}
+
+func (c *lineSniffer) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if !c.looked && n > 0 {
+		c.looked = true
+		if p[0] == '{' {
+			c.lines.Store(true)
+			return 0, errLineEngine
+		}
+	}
+	return n, err
+}
+
+func (c *lineSniffer) Write(p []byte) (int, error) {
+	if c.lines.Load() {
+		return 0, errLineEngine
+	}
+	return c.Conn.Write(p)
+}
 
 func (r *relay) engineTooOld(protocol int, build string) *linkError {
 	me := mcpserver.Hello{Protocol: mcpserver.ShimProtocol, Build: buildinfo.Version}

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -78,10 +79,45 @@ func TestAShimTooOldForTheEngineIsRefused(t *testing.T) {
 }
 
 // An engine of protocol 1 reads JSON-RPC lines and answers the shim's HTTP
-// request with a JSON-RPC parse error: the shim says the engine is too old.
+// request with a JSON-RPC parse error: the shim says the engine is too old,
+// and neither starts an engine nor waits for one.
 func TestAnEngineThatSpeaksLinesIsTooOld(t *testing.T) {
 	t.Parallel()
 	socket := filepath.Join(socketDir(t), "bot.sock")
+	serveRaw(t, socket, func(conn net.Conn) {
+		in := bufio.NewReader(conn)
+		for {
+			if _, err := in.ReadString('\n'); err != nil {
+				return
+			}
+			_, _ = conn.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}` + "\n"))
+		}
+	})
+	var starts atomic.Int32
+	c, _ := startShimWith(t, socket, shim.Options{ReconnectWait: time.Minute, Start: func(context.Context) error { starts.Add(1); return nil }})
+	_, err := c.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "query", Arguments: map[string]any{}})
+	var we *jsonrpc.Error
+	require.ErrorAs(t, err, &we)
+	require.Contains(t, we.Message, "restart the basalt engine")
+	require.Zero(t, starts.Load())
+}
+
+// A peer that closes without answering is no engine: the fallback answers,
+// not the engine-too-old message.
+func TestAPeerThatClosesSilentlyIsUnreachable(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(socketDir(t), "bot.sock")
+	serveRaw(t, socket, func(net.Conn) {})
+	c, _ := startShim(t, socket)
+	body, isError := c.call(t, "query")
+	require.True(t, isError)
+	require.Equal(t, "UNAVAILABLE", body["code"])
+	require.Equal(t, "ENGINE_UNREACHABLE", body["reason"])
+}
+
+// serveRaw runs answer on every connection to socket, then closes it.
+func serveRaw(t *testing.T, socket string, answer func(net.Conn)) {
+	t.Helper()
 	ln, err := net.Listen("unix", socket)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = ln.Close() })
@@ -93,14 +129,8 @@ func TestAnEngineThatSpeaksLinesIsTooOld(t *testing.T) {
 			}
 			go func() {
 				defer conn.Close()
-				_, _ = bufio.NewReader(conn).ReadString('\n')
-				_, _ = conn.Write([]byte(`{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}` + "\n"))
+				answer(conn)
 			}()
 		}
 	}()
-	c, _ := startShimWith(t, socket, shim.Options{ReconnectWait: -1})
-	_, err = c.cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "query", Arguments: map[string]any{}})
-	var we *jsonrpc.Error
-	require.ErrorAs(t, err, &we)
-	require.Contains(t, we.Message, "restart the basalt engine")
 }

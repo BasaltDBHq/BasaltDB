@@ -49,8 +49,6 @@ type Machine interface {
 	Run(ctx context.Context, args []string, out, errw io.Writer) error
 	// System runs service install steps in this process (init as root).
 	System(out, errw io.Writer) System
-	// Probe waits until the engine answers MCP initialize on socket.
-	Probe(ctx context.Context, socket string) error
 	// EngineLog reads the end of the engine service's log on goos, when
 	// the person may read it.
 	EngineLog(ctx context.Context, goos string) (string, error)

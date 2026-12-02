@@ -1,7 +1,6 @@
 package mcpserver
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,8 +52,8 @@ func (s *Server) ServeSocket(ctx, draining context.Context, ln *net.UnixListener
 		ReadHeaderTimeout: readHeaderTimeout,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ConnContext: func(c context.Context, conn net.Conn) context.Context {
-			uc, _ := conn.(*sniffedConn) // the only kind oldShimListener returns
-			return context.WithValue(c, refusalKey{}, peer(uc.UnixConn))
+			uc, _ := conn.(*net.UnixConn) // the only kind a UnixListener returns
+			return context.WithValue(c, refusalKey{}, peer(uc))
 		},
 	}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
@@ -70,7 +69,7 @@ func (s *Server) ServeSocket(ctx, draining context.Context, ln *net.UnixListener
 	}()
 	// Serve calls ConnState(StateNew) before it starts each connection, so
 	// once it returned no connection is added while conns is waited for.
-	err := srv.Serve(oldShimListener{UnixListener: ln, minShim: s.minShim, build: s.info.Version})
+	err := srv.Serve(ln)
 	if !errors.Is(err, http.ErrServerClosed) {
 		_ = srv.Close()
 		conns.Wait()
@@ -217,66 +216,3 @@ func uploadError(err error) error {
 // JSON-RPC line where HTTP is expected, with the one refusal line it reads
 // as the engine's refusal (the null-id -32001 line), so its client gets the
 // reconnect step instead of the HTTP server's 400.
-type oldShimListener struct {
-	*net.UnixListener
-	minShim int
-	build   string
-}
-
-func (l oldShimListener) Accept() (net.Conn, error) {
-	c, err := l.AcceptUnix()
-	if err != nil {
-		return nil, err
-	}
-	return &sniffedConn{UnixConn: c, in: bufio.NewReader(c), l: l}, nil
-}
-
-// sniffedConn is a connection whose first byte was looked at.
-type sniffedConn struct {
-	*net.UnixConn
-	in     *bufio.Reader
-	l      oldShimListener
-	looked bool
-}
-
-// legacyLineStart is the first byte of a JSON-RPC line; an HTTP request
-// starts with a method name.
-const legacyLineStart = '{'
-
-func (c *sniffedConn) Read(p []byte) (int, error) {
-	if !c.looked {
-		c.looked = true
-		if b, err := c.in.Peek(1); err == nil && b[0] == legacyLineStart {
-			c.refuseOldShim()
-			return 0, net.ErrClosed
-		}
-	}
-	return c.in.Read(p)
-}
-
-// refuseOldShim writes the refusal line an old shim turns into an answer
-// to each of its client's requests.
-func (c *sniffedConn) refuseOldShim() {
-	engine := Hello{Protocol: ShimProtocol, Build: c.l.build}
-	line, err := json.Marshal(legacyRefusal{JSONRPC: "2.0", Error: legacyError{Code: legacyPeerRefused, Message: ShimTooOldMessage(Hello{Protocol: 1}, engine, c.l.minShim)}})
-	if err != nil {
-		return
-	}
-	_, _ = c.Write(append(line, '\n'))
-	_ = c.CloseWrite()
-}
-
-// legacyPeerRefused is the code of the refusal line shims of protocol 1
-// read.
-const legacyPeerRefused = -32001
-
-type legacyRefusal struct {
-	JSONRPC string      `json:"jsonrpc"`
-	ID      *string     `json:"id"`
-	Error   legacyError `json:"error"`
-}
-
-type legacyError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-}

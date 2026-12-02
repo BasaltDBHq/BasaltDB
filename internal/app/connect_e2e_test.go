@@ -7,12 +7,10 @@ package app
 // this process picks the recorded setup up.
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net"
@@ -34,6 +32,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey/passkeytest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard/guardtest"
 	"github.com/basaltdbhq/basaltdb/internal/testkit/connecttest"
@@ -244,8 +243,9 @@ func TestConnectPageRunsASetupEndToEnd(t *testing.T) {
 	require.Equal(t, run.GetPasskeys()[0].GetCheckCode(), st.Passkeys.Keys[0].CheckCode,
 		"status names the passkey with the check code RunSetup returned")
 	require.Contains(t, st.Passkeys.Summary, wantCheck)
-	require.Contains(t, e.call(t, "list_runs"), `"result"`)
-	require.NotContains(t, e.call(t, "list_runs"), "SETUP_")
+	runs, isError := e.call(t, "list_runs")
+	require.False(t, isError, runs)
+	require.NotContains(t, runs, "SETUP_")
 	cfg, err := config.Load(f.cfg)
 	require.NoError(t, err)
 	require.Nil(t, cfg.Agents[0].Setup, "cleared from engine.json")
@@ -453,24 +453,15 @@ func startConnectEngine(t *testing.T, cfgPath string) connectEngine {
 	return connectEngine{socket: sock}
 }
 
-// call is a tools/call on the engine's socket, as the agent's MCP client
-// makes it, and the response line.
-func (e connectEngine) call(t *testing.T, tool string) string {
+// call is a tools/call on the engine's socket, as basalt mcp makes it: the
+// result text and whether it is an error.
+func (e connectEngine) call(t *testing.T, tool string) (string, bool) {
 	t.Helper()
-	conn, err := net.Dial("unix", e.socket)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	text, isError, err := mcptest.CallSocket(ctx, e.socket, tool, nil)
 	require.NoError(t, err)
-	defer conn.Close()
-	require.NoError(t, conn.SetDeadline(time.Now().Add(30*time.Second)))
-	_, err = fmt.Fprintf(conn, "%s\n%s\n",
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"`+tool+`","arguments":{}}}`)
-	require.NoError(t, err)
-	r := bufio.NewReader(conn)
-	_, err = r.ReadString('\n')
-	require.NoError(t, err)
-	line, err := r.ReadString('\n')
-	require.NoError(t, err)
-	return line
+	return text, isError
 }
 
 type connectStatus struct {
@@ -488,17 +479,8 @@ type connectStatus struct {
 
 func (e connectEngine) status(t *testing.T) connectStatus {
 	t.Helper()
-	line := e.call(t, "status")
-	var resp struct {
-		Result struct {
-			Content []struct {
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(line), &resp), line)
-	require.Len(t, resp.Result.Content, 1, line)
+	text, _ := e.call(t, "status")
 	var st connectStatus
-	require.NoError(t, json.Unmarshal([]byte(resp.Result.Content[0].Text), &st), line)
+	require.NoError(t, json.Unmarshal([]byte(text), &st), text)
 	return st
 }

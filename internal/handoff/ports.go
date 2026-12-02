@@ -96,12 +96,16 @@ type Collector interface {
 }
 
 // SetupService is the connect service's SetupService: out/connectrpc.
-// Its errors are ErrNotHeld, ErrClockSkew, a *RateLimitedError, or another
-// error for a service that did not answer or refused otherwise.
+// Its errors are ErrNotHeld, ErrClockSkew, a *RateLimitedError, ErrUnavailable,
+// one of the account refusals (ErrGrantRevoked and the rest, in
+// connecthandoff), or another error for a service that did not answer or
+// refused otherwise.
 type SetupService interface {
 	CollectAddress(ctx context.Context, req connecthandoff.CollectRequest) (connecthandoff.Collected, error)
 	ReportReach(ctx context.Context, req connecthandoff.ReachReport) error
 	ReportRemoved(ctx context.Context, req connecthandoff.RemovedReport) error
+	// RenewRelayGrant answers the new grant.
+	RenewRelayGrant(ctx context.Context, req connecthandoff.RenewRequest) (string, error)
 }
 
 // AddressProber probes an address with logins bound to fail: Prober.

@@ -250,6 +250,12 @@ func ConnectOnlyProblems(st State, ps *guidance.Problems, now time.Time) guidanc
 		dialed := st.RelayDialed
 		ps.Add(ProblemRelayDatabaseUnreachable, RelayDatabaseMessage(dialed),
 			func(b *guidance.Steps) string { return RelayDatabaseSteps(b, dialed) })
+	case st.Problem == ProblemRelayPlanLimit && st.Refusal != nil:
+		ps.Add(ProblemRelayPlanLimit, "the connect service does not hand over the database relay grant: "+st.Refusal.Error()+"; the engine keeps asking", relayLimitAtCollectSteps)
+	case st.Problem == ProblemRelayGrantRevoked && st.Refusal != nil:
+		why := st.Refusal
+		ps.Add(ProblemRelayGrantRevoked, "the connect service does not hand over the database relay grant: "+why.Error(),
+			func(b *guidance.Steps) string { return relayRevokedAtCollectSteps(b, ps.Cmds, why) })
 	case st.Problem == ProblemUnreachable && st.Database != nil:
 		ps.Add(problemUnreachableFromBot, "this machine cannot reach "+st.DatabaseName,
 			func(b *guidance.Steps) string {

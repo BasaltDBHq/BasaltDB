@@ -90,7 +90,7 @@ mocks: bin/mockery ## Regenerate mocks from .mockery.yml
 	@$(MOCKERY) --config .mockery.yml
 
 .PHONY: proto
-proto: bin/protoc-gen-go bin/protoc-gen-connect-go ## Regenerate the Go code of the plugin protocol (api/plugin/proto) and the connect service (api/connect/proto); needs protoc on PATH
+proto: bin/protoc-gen-go bin/protoc-gen-connect-go ## Regenerate the Go code of the plugin protocol (api/plugin/proto), the connect service (api/connect/proto) and the engine link (api/agentlink/proto); needs protoc on PATH
 	@protoc -I api/plugin/proto \
 		--go_out=api/plugin/proto --go_opt=paths=source_relative \
 		--connect-go_out=api/plugin/proto --connect-go_opt=paths=source_relative \

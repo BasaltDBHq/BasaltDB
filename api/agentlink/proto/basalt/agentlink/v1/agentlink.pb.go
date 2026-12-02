@@ -23,9 +23,10 @@ const (
 )
 
 type HelloRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Protocol      int32                  `protobuf:"varint,1,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	Build         string                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The shim's protocol and build.
+	Protocol      int32  `protobuf:"varint,1,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	Build         string `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -75,10 +76,13 @@ func (x *HelloRequest) GetBuild() string {
 }
 
 type HelloResponse struct {
-	state           protoimpl.MessageState `protogen:"open.v1"`
-	Protocol        int32                  `protobuf:"varint,1,opt,name=protocol,proto3" json:"protocol,omitempty"`
-	Build           string                 `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
-	MinShimProtocol int32                  `protobuf:"varint,3,opt,name=min_shim_protocol,json=minShimProtocol,proto3" json:"min_shim_protocol,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The engine's protocol and build. A shim that needs a newer protocol
+	// answers every call with the restart-the-engine step.
+	Protocol int32  `protobuf:"varint,1,opt,name=protocol,proto3" json:"protocol,omitempty"`
+	Build    string `protobuf:"bytes,2,opt,name=build,proto3" json:"build,omitempty"`
+	// The oldest shim protocol the engine serves.
+	MinShimProtocol int32 `protobuf:"varint,3,opt,name=min_shim_protocol,json=minShimProtocol,proto3" json:"min_shim_protocol,omitempty"`
 	// PERSON or AGENT.
 	OperatedBy string `protobuf:"bytes,4,opt,name=operated_by,json=operatedBy,proto3" json:"operated_by,omitempty"`
 	// The origin of the local pages the engine serves; "" when none.

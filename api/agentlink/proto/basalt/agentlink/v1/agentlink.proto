@@ -5,34 +5,63 @@ package basalt.agentlink.v1;
 option go_package = "github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1;agentlinkv1";
 
 // AgentLinkService is the link between `basalt mcp` (the shim) and the
-// engine, over the agent's own Unix socket. MCP is spoken only between the
-// MCP client and the shim; the engine serves the agent's tools here.
+// engine, over the agent's own Unix socket (CONTRACT.md, Next steps, The
+// engine link). MCP is spoken only between the MCP client and the shim, with
+// the official go-sdk; the engine serves the agent's tools here and holds no
+// MCP code, so a new MCP revision changes the shim only.
+//
+// Transport: Connect over HTTP/1.1, unary calls only, binary protobuf, at
+// most 16 MiB a message. Each tool call is one CallTool with the MCP call's
+// context: a client's cancel cancels the engine call, and calls run in
+// parallel.
+//
+// Headers:
+//   - basalt-shim-protocol, on every request: the shim's protocol (2). The
+//     engine answers FAILED_PRECONDITION to an older one.
+//   - basalt-engine-instance, on every answer: an id the engine picks at
+//     start. When it changes, the engine restarted: the shim says Hello
+//     again and reloads the tool list.
 //
 // Errors are Connect codes:
 //   - PERMISSION_DENIED: the peer is not the agent's OS user (message: the
-//     engine's refusal).
-//   - FAILED_PRECONDITION: the shim's protocol (header basalt-shim-protocol)
-//     is older than the engine serves (message: the reconnect step).
-//   - UNAVAILABLE, from the engine: the engine is restarting and did not run
-//     the call.
+//     engine's refusal, which names the agent and how to change its osUser).
+//   - FAILED_PRECONDITION: the shim's protocol is older than the engine
+//     serves (message: the reconnect step). On an upload call, a refusal
+//     that carries the tool error as a ToolError detail.
+//   - UNAVAILABLE, answered by the engine: it is restarting and did not run
+//     the call. Nothing ran, so the shim sends it once more. A connection
+//     that fails is not this answer: the shim tells the two apart by
+//     whether the error came from the engine.
 //   - NOT_FOUND: CallTool names a tool the engine does not serve.
-//   - an upload call's refusal carries the tool error as a ToolError detail.
+//   - UNIMPLEMENTED: an upload call to an engine that keeps no plugins.
 service AgentLinkService {
+  // Hello is the engine's version and what the shim needs from it. It is
+  // not refused while the engine restarts.
   rpc Hello(HelloRequest) returns (HelloResponse);
+  // ListTools is the tools the engine serves, as the shim lists them to
+  // the client. It is not refused while the engine restarts.
   rpc ListTools(ListToolsRequest) returns (ListToolsResponse);
+  // CallTool runs one tool call and answers its result.
   rpc CallTool(CallToolRequest) returns (CallToolResponse);
+  // BeginPluginUpload starts an upload of a plugin folder for
+  // request_plugin (CONTRACT.md, MCP tools, request_plugin).
   rpc BeginPluginUpload(BeginPluginUploadRequest) returns (BeginPluginUploadResponse);
+  // UploadPluginPart sends one part of one file of an upload.
   rpc UploadPluginPart(UploadPluginPartRequest) returns (UploadPluginPartResponse);
 }
 
 message HelloRequest {
+  // The shim's protocol and build.
   int32 protocol = 1;
   string build = 2;
 }
 
 message HelloResponse {
+  // The engine's protocol and build. A shim that needs a newer protocol
+  // answers every call with the restart-the-engine step.
   int32 protocol = 1;
   string build = 2;
+  // The oldest shim protocol the engine serves.
   int32 min_shim_protocol = 3;
   // PERSON or AGENT.
   string operated_by = 4;

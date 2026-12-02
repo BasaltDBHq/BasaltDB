@@ -53,10 +53,18 @@ const (
 
 // AgentLinkServiceClient is a client for the basalt.agentlink.v1.AgentLinkService service.
 type AgentLinkServiceClient interface {
+	// Hello is the engine's version and what the shim needs from it. It is
+	// not refused while the engine restarts.
 	Hello(context.Context, *connect.Request[v1.HelloRequest]) (*connect.Response[v1.HelloResponse], error)
+	// ListTools is the tools the engine serves, as the shim lists them to
+	// the client. It is not refused while the engine restarts.
 	ListTools(context.Context, *connect.Request[v1.ListToolsRequest]) (*connect.Response[v1.ListToolsResponse], error)
+	// CallTool runs one tool call and answers its result.
 	CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error)
+	// BeginPluginUpload starts an upload of a plugin folder for
+	// request_plugin (CONTRACT.md, MCP tools, request_plugin).
 	BeginPluginUpload(context.Context, *connect.Request[v1.BeginPluginUploadRequest]) (*connect.Response[v1.BeginPluginUploadResponse], error)
+	// UploadPluginPart sends one part of one file of an upload.
 	UploadPluginPart(context.Context, *connect.Request[v1.UploadPluginPartRequest]) (*connect.Response[v1.UploadPluginPartResponse], error)
 }
 
@@ -140,10 +148,18 @@ func (c *agentLinkServiceClient) UploadPluginPart(ctx context.Context, req *conn
 
 // AgentLinkServiceHandler is an implementation of the basalt.agentlink.v1.AgentLinkService service.
 type AgentLinkServiceHandler interface {
+	// Hello is the engine's version and what the shim needs from it. It is
+	// not refused while the engine restarts.
 	Hello(context.Context, *connect.Request[v1.HelloRequest]) (*connect.Response[v1.HelloResponse], error)
+	// ListTools is the tools the engine serves, as the shim lists them to
+	// the client. It is not refused while the engine restarts.
 	ListTools(context.Context, *connect.Request[v1.ListToolsRequest]) (*connect.Response[v1.ListToolsResponse], error)
+	// CallTool runs one tool call and answers its result.
 	CallTool(context.Context, *connect.Request[v1.CallToolRequest]) (*connect.Response[v1.CallToolResponse], error)
+	// BeginPluginUpload starts an upload of a plugin folder for
+	// request_plugin (CONTRACT.md, MCP tools, request_plugin).
 	BeginPluginUpload(context.Context, *connect.Request[v1.BeginPluginUploadRequest]) (*connect.Response[v1.BeginPluginUploadResponse], error)
+	// UploadPluginPart sends one part of one file of an upload.
 	UploadPluginPart(context.Context, *connect.Request[v1.UploadPluginPartRequest]) (*connect.Response[v1.UploadPluginPartResponse], error)
 }
 

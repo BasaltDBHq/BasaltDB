@@ -6,16 +6,21 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
+	"net/http"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/require"
 
+	agentlinkv1 "github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1"
+	"github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1/agentlinkv1connect"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/shim"
 )
@@ -133,4 +138,49 @@ func serveRaw(t *testing.T, socket string, answer func(net.Conn)) {
 			}()
 		}
 	}()
+}
+
+// flakyListEngine fails its first tool list, then lists one tool.
+type flakyListEngine struct {
+	agentlinkv1connect.UnimplementedAgentLinkServiceHandler
+	lists atomic.Int32
+}
+
+func (*flakyListEngine) Hello(context.Context, *connect.Request[agentlinkv1.HelloRequest]) (*connect.Response[agentlinkv1.HelloResponse], error) {
+	return connect.NewResponse(&agentlinkv1.HelloResponse{Protocol: mcpserver.ShimProtocol, Build: "engine"}), nil
+}
+
+func (e *flakyListEngine) ListTools(context.Context, *connect.Request[agentlinkv1.ListToolsRequest]) (*connect.Response[agentlinkv1.ListToolsResponse], error) {
+	if e.lists.Add(1) == 1 {
+		return nil, connect.NewError(connect.CodeInternal, errors.New("no list yet"))
+	}
+	return connect.NewResponse(&agentlinkv1.ListToolsResponse{Tools: []*agentlinkv1.Tool{{Name: "extra", InputSchemaJson: []byte(`{"type":"object"}`)}}}), nil
+}
+
+func (*flakyListEngine) CallTool(context.Context, *connect.Request[agentlinkv1.CallToolRequest]) (*connect.Response[agentlinkv1.CallToolResponse], error) {
+	return connect.NewResponse(&agentlinkv1.CallToolResponse{Text: `{"from":"engine"}`}), nil
+}
+
+// A tool list the shim could not read at start leaves the fallback's tools
+// served, and the next call reads it again.
+func TestAFailedToolListIsReadAgain(t *testing.T) {
+	t.Parallel()
+	socket := filepath.Join(socketDir(t), "bot.sock")
+	ln, err := net.Listen("unix", socket)
+	require.NoError(t, err)
+	path, h := agentlinkv1connect.NewAgentLinkServiceHandler(&flakyListEngine{})
+	mux := http.NewServeMux()
+	mux.Handle(path, h)
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	c, _ := startShim(t, socket)
+	body, isError := c.call(t, "query")
+	require.False(t, isError)
+	require.Equal(t, "engine", body["from"])
+	tools, err := c.cs.ListTools(context.Background(), nil)
+	require.NoError(t, err)
+	require.Len(t, tools.Tools, 1)
+	require.Equal(t, "extra", tools.Tools[0].Name)
 }

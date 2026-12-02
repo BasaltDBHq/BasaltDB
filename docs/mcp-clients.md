@@ -64,12 +64,7 @@ The MCP tools `status` and `describe` never name another agent or its database. 
 
 ## Check it works
 
-```sh
-printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"check","version":"0"}}}' \
-  | basalt mcp --agent NAME
-```
-
-A JSON response naming the server `basalt` means the shim reached the engine. If the connection closes at once, the engine refused the peer: run the command as the agent's OS user, or check `osUser` in the engine config. The engine logs the refusal (`journalctl -u basalt-engine` on Linux, `/Library/Logs/Basalt/engine.log` on macOS).
+Ask your agent to call `status`. It reports whether the engine answers and what is ready. If every call fails with a message that only the agent's OS user may use the socket, the engine refused the client: start it as the agent's OS user, or check `osUser` in the engine config. The engine logs the refusal (`journalctl -u basalt-engine` on Linux, `/Library/Logs/Basalt/engine.log` on macOS).
 
 ## Newer releases
 

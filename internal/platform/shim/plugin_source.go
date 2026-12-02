@@ -19,6 +19,7 @@ import (
 	"connectrpc.com/connect"
 
 	agentlinkv1 "github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1"
+	"github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1/agentlinkv1connect"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/pluginmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
@@ -41,12 +42,15 @@ const uploadWait = 2 * time.Minute
 // Uploader is the plugin service's upload channel (plugin.PluginUploadChannel):
 // it reads plugin folders, and uploads them to the engine over a second
 // connection to the agent's own socket, as this process's OS user (the
-// agent's), which the socket admits and the upload belongs to.
-type Uploader struct{ socketPath string }
+// agent's), which the socket admits and the upload belongs to. Its one
+// client keeps that connection for every upload.
+type Uploader struct {
+	client agentlinkv1connect.AgentLinkServiceClient
+}
 
 // NewUploader is the upload channel to the engine at the agent's socket
 // socketPath.
-func NewUploader(socketPath string) Uploader { return Uploader{socketPath: socketPath} }
+func NewUploader(socketPath string) Uploader { return Uploader{client: newLinkClient(socketPath)} }
 
 // NewPluginUploader is basalt mcp's uploader of request_plugin folders: the
 // plugin service's UploadFolder over the channel to the agent's socket at
@@ -71,18 +75,12 @@ func (u Uploader) ReadSource(dir string) (plugin.UploadSource, error) {
 	return plugin.UploadSource{Files: src.Files, Executables: src.Executables, Name: src.Manifest.Name}, nil
 }
 
-// Upload sends files to the engine as one upload, within uploadWait, and
-// returns its id.
+// Upload begins an upload and sends files in parts of at most the engine's
+// maxPartBytes, in order, within uploadWait, and returns the upload's id.
 func (u Uploader) Upload(ctx context.Context, files []plugin.UploadFile) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, uploadWait)
 	defer cancel()
-	return upload(ctx, u.socketPath, files)
-}
-
-// upload begins an upload and sends files in parts of at most the engine's
-// maxPartBytes, in order, and returns the upload's id.
-func upload(ctx context.Context, socketPath string, files []plugin.UploadFile) (string, error) {
-	c := newLinkClient(socketPath)
+	c := u.client
 	begun, err := c.BeginPluginUpload(ctx, connect.NewRequest(&agentlinkv1.BeginPluginUploadRequest{}))
 	if err != nil {
 		return "", uploadAnswer(err)

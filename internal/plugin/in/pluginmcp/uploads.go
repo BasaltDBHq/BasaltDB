@@ -3,7 +3,8 @@ package pluginmcp
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
+
+	"github.com/google/uuid"
 
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/plugin"
@@ -31,13 +32,10 @@ func (u uploads) Begin(ctx context.Context) (string, int, error) {
 }
 
 func (u uploads) Part(ctx context.Context, uploadID, path string, offset int64, data []byte) (string, int64, error) {
-	// The service decodes a part's parameters strictly, as JSON; an id that
-	// is not a UUID is refused there.
-	raw, err := json.Marshal(map[string]any{"uploadId": uploadID, "path": path, "offset": offset, "data": base64.RawURLEncoding.EncodeToString(data)})
-	if err != nil {
-		return "", 0, plugin.UploadError(err)
-	}
-	out, err := u.r.UploadPart(ctx, u.caller, u.served, raw)
+	id, _ := uuid.Parse(uploadID) // not an id: uuid.Nil, which UploadPart refuses
+	out, err := u.r.UploadPart(ctx, u.caller, u.served, plugin.PluginUploadPartParams{
+		UploadID: id, Path: path, Offset: offset, Data: base64.RawURLEncoding.EncodeToString(data),
+	})
 	if err != nil {
 		return "", 0, plugin.UploadError(err)
 	}

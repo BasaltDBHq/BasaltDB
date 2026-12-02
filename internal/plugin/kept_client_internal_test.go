@@ -3,7 +3,6 @@ package plugin
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net"
 	"path/filepath"
@@ -133,12 +132,11 @@ func (u testUploads) Begin(ctx context.Context) (string, int, error) {
 	return out.UploadID.String(), out.MaxPartBytes, nil
 }
 
-func (u testUploads) Part(ctx context.Context, id, path string, off int64, data []byte) (string, int64, error) {
-	raw, err := json.Marshal(map[string]any{"uploadId": id, "path": path, "offset": off, "data": base64.RawURLEncoding.EncodeToString(data)})
-	if err != nil {
-		return "", 0, err
-	}
-	out, err := u.p.UploadPart(ctx, u.caller, u.served, raw)
+func (u testUploads) Part(ctx context.Context, uploadID, path string, off int64, data []byte) (string, int64, error) {
+	id, _ := uuid.Parse(uploadID)
+	out, err := u.p.UploadPart(ctx, u.caller, u.served, PluginUploadPartParams{
+		UploadID: id, Path: path, Offset: off, Data: base64.RawURLEncoding.EncodeToString(data),
+	})
 	if err != nil {
 		return "", 0, uploadFail(err)
 	}

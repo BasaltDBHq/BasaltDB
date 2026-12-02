@@ -137,22 +137,21 @@ func (e *Engine) awaitUpgrade(ctx context.Context) bool {
 	return false
 }
 
-// finishDrain waits for every connection to end, up to DrainWait, then
-// cancels the calls still running.
+// finishDrain waits for every call and connection to end, up to DrainWait,
+// then cancels what still runs: a call, or a peer stalled mid-request.
 func (e *Engine) finishDrain(ctx context.Context, cancel context.CancelFunc, served <-chan struct{}) {
 	wctx, stop := context.WithTimeout(ctx, e.restart.DrainWait)
 	defer stop()
-	select {
-	case <-served:
-	case <-wctx.Done():
-	}
 	// Person requests and page sessions are counted by the gate too.
 	if e.gate.waitIdle(wctx) {
-		<-served
-		return
+		select {
+		case <-served:
+			return
+		case <-wctx.Done():
+		}
 	}
 	if ctx.Err() == nil {
-		e.log.Warn("calls still running after the drain wait are cancelled for the restart", "wait", e.restart.DrainWait)
+		e.log.Warn("calls and connections still open after the drain wait are cancelled for the restart", "wait", e.restart.DrainWait)
 	}
 	cancel()
 	<-served

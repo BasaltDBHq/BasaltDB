@@ -213,7 +213,11 @@ func (r *relay) link(ctx context.Context) (*agentlinkv1.HelloResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.syncTools(ctx)
+	if err := r.syncTools(ctx); err != nil {
+		// Not linked: the next call lists the tools again.
+		r.unlink()
+		return nil, refusal(err)
+	}
 	return eng, nil
 }
 
@@ -297,14 +301,10 @@ func refusal(err error) error {
 	if !connect.IsWireError(err) {
 		return err
 	}
-	switch connect.CodeOf(err) {
-	case connect.CodePermissionDenied:
-		return &linkError{code: codeServer, message: connectMessage(err)}
-	case connect.CodeFailedPrecondition:
+	if connect.CodeOf(err) == connect.CodeFailedPrecondition {
 		return &linkError{code: codeVersionMismatch, message: connectMessage(err)}
-	default:
-		return &linkError{code: codeServer, message: connectMessage(err)}
 	}
+	return &linkError{code: codeServer, message: connectMessage(err)}
 }
 
 func connectMessage(err error) string {
@@ -500,11 +500,7 @@ type toolSpec struct {
 func fallbackSpecs(tools []mcpserver.Tool) map[string]toolSpec {
 	out := make(map[string]toolSpec, len(tools))
 	for _, t := range tools {
-		schema := t.InputSchema
-		if schema == nil {
-			schema = map[string]any{"type": "object"}
-		}
-		raw, err := json.Marshal(schema)
+		raw, err := t.SchemaJSON()
 		if err != nil {
 			continue
 		}
@@ -514,17 +510,21 @@ func fallbackSpecs(tools []mcpserver.Tool) map[string]toolSpec {
 }
 
 // syncTools lists the engine's tools and serves them; a list it cannot read
-// keeps the tools served now.
-func (r *relay) syncTools(ctx context.Context) {
-	resp, err := r.client.ListTools(ctx, connect.NewRequest(&agentlinkv1.ListToolsRequest{}))
+// keeps the tools served now. The call that links may be cancelled: the list
+// is read to the end anyway.
+func (r *relay) syncTools(ctx context.Context) error {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), helloWait)
+	defer cancel()
+	resp, err := r.client.ListTools(lctx, connect.NewRequest(&agentlinkv1.ListToolsRequest{}))
 	if err != nil {
-		return
+		return err
 	}
 	want := make(map[string]toolSpec, len(resp.Msg.GetTools()))
 	for _, t := range resp.Msg.GetTools() {
 		want[t.GetName()] = toolSpec{description: t.GetDescription(), schema: string(t.GetInputSchemaJson())}
 	}
 	r.setTools(want)
+	return nil
 }
 
 // setTools serves want. Only tools that changed are added or removed, so

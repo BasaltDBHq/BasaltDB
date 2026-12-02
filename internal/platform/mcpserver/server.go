@@ -26,6 +26,14 @@ type Tool struct {
 	Call        func(ctx context.Context, args json.RawMessage) (any, error)
 }
 
+// SchemaJSON is t's InputSchema as JSON; with none, an object.
+func (t Tool) SchemaJSON() ([]byte, error) {
+	if t.InputSchema == nil {
+		return []byte(`{"type":"object"}`), nil
+	}
+	return json.Marshal(t.InputSchema)
+}
+
 // Info is what the engine says of itself in the hello answer.
 type Info struct {
 	Version string

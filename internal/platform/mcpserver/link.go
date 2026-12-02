@@ -33,14 +33,24 @@ const MaxMessageBytes = 16 << 20
 // Unavailable and not run. When ctx ends, every connection is closed.
 func (s *Server) ServeSocket(ctx, draining context.Context, ln *net.UnixListener, peer func(*net.UnixConn) string, gate Gate) error {
 	path, h := agentlinkv1connect.NewAgentLinkServiceHandler(&link{s: s, instance: uniqueid.New()},
-		connect.WithInterceptors(linkInterceptor{s: s, gate: gate}), connect.WithReadMaxBytes(MaxMessageBytes))
+		connect.WithInterceptors(linkInterceptor(s, gate)), connect.WithReadMaxBytes(MaxMessageBytes))
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
+	errw := connect.NewErrorWriter()
 	// conns counts the open connections: a connection's goroutine runs its
 	// call, so ServeSocket returns only once every call it ran returned.
 	var conns sync.WaitGroup
 	srv := &http.Server{
-		Handler: mux,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if refusal, _ := r.Context().Value(refusalKey{}).(string); refusal != "" {
+				// Refused before its body is read, so a stalled peer of another
+				// OS user cannot hold the connection; it ends with this answer.
+				w.Header().Set("Connection", "close")
+				_ = errw.Write(w, r, connect.NewError(connect.CodePermissionDenied, errors.New(refusal)))
+				return
+			}
+			mux.ServeHTTP(w, r)
+		}),
 		ConnState: func(_ net.Conn, st http.ConnState) {
 			switch st { //nolint:exhaustive // only a connection's start and end count
 			case http.StateNew:
@@ -83,44 +93,27 @@ func (s *Server) ServeSocket(ctx, draining context.Context, ln *net.UnixListener
 // refusalKey carries the connection's PeerCheck answer.
 type refusalKey struct{}
 
-// linkInterceptor refuses a peer of another OS user and a shim that is too
-// old, and admits each call through the restart gate.
-type linkInterceptor struct {
-	s    *Server
-	gate Gate
-}
-
-func (i linkInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
-	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
-		if refusal, _ := ctx.Value(refusalKey{}).(string); refusal != "" {
-			// The refused peer's connection ends with this answer.
-			cerr := connect.NewError(connect.CodePermissionDenied, errors.New(refusal))
-			cerr.Meta().Set("Connection", "close")
-			return nil, cerr
-		}
-		shim, _ := strconv.Atoi(req.Header().Get(HeaderShimProtocol))
-		if shim < i.s.minShim {
-			engine := Hello{Protocol: ShimProtocol, Build: i.s.info.Version}
-			return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(ShimTooOldMessage(Hello{Protocol: shim}, engine, i.s.minShim)))
-		}
-		if req.Spec().Procedure == agentlinkv1connect.AgentLinkServiceHelloProcedure ||
-			req.Spec().Procedure == agentlinkv1connect.AgentLinkServiceListToolsProcedure {
+// linkInterceptor refuses a shim that is too old, and admits each call
+// through the restart gate.
+func linkInterceptor(s *Server, gate Gate) connect.UnaryInterceptorFunc {
+	return func(next connect.UnaryFunc) connect.UnaryFunc {
+		return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
+			shim, _ := strconv.Atoi(req.Header().Get(HeaderShimProtocol))
+			if shim < s.minShim {
+				engine := Hello{Protocol: ShimProtocol, Build: s.info.Version}
+				return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New(ShimTooOldMessage(Hello{Protocol: shim}, engine, s.minShim)))
+			}
+			if req.Spec().Procedure == agentlinkv1connect.AgentLinkServiceHelloProcedure ||
+				req.Spec().Procedure == agentlinkv1connect.AgentLinkServiceListToolsProcedure {
+				return next(ctx, req)
+			}
+			if !gate.Begin() {
+				return nil, connect.NewError(connect.CodeUnavailable, errors.New(RestartingMessage))
+			}
+			defer gate.End()
 			return next(ctx, req)
 		}
-		if !i.gate.Begin() {
-			return nil, connect.NewError(connect.CodeUnavailable, errors.New(RestartingMessage))
-		}
-		defer i.gate.End()
-		return next(ctx, req)
 	}
-}
-
-func (linkInterceptor) WrapStreamingClient(next connect.StreamingClientFunc) connect.StreamingClientFunc {
-	return next
-}
-
-func (linkInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc) connect.StreamingHandlerFunc {
-	return next
 }
 
 // link is the AgentLinkService of one served socket.
@@ -145,11 +138,7 @@ func (l *link) Hello(_ context.Context, _ *connect.Request[agentlinkv1.HelloRequ
 func (l *link) ListTools(context.Context, *connect.Request[agentlinkv1.ListToolsRequest]) (*connect.Response[agentlinkv1.ListToolsResponse], error) {
 	out := make([]*agentlinkv1.Tool, 0, len(l.s.tools))
 	for _, t := range l.s.tools {
-		schema := t.InputSchema
-		if schema == nil {
-			schema = map[string]any{"type": "object"}
-		}
-		raw, err := json.Marshal(schema)
+		raw, err := t.SchemaJSON()
 		if err != nil {
 			return nil, connect.NewError(connect.CodeInternal, err)
 		}

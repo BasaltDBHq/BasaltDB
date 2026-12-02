@@ -74,13 +74,13 @@ func TestOpenRelayGrantsCoversEveryAgent(t *testing.T) {
 	keys, err := channel.GenerateEngineKeys(time.Now)
 	require.NoError(t, err)
 	log := slog.New(slog.DiscardHandler)
-	set := openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, false, log)
+	set := openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, false, nil, log)
 	require.NotNil(t, set.Agent("bot"))
 	require.Nil(t, set.Agent("new_bot"))
-	set = openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}, {Name: "new_bot"}}}, t.TempDir(), keys, false, log)
+	set = openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}, {Name: "new_bot"}}}, t.TempDir(), keys, false, nil, log)
 	require.NotNil(t, set.Agent("new_bot"))
-	require.Nil(t, openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), nil, false, log), "no key: no relay")
-	require.Nil(t, openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, true, log), "as root: no relay")
+	require.Nil(t, openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), nil, false, nil, log), "no key: no relay")
+	require.Nil(t, openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, true, nil, log), "as root: no relay")
 }
 
 func TestRelayOutcome(t *testing.T) {

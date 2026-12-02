@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The engine renews its database relay grant with the connect service's `RenewRelayGrant`, at half the grant's life and before a new connection after a pause, signing the new `basalt-connect-renew.1` context; the renewal names no database, and a renewed grant for another access is refused. A refused renewal (`REVOKED`, `PLAN`, `ACCOUNT_DELETED`, `GRANT_TOO_OLD`, `GRANT_INVALID`) is the `status` problem `RELAY_GRANT_REVOKED` or `RELAY_PLAN_LIMIT`; a connect or account service that does not answer leaves the grant in place and is retried with backoff. A web-only setup whose collect the account refuses shows `RELAY_PLAN_LIMIT` (`DATABASE_LIMIT`, and the engine keeps asking, so freeing a database is enough) or `RELAY_GRANT_REVOKED` (`ACCESS_OTHER_ACCOUNT`, `ACCOUNT_DELETED`, `REVOKED`), each with its next steps. `pkg/setup` exports `ConnectRenewContext`, `ConnectRenewBody` and `VerifyConnectRenew` for the connect service.
+
 ## [0.2.0-alpha] - 2026-12-01
 
 ### Added

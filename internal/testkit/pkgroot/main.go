@@ -75,13 +75,11 @@ func useSetupConnect(ctx context.Context) {
 	_ = setup.Tenant("", "")
 }
 
-// useSetupRelay calls what the connect service needs to sign and renew a
-// database relay grant.
+// useSetupRelay calls what the connect service needs to sign a database
+// relay grant.
 func useSetupRelay() {
 	_ = setup.EngineID(nil)
 	_ = setup.RelayHosts()
-	_, err := setup.ParseRelayGrant("")
-	_ = setup.RelayGrantInvalid(err)
 }
 
 func useTrustpin() {

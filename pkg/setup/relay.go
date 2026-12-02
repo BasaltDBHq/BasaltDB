@@ -1,23 +1,19 @@
 package setup
 
 import (
-	"time"
-
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
-	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 )
 
-// NetworkWebOnly is Description.Network for a code made on a web-only
-// network: its agent reaches the database through the database relay.
-const NetworkWebOnly = setupcode.NetworkWebOnly
-
 // EngineID is the engine id of the engine key engineKey (SPKI DER, as a
 // code's engine key carries it decoded): base64url of the first 16 bytes
-// of its SHA-256, 22 characters. A relay grant's sub is this id.
+// of its SHA-256, 22 characters. A relay grant's sub is this id. The caller
+// passes a key it has already checked; EngineID checks nothing.
 func EngineID(engineKey []byte) string { return channel.EngineIDOf(engineKey) }
 
-// The relay grant's form (CONTRACT.md, Database relay, The grant).
+// The relay grant's form (CONTRACT.md, Database relay, The grant). The
+// connect service signs and verifies grants itself with a standard JWT
+// library; these are the names it shares with the engine.
 const (
 	// RelayGrantType is the grant's JWT typ header.
 	RelayGrantType = handoff.RelayGrantType
@@ -34,52 +30,3 @@ const (
 // RelayHosts are the relay hosts compiled into the engine, one per region:
 // a grant's aud must be one of them. The connect service picks the region.
 func RelayHosts() []string { return handoff.RelayHosts() }
-
-// RelayLimits are a grant's limits claim.
-type RelayLimits struct {
-	OpenConnections int
-	DailyBytes      int64
-}
-
-// RelayGrant is a relay grant's claims as the engine reads them. Its host
-// names the person's database: never log it.
-type RelayGrant struct {
-	// RelayHost is the aud claim.
-	RelayHost string
-	// EngineID is the sub claim.
-	EngineID string
-	// GrantID is the jti claim.
-	GrantID string
-	// AccountID is the accountId claim.
-	AccountID string
-	// Agent is the agent claim: the agent whose database access it is.
-	Agent     string
-	Protocol  string
-	Host      string
-	Port      int
-	IssuedAt  time.Time
-	ExpiresAt time.Time
-	Limits    RelayLimits
-}
-
-// ParseRelayGrant reads token, a compact JWS, as the engine reads a grant,
-// without checking its signature: it refuses a header other than
-// RelayGrantType and RelayGrantAlgorithm, and anything
-// api/connect/relay-grant.schema.json refuses (an unknown or missing claim,
-// an aud not in RelayHosts, a host not in lowercase, limits under
-// RelayMinOpenConnections). A refusal satisfies RelayGrantInvalid.
-func ParseRelayGrant(token string) (RelayGrant, error) {
-	return relayGrant(handoff.ParseRelayGrant(token))
-}
-
-// RelayGrantInvalid reports whether err is ParseRelayGrant's refusal.
-func RelayGrantInvalid(err error) bool { return handoff.RelayGrantInvalid(err) }
-
-// relayGrant is g in this package's types.
-func relayGrant(g handoff.RelayGrant, err error) (RelayGrant, error) {
-	return RelayGrant{
-		RelayHost: g.RelayHost, EngineID: g.EngineID, GrantID: g.GrantID, AccountID: g.AccountID, Agent: g.Agent,
-		Protocol: g.Protocol, Host: g.Host, Port: g.Port, IssuedAt: g.IssuedAt, ExpiresAt: g.ExpiresAt,
-		Limits: RelayLimits(g.Limits),
-	}, err
-}

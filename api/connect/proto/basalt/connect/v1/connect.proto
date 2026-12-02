@@ -477,8 +477,10 @@ message HandoffStatusResponse {
   // SET_UP holds of a setup code with network WEB_ONLY: why the newest
   // CollectAddress was refused (DATABASE_LIMIT, ACCESS_OTHER_ACCOUNT,
   // ACCOUNT_DELETED, REVOKED, or ACCOUNT_SERVICE_UNAVAILABLE when the
-  // account service did not answer), with its message. Absent before the
-  // first refusal and once a collect succeeded.
+  // account service did not answer), with its message, and for
+  // DATABASE_LIMIT its database_in_use, which the engine's CollectAddress
+  // refusal never carries. Absent before the first refusal and once a
+  // collect succeeded.
   Refusal collect_refusal = 7;
 }
 
@@ -610,9 +612,12 @@ message Refusal {
   // TRUST_ROOT_MISMATCH: the top of the chain the server presents, read with
   // the TLS handshake alone, before any password is sent.
   TrustRoot trust_root = 4;
-  // DATABASE_LIMIT only: the database the signed-in account already uses
-  // through the relay, as host and, when there is one, tenant (port and
-  // database absent). Sensitive: it names the person's database.
+  // DATABASE_LIMIT only, and only on a CheckSetup or RunSetup refusal and
+  // in HandoffStatusResponse.collect_refusal: the database the signed-in
+  // account already uses through the relay, as host and, when there is one,
+  // tenant (port and database absent). Never on a CollectAddress refusal:
+  // the engine and its agent never learn another database's address.
+  // Sensitive: it names the person's database.
   Target database_in_use = 5 [(sensitive) = true];
 }
 
@@ -674,6 +679,12 @@ message RenewRelayGrantRequest {
   // ECDSA P-256 over the basalt-connect-renew.1 context (CONTRACT.md,
   // Renewing a relay grant), 64 bytes r and s, base64url.
   string signature = 4;
+  // The database the grant is for, from the agent's credential: host,
+  // port, database and, when it has one, tenant. Its host and port must be
+  // the grant's, and the account service renews only when the active
+  // access of the grant's engine and agent is on this database. Sensitive:
+  // it names the person's database.
+  Target target = 5 [(sensitive) = true];
 }
 
 message RenewRelayGrantResponse {

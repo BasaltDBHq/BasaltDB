@@ -83,7 +83,7 @@ WebSocket close codes with the name as the close reason, sent by the relay. They
 
 | Code | Name | When | What the engine tells the person |
 |---|---|---|---|
-| 4100 | `GRANT_EXPIRED` | The grant ran out or was revoked, and renewal failed | Why renewal failed: revoked, the plan, the account deleted, or the connect service unreachable |
+| 4100 | `GRANT_EXPIRED` | The grant ran out or was revoked, and renewal failed | Why the grant could not be renewed, or the next one collected: revoked, another account's access, the plan, the account deleted, a grant the connect service does not accept (`GRANT_INVALID`, `GRANT_TOO_OLD`), or the connect service unreachable |
 | 4101 | `GRANT_INVALID` | A bad signature, another engine, a wrong host or port, a bad key header, a missing or invalid `agent` claim, `openConnections` below 2 | An internal error; set up again |
 | 4102 | `CONNECTION_LIMIT` | Open connections at the grant's limit | Nothing: the pool is sized to the limit, so this means a bug |
 | 4103 | `BYTE_LIMIT` | The daily byte cap is reached | The cap and when it resets |
@@ -99,9 +99,9 @@ A connection that reaches its lifetime or idle timeout is closed with 1000.
 ### Failures
 
 - **The relay is down or redeploying.** Reads and writes stop; a transaction in progress fails and is not applied. The engine retries with backoff (1 to 60 seconds), `status` shows the relay as unreachable (`relay.state` `UNREACHABLE` and the problem `DATABASE_UNREACHABLE`, whose message says the relay does not answer) and the engine does not fall back to a direct connection, which cannot work on this network.
-- **The grant cannot be renewed.** `relay.state` is `UNREACHABLE` and the problem says why, with its next steps ([Next steps](next-steps.md#next-steps)):
-  - `RELAY_GRANT_REVOKED`: the relay was turned off for the database in the account, the account was deleted, or the grant ran out more than 7 days ago. The agent runs `basalt init` for a new link, and the person approves it again.
-  - `RELAY_PLAN_LIMIT`: the account's plan allows fewer databases. The person changes the plan, or removes another database.
+- **The grant cannot be renewed, or, planned, a `WEB_ONLY` setup's collect is refused** ([Accounts on the connect service](connect-accounts.md#accounts-on-the-connect-service)). `relay.state` is `UNREACHABLE` and the problem says why, with its next steps ([Next steps](next-steps.md#next-steps)):
+  - `RELAY_GRANT_REVOKED`: the relay was turned off for the database in the account (or the access moved to another database, or BasaltDB was removed from it), the account was deleted, the grant ran out more than 7 days ago, or the connect service does not accept the grant (`GRANT_INVALID`); at collect, the access was revoked after the approval or is active under another account (`REVOKED`, `ACCOUNT_DELETED`, `ACCESS_OTHER_ACCOUNT`). The agent runs `basalt init` for a new link, and the person approves it again.
+  - `RELAY_PLAN_LIMIT`: the account's plan allows fewer databases, at renewal (`PLAN`) or at collect (`DATABASE_LIMIT`, after which the engine keeps polling). The person changes the plan, or removes another database.
   - `DATABASE_UNREACHABLE`, whose message says the connect service could not renew the grant, when the grant ran out while the service did not answer. The engine keeps trying.
 
   After a refusal the engine stops renewing until a new grant is collected or the engine restarts.

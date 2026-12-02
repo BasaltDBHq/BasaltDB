@@ -2144,8 +2144,10 @@ type HandoffStatusResponse struct {
 	// SET_UP holds of a setup code with network WEB_ONLY: why the newest
 	// CollectAddress was refused (DATABASE_LIMIT, ACCESS_OTHER_ACCOUNT,
 	// ACCOUNT_DELETED, REVOKED, or ACCOUNT_SERVICE_UNAVAILABLE when the
-	// account service did not answer), with its message. Absent before the
-	// first refusal and once a collect succeeded.
+	// account service did not answer), with its message, and for
+	// DATABASE_LIMIT its database_in_use, which the engine's CollectAddress
+	// refusal never carries. Absent before the first refusal and once a
+	// collect succeeded.
 	CollectRefusal *Refusal `protobuf:"bytes,7,opt,name=collect_refusal,json=collectRefusal,proto3" json:"collect_refusal,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
@@ -2917,9 +2919,12 @@ type Refusal struct {
 	// TRUST_ROOT_MISMATCH: the top of the chain the server presents, read with
 	// the TLS handshake alone, before any password is sent.
 	TrustRoot *TrustRoot `protobuf:"bytes,4,opt,name=trust_root,json=trustRoot,proto3" json:"trust_root,omitempty"`
-	// DATABASE_LIMIT only: the database the signed-in account already uses
-	// through the relay, as host and, when there is one, tenant (port and
-	// database absent). Sensitive: it names the person's database.
+	// DATABASE_LIMIT only, and only on a CheckSetup or RunSetup refusal and
+	// in HandoffStatusResponse.collect_refusal: the database the signed-in
+	// account already uses through the relay, as host and, when there is one,
+	// tenant (port and database absent). Never on a CollectAddress refusal:
+	// the engine and its agent never learn another database's address.
+	// Sensitive: it names the person's database.
 	DatabaseInUse *Target `protobuf:"bytes,5,opt,name=database_in_use,json=databaseInUse,proto3" json:"database_in_use,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3304,7 +3309,13 @@ type RenewRelayGrantRequest struct {
 	Time string `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
 	// ECDSA P-256 over the basalt-connect-renew.1 context (CONTRACT.md,
 	// Renewing a relay grant), 64 bytes r and s, base64url.
-	Signature     string `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
+	Signature string `protobuf:"bytes,4,opt,name=signature,proto3" json:"signature,omitempty"`
+	// The database the grant is for, from the agent's credential: host,
+	// port, database and, when it has one, tenant. Its host and port must be
+	// the grant's, and the account service renews only when the active
+	// access of the grant's engine and agent is on this database. Sensitive:
+	// it names the person's database.
+	Target        *Target `protobuf:"bytes,5,opt,name=target,proto3" json:"target,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3365,6 +3376,13 @@ func (x *RenewRelayGrantRequest) GetSignature() string {
 		return x.Signature
 	}
 	return ""
+}
+
+func (x *RenewRelayGrantRequest) GetTarget() *Target {
+	if x != nil {
+		return x.Target
+	}
+	return nil
 }
 
 type RenewRelayGrantResponse struct {
@@ -3696,13 +3714,14 @@ const file_basalt_connect_v1_connect_proto_rawDesc = "" +
 	"\rcode_verifier\x18\x02 \x01(\tB\x04\x88\xaa\x19\x01R\fcodeVerifier\"O\n" +
 	"\x16ExchangeSignInResponse\x12\x1f\n" +
 	"\bid_token\x18\x01 \x01(\tB\x04\x88\xaa\x19\x01R\aidToken\x12\x14\n" +
-	"\x05email\x18\x02 \x01(\tR\x05email\"\x9d\x01\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\"\xd6\x01\n" +
 	"\x16RenewRelayGrantRequest\x12%\n" +
 	"\vrelay_grant\x18\x01 \x01(\tB\x04\x88\xaa\x19\x01R\n" +
 	"relayGrant\x12*\n" +
 	"\x11engine_public_key\x18\x02 \x01(\tR\x0fenginePublicKey\x12\x12\n" +
 	"\x04time\x18\x03 \x01(\tR\x04time\x12\x1c\n" +
-	"\tsignature\x18\x04 \x01(\tR\tsignature\"@\n" +
+	"\tsignature\x18\x04 \x01(\tR\tsignature\x127\n" +
+	"\x06target\x18\x05 \x01(\v2\x19.basalt.connect.v1.TargetB\x04\x88\xaa\x19\x01R\x06target\"@\n" +
 	"\x17RenewRelayGrantResponse\x12%\n" +
 	"\vrelay_grant\x18\x01 \x01(\tB\x04\x88\xaa\x19\x01R\n" +
 	"relayGrant2\xfb\t\n" +
@@ -3807,38 +3826,39 @@ var file_basalt_connect_v1_connect_proto_depIdxs = []int32{
 	36, // 20: basalt.connect.v1.HandoffStatusResponse.collect_refusal:type_name -> basalt.connect.v1.Refusal
 	37, // 21: basalt.connect.v1.Refusal.trust_root:type_name -> basalt.connect.v1.TrustRoot
 	3,  // 22: basalt.connect.v1.Refusal.database_in_use:type_name -> basalt.connect.v1.Target
-	44, // 23: basalt.connect.v1.sensitive:extendee -> google.protobuf.FieldOptions
-	0,  // 24: basalt.connect.v1.SetupService.DescribeSetup:input_type -> basalt.connect.v1.DescribeSetupRequest
-	5,  // 25: basalt.connect.v1.SetupService.CheckSetup:input_type -> basalt.connect.v1.CheckSetupRequest
-	16, // 26: basalt.connect.v1.SetupService.RunSetup:input_type -> basalt.connect.v1.RunSetupRequest
-	20, // 27: basalt.connect.v1.SetupService.CollectAddress:input_type -> basalt.connect.v1.CollectAddressRequest
-	22, // 28: basalt.connect.v1.SetupService.ReportReach:input_type -> basalt.connect.v1.ReportReachRequest
-	24, // 29: basalt.connect.v1.SetupService.HandoffStatus:input_type -> basalt.connect.v1.HandoffStatusRequest
-	28, // 30: basalt.connect.v1.SetupService.OfferAddress:input_type -> basalt.connect.v1.OfferAddressRequest
-	30, // 31: basalt.connect.v1.SetupService.CheckRemove:input_type -> basalt.connect.v1.CheckRemoveRequest
-	32, // 32: basalt.connect.v1.SetupService.RunRemove:input_type -> basalt.connect.v1.RunRemoveRequest
-	34, // 33: basalt.connect.v1.SetupService.ReportRemoved:input_type -> basalt.connect.v1.ReportRemovedRequest
-	38, // 34: basalt.connect.v1.SetupService.RevokePasskey:input_type -> basalt.connect.v1.RevokePasskeyRequest
-	40, // 35: basalt.connect.v1.SetupService.ExchangeSignIn:input_type -> basalt.connect.v1.ExchangeSignInRequest
-	42, // 36: basalt.connect.v1.SetupService.RenewRelayGrant:input_type -> basalt.connect.v1.RenewRelayGrantRequest
-	1,  // 37: basalt.connect.v1.SetupService.DescribeSetup:output_type -> basalt.connect.v1.DescribeSetupResponse
-	6,  // 38: basalt.connect.v1.SetupService.CheckSetup:output_type -> basalt.connect.v1.CheckSetupResponse
-	18, // 39: basalt.connect.v1.SetupService.RunSetup:output_type -> basalt.connect.v1.RunSetupResponse
-	21, // 40: basalt.connect.v1.SetupService.CollectAddress:output_type -> basalt.connect.v1.CollectAddressResponse
-	23, // 41: basalt.connect.v1.SetupService.ReportReach:output_type -> basalt.connect.v1.ReportReachResponse
-	25, // 42: basalt.connect.v1.SetupService.HandoffStatus:output_type -> basalt.connect.v1.HandoffStatusResponse
-	29, // 43: basalt.connect.v1.SetupService.OfferAddress:output_type -> basalt.connect.v1.OfferAddressResponse
-	31, // 44: basalt.connect.v1.SetupService.CheckRemove:output_type -> basalt.connect.v1.CheckRemoveResponse
-	33, // 45: basalt.connect.v1.SetupService.RunRemove:output_type -> basalt.connect.v1.RunRemoveResponse
-	35, // 46: basalt.connect.v1.SetupService.ReportRemoved:output_type -> basalt.connect.v1.ReportRemovedResponse
-	39, // 47: basalt.connect.v1.SetupService.RevokePasskey:output_type -> basalt.connect.v1.RevokePasskeyResponse
-	41, // 48: basalt.connect.v1.SetupService.ExchangeSignIn:output_type -> basalt.connect.v1.ExchangeSignInResponse
-	43, // 49: basalt.connect.v1.SetupService.RenewRelayGrant:output_type -> basalt.connect.v1.RenewRelayGrantResponse
-	37, // [37:50] is the sub-list for method output_type
-	24, // [24:37] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	23, // [23:24] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	3,  // 23: basalt.connect.v1.RenewRelayGrantRequest.target:type_name -> basalt.connect.v1.Target
+	44, // 24: basalt.connect.v1.sensitive:extendee -> google.protobuf.FieldOptions
+	0,  // 25: basalt.connect.v1.SetupService.DescribeSetup:input_type -> basalt.connect.v1.DescribeSetupRequest
+	5,  // 26: basalt.connect.v1.SetupService.CheckSetup:input_type -> basalt.connect.v1.CheckSetupRequest
+	16, // 27: basalt.connect.v1.SetupService.RunSetup:input_type -> basalt.connect.v1.RunSetupRequest
+	20, // 28: basalt.connect.v1.SetupService.CollectAddress:input_type -> basalt.connect.v1.CollectAddressRequest
+	22, // 29: basalt.connect.v1.SetupService.ReportReach:input_type -> basalt.connect.v1.ReportReachRequest
+	24, // 30: basalt.connect.v1.SetupService.HandoffStatus:input_type -> basalt.connect.v1.HandoffStatusRequest
+	28, // 31: basalt.connect.v1.SetupService.OfferAddress:input_type -> basalt.connect.v1.OfferAddressRequest
+	30, // 32: basalt.connect.v1.SetupService.CheckRemove:input_type -> basalt.connect.v1.CheckRemoveRequest
+	32, // 33: basalt.connect.v1.SetupService.RunRemove:input_type -> basalt.connect.v1.RunRemoveRequest
+	34, // 34: basalt.connect.v1.SetupService.ReportRemoved:input_type -> basalt.connect.v1.ReportRemovedRequest
+	38, // 35: basalt.connect.v1.SetupService.RevokePasskey:input_type -> basalt.connect.v1.RevokePasskeyRequest
+	40, // 36: basalt.connect.v1.SetupService.ExchangeSignIn:input_type -> basalt.connect.v1.ExchangeSignInRequest
+	42, // 37: basalt.connect.v1.SetupService.RenewRelayGrant:input_type -> basalt.connect.v1.RenewRelayGrantRequest
+	1,  // 38: basalt.connect.v1.SetupService.DescribeSetup:output_type -> basalt.connect.v1.DescribeSetupResponse
+	6,  // 39: basalt.connect.v1.SetupService.CheckSetup:output_type -> basalt.connect.v1.CheckSetupResponse
+	18, // 40: basalt.connect.v1.SetupService.RunSetup:output_type -> basalt.connect.v1.RunSetupResponse
+	21, // 41: basalt.connect.v1.SetupService.CollectAddress:output_type -> basalt.connect.v1.CollectAddressResponse
+	23, // 42: basalt.connect.v1.SetupService.ReportReach:output_type -> basalt.connect.v1.ReportReachResponse
+	25, // 43: basalt.connect.v1.SetupService.HandoffStatus:output_type -> basalt.connect.v1.HandoffStatusResponse
+	29, // 44: basalt.connect.v1.SetupService.OfferAddress:output_type -> basalt.connect.v1.OfferAddressResponse
+	31, // 45: basalt.connect.v1.SetupService.CheckRemove:output_type -> basalt.connect.v1.CheckRemoveResponse
+	33, // 46: basalt.connect.v1.SetupService.RunRemove:output_type -> basalt.connect.v1.RunRemoveResponse
+	35, // 47: basalt.connect.v1.SetupService.ReportRemoved:output_type -> basalt.connect.v1.ReportRemovedResponse
+	39, // 48: basalt.connect.v1.SetupService.RevokePasskey:output_type -> basalt.connect.v1.RevokePasskeyResponse
+	41, // 49: basalt.connect.v1.SetupService.ExchangeSignIn:output_type -> basalt.connect.v1.ExchangeSignInResponse
+	43, // 50: basalt.connect.v1.SetupService.RenewRelayGrant:output_type -> basalt.connect.v1.RenewRelayGrantResponse
+	38, // [38:51] is the sub-list for method output_type
+	25, // [25:38] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	24, // [24:25] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_basalt_connect_v1_connect_proto_init() }

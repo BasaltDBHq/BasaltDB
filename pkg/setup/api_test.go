@@ -164,6 +164,10 @@ func main() {
 	fmt.Println(setup.Tenant("h", "u"), setup.Target{}.Canonical(), setup.ConnectCollectContext, setup.ConnectReachContext, setup.ConnectAudience)
 	fmt.Println(setup.VerifyConnectCollect(nil, nil, "", "", ""), setup.VerifyConnectReach(nil, nil, "", "", "", setup.Target{}, "", ""), setup.ConnectCollectBody("", "", ""), setup.ConnectReachBody("", "", "", setup.Target{}, "", ""))
 	fmt.Println(setup.ConnectRemovedContext, setup.ConnectRemovedBody("", "", "", "", ""), setup.VerifyConnectRemoved(nil, nil, "", "", "", "", ""))
+	// What the connect service needs to sign and renew a relay grant.
+	grant, err := setup.ParseRelayGrant("")
+	fmt.Println(desc.Network == setup.NetworkWebOnly, setup.EngineID(nil), setup.RelayHosts(), grant.Limits.OpenConnections, setup.RelayGrantInvalid(err))
+	fmt.Println(setup.RelayGrantType, setup.RelayGrantAlgorithm, setup.RelayProtocolPostgres, setup.RelayMinOpenConnections)
 	var conn *pgx.Conn
 	if conn == nil {
 		return

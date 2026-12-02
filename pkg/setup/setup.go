@@ -147,6 +147,9 @@ type Description struct {
 	// an UPGRADE code's line names the guard version the code was made
 	// against. Check's Summary is the one to show before running.
 	Summary []string
+	// Network is NetworkWebOnly for a code made on a web-only network (its
+	// agent reaches the database through the database relay), else "".
+	Network string
 }
 
 // store is the database side this package hands the setup service: pkg/setup
@@ -187,6 +190,7 @@ func description(d setuprun.ContractDescription) Description {
 		Target: (*Target)(d.Target), GuardFrom: d.GuardFrom, GuardTo: d.GuardTo, Write: d.Write, Read: d.Read, AllTablesSchemas: d.AllTablesSchemas,
 		KeepsGrants: d.KeepsGrants, StatementTimeoutMs: d.StatementTimeoutMs, ExpiresAt: d.ExpiresAt, Fingerprint: d.Fingerprint,
 		EngineFingerprint: d.EngineFingerprint, EngineKey: d.EngineKey, TrustPin: d.TrustPin, Summary: d.Summary,
+		Network: d.Network,
 	}
 }
 

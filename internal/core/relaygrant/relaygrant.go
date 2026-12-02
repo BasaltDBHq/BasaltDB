@@ -91,6 +91,9 @@ type Grant struct {
 	EngineID string
 	// GrantID is the jti claim.
 	GrantID string
+	// AccountID is the accountId claim (opaque): the account the access
+	// counts against.
+	AccountID string
 	// Agent is the agent claim: the agent whose database access the grant is
 	// for (the relay counts open connections per engine and agent).
 	Agent     string
@@ -158,7 +161,7 @@ func (c claims) grant() (Grant, error) {
 		return Grant{}, errors.New("jti is not a UUID")
 	}
 	return Grant{
-		RelayHost: c.Aud, EngineID: c.Sub, GrantID: c.Jti, Agent: c.Agent, Protocol: c.Protocol, Host: c.Host, Port: c.Port,
+		RelayHost: c.Aud, EngineID: c.Sub, GrantID: c.Jti, AccountID: c.AccountID, Agent: c.Agent, Protocol: c.Protocol, Host: c.Host, Port: c.Port,
 		IssuedAt: time.Unix(*c.Iat, 0).UTC(), ExpiresAt: time.Unix(*c.Exp, 0).UTC(), Limits: *c.Limits,
 	}, nil
 }

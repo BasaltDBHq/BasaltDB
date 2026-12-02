@@ -26,6 +26,8 @@ func TestParseReadsTheContractsClaims(t *testing.T) {
 	require.Equal(t, "db-relay-us.basaltvault.app", g.RelayHost)
 	require.Equal(t, engineID, g.EngineID)
 	require.Equal(t, c.Jti, g.GrantID)
+	require.Equal(t, c.AccountID, g.AccountID)
+	require.Equal(t, c.Agent, g.Agent)
 	require.Equal(t, relaygrant.ProtocolPostgres, g.Protocol)
 	require.Equal(t, host, g.Host)
 	require.Equal(t, 5432, g.Port)

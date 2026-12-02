@@ -295,7 +295,7 @@ func TestGrantRefusalsAreProblems(t *testing.T) {
 	}{
 		{ErrGrantRevoked, ProblemRelayGrantRevoked, "turned off"},
 		{ErrAccountDeleted, ProblemRelayGrantRevoked, "account was deleted"},
-		{ErrGrantPlan, ProblemRelayPlanLimit, "plan"},
+		{ErrGrantPlan, ProblemRelayPlanLimit, "alpha limits"},
 		{ErrGrantTooOld, ProblemRelayGrantRevoked, "more than 7 days"},
 		{ErrGrantInvalid, ProblemRelayGrantRevoked, "no longer accepts its grant"},
 	} {

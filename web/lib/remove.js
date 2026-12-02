@@ -64,6 +64,7 @@ export function removalItems(check) {
     items.push({ kind: "gone", text: "No bot has access to this database." });
   }
   if (check.sampleSchema) items.push({ kind: "gone", text: "The sample schema basalt_demo and its rows." });
+  if (check.relayAccess) items.push({ kind: "gone", text: REMOVAL_TEXT.relay.item });
   items.push({ kind: "stays", text: check.sampleSchema ? "Your own tables and their rows stay." : "Your tables and their rows stay." });
   return items;
 }
@@ -83,7 +84,27 @@ export const REMOVAL_TEXT = {
     DELETE_FAILED: "The bot's computer: some of BasaltDB's files could not be deleted. Ask your bot to call status.",
   },
   agent: "The bot's connection: your bot drops it the next time you talk to it.",
+  // The database relay (CONTRACT.md, Accounts on the connect service, The
+  // database relay on removal): only when a BasaltVault account used this
+  // database through it. A removal never asks for a sign-in.
+  relay: {
+    item: "This database's access through the BasaltVault database relay",
+    ended: "✓ Database relay access ended",
+    freed: "This database no longer counts toward your BasaltVault account's limit.",
+    notEnded: "We could not end the database relay access right now. It ends by itself within a day, or you can revoke it in the console. The agents' logins are already gone, so nothing can use it.",
+  },
 };
+
+// relayDone is what the done screen says of the database relay: { step,
+// note, warn }, or null when no account used this database through it.
+// relayResult is ENDED or NOT_ENDED.
+export function relayDone(done) {
+  if (!done?.relayAccess) return null;
+  const r = String(done.relayResult ?? "").replace(/^RELAY_RESULT_/, "");
+  if (r === "ENDED") return { step: REMOVAL_TEXT.relay.ended, note: REMOVAL_TEXT.relay.freed, warn: false };
+  if (r === "NOT_ENDED") return { step: "", note: REMOVAL_TEXT.relay.notEnded, warn: true };
+  return null;
+}
 
 // computerLine is the checklist's line for the bot's computer: "removing",
 // "removed", "noAnswer", "noLink", or a KEPT reason.
@@ -179,6 +200,7 @@ export class RemoveFlow {
       sql: typeof out.sql === "string" ? out.sql : "",
       nothingToRemove: out.nothingToRemove === true,
       sampleSchema: out.sampleSchema === true,
+      relayAccess: out.relayAccess === true,
     };
     this.step = "review";
     return this.check;
@@ -240,6 +262,8 @@ export class RemoveFlow {
       lines: strings(out.lines),
       warnings: strings(out.warnings),
       ticket: typeof out.ticket === "string" ? out.ticket : "",
+      relayAccess: out.relayAccess === true,
+      relayResult: typeof out.relayResult === "string" ? out.relayResult : "",
     };
     this.step = "done";
     return this.done;
@@ -399,7 +423,11 @@ export function startRemove(env) {
       return;
     }
     done();
-    const steps = (computer) => fill($("r-steps"), removalSteps(result.database, computer).map((l) => el("li", "", l)));
+    const relay = relayDone(result);
+    const steps = (computer) => fill($("r-steps"), [...removalSteps(result.database, computer), ...(relay?.step ? [relay.step] : [])].map((l) => el("li", "", l)));
+    $("r-relay").textContent = relay?.note ?? "";
+    $("r-relay").className = relay?.warn ? "strip warn" : "muted";
+    $("r-relay").hidden = !relay;
     $("r-done-bots").textContent = result.bots.length > 0 ? `Bots that lost their access: ${result.bots.join(", ")}.` : "";
     fill($("r-done-warnings"), result.warnings.map((w) => el("li", "", w)));
     $("r-done-warnings").hidden = result.warnings.length === 0;

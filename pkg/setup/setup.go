@@ -143,6 +143,10 @@ type Description struct {
 	// bot's engine has pinned for the target's host, "" when the code
 	// carries none: a hint for the connect page's trust step, never trust.
 	TrustPin string
+	// Network is "WEB_ONLY" for a connect-only code made on a web-only
+	// network, whose engine connects through the database relay and whose
+	// setup needs a sign-in; "" otherwise.
+	Network string
 	// Summary is the summary's fixed lines, without the database's state:
 	// an UPGRADE code's line names the guard version the code was made
 	// against. Check's Summary is the one to show before running.
@@ -160,6 +164,17 @@ var providers = setupcode.Providers{supabase.Provider{}}
 
 // contract is the setup service's contract use case on store.
 var contract = setuprun.NewContract(store, providers)
+
+// Canonical is a setup fingerprint in its canonical form: 20 lowercase hex
+// digits, no spaces, as the OpenID Connect nonce of a web-only code's
+// sign-in carries it. It takes the spaced or the canonical form, and is ""
+// for anything else.
+func Canonical(fingerprint string) string { return setupcode.CanonicalFingerprint(fingerprint) }
+
+// Display is a setup fingerprint in the form people compare: five groups
+// of four lowercase hex digits. It takes the spaced or the canonical form,
+// and is "" for anything else.
+func Display(fingerprint string) string { return setupcode.DisplayFingerprint(fingerprint) }
 
 // Describe decodes the code and applies the checks that need no database,
 // in the contract's order: the codec
@@ -186,7 +201,7 @@ func description(d setuprun.ContractDescription) Description {
 		SetupID: d.SetupID, Kind: Kind(d.Kind), Agent: d.Agent, AgentWord: d.AgentWord, AgentRole: d.AgentRole, Prefix: d.Prefix,
 		Target: (*Target)(d.Target), GuardFrom: d.GuardFrom, GuardTo: d.GuardTo, Write: d.Write, Read: d.Read, AllTablesSchemas: d.AllTablesSchemas,
 		KeepsGrants: d.KeepsGrants, StatementTimeoutMs: d.StatementTimeoutMs, ExpiresAt: d.ExpiresAt, Fingerprint: d.Fingerprint,
-		EngineFingerprint: d.EngineFingerprint, EngineKey: d.EngineKey, TrustPin: d.TrustPin, Summary: d.Summary,
+		EngineFingerprint: d.EngineFingerprint, EngineKey: d.EngineKey, TrustPin: d.TrustPin, Network: d.Network, Summary: d.Summary,
 	}
 }
 

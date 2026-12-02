@@ -436,10 +436,37 @@ func (p Payload) Fingerprint() string {
 		panic("setupcode: payload JSON: " + err.Error())
 	}
 	sum := sha256.Sum256(append([]byte(fingerprintLabel), js...))
-	h := hex.EncodeToString(sum[:fingerprintBytes])
-	groups := make([]string, 0, len(h)/fingerprintGroup)
-	for i := 0; i < len(h); i += fingerprintGroup {
-		groups = append(groups, h[i:i+fingerprintGroup])
+	return DisplayFingerprint(hex.EncodeToString(sum[:fingerprintBytes]))
+}
+
+// CanonicalFingerprint is a setup fingerprint in its canonical form: 20
+// lowercase hex digits, no spaces, as the OpenID Connect nonce of a
+// web-only code's sign-in carries it. It takes the spaced or the canonical
+// form, and is "" for anything else.
+func CanonicalFingerprint(fp string) string {
+	c := strings.ReplaceAll(fp, " ", "")
+	if len(c) != 2*fingerprintBytes {
+		return ""
+	}
+	for _, r := range c {
+		if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+			return ""
+		}
+	}
+	return c
+}
+
+// DisplayFingerprint is a setup fingerprint in the form people compare:
+// five groups of four lowercase hex digits. It takes the spaced or the
+// canonical form, and is "" for anything else.
+func DisplayFingerprint(fp string) string {
+	c := CanonicalFingerprint(fp)
+	if c == "" {
+		return ""
+	}
+	groups := make([]string, 0, len(c)/fingerprintGroup)
+	for i := 0; i < len(c); i += fingerprintGroup {
+		groups = append(groups, c[i:i+fingerprintGroup])
 	}
 	return strings.Join(groups, " ")
 }

@@ -46,6 +46,8 @@ func useSetup() {
 	_ = setup.VerifyConnectRenew(nil, nil, "", "")
 	d, _ := setup.Describe(setup.Request{})
 	_ = d.AcceptsTrustRoot()
+	_ = setup.Canonical("")
+	_ = setup.Display("")
 	_ = setup.ConnDatabase(nil)
 	_, _ = setup.Check(ctx, nil, setup.Request{})
 	_, _ = setup.Run(ctx, nil, setup.Request{}, setup.RunInput{})

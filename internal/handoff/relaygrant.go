@@ -82,7 +82,7 @@ const (
 	// the account was deleted, or the grant ran out more than 7 days ago;
 	// the person approves again on a new link.
 	ProblemRelayGrantRevoked = "RELAY_GRANT_REVOKED"
-	// ProblemRelayPlanLimit: the account's plan allows fewer databases.
+	// ProblemRelayPlanLimit: the account's alpha limits allow fewer databases.
 	ProblemRelayPlanLimit = "RELAY_PLAN_LIMIT"
 	// ProblemRelayByteLimit: the account's daily byte cap is reached.
 	ProblemRelayByteLimit = "RELAY_BYTE_LIMIT"
@@ -595,10 +595,10 @@ func revokedReason(why error) string {
 }
 
 func relayPlanSteps(b *guidance.Steps) string {
-	b.AskPerson("Tell the person their BasaltVault plan allows fewer databases through the database relay than they use.")
-	b.EndTurn("End your turn: the person changes their plan or removes another database first.")
-	return "Your BasaltVault plan allows fewer databases through the database relay than you use, so the agent's connection stops. " +
-		"Change the plan, or remove another database from the relay in your account, then tell the agent."
+	b.AskPerson("Tell the person their BasaltVault account's alpha limits allow fewer databases through the database relay than they use.")
+	b.EndTurn("End your turn: the person revokes another database in their account first.")
+	return "Your BasaltVault account's alpha limits allow fewer databases through the database relay than you use, so the agent's connection stops. " +
+		"Revoke another database in your account's console, then tell the agent."
 }
 
 func relayByteSteps(b *guidance.Steps, daily int64, reset time.Time) string {

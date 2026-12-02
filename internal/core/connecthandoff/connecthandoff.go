@@ -126,7 +126,7 @@ var (
 	ErrRelayRevoked = errors.New("the database relay was turned off for this database in the BasaltVault account")
 	// ErrRelayPlan is PLAN: at renewal, the account's limits no longer
 	// allow this database.
-	ErrRelayPlan = errors.New("the BasaltVault plan allows fewer databases through the database relay")
+	ErrRelayPlan = errors.New("the BasaltVault account's alpha limits allow fewer databases through the database relay")
 	// ErrRelayDatabaseLimit is DATABASE_LIMIT: at collect, the account
 	// already uses the relay for as many databases as its limits allow.
 	ErrRelayDatabaseLimit = errors.New("the BasaltVault account already uses the database relay for as many databases as its limits allow")

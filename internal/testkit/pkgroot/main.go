@@ -55,6 +55,7 @@ func useSetup() {
 	_ = e.Error()
 	_ = (&setup.Error{}).Unwrap()
 	useSetupConnect(ctx)
+	useSetupRelay()
 }
 
 // useSetupConnect calls the connect side of pkg/setup: the address policy,
@@ -72,6 +73,13 @@ func useSetupConnect(ctx context.Context) {
 	_ = setup.VerifyConnectReach(nil, nil, "", "", "", t, "", "")
 	_ = setup.CheckCode(nil, nil)
 	_ = setup.Tenant("", "")
+}
+
+// useSetupRelay calls what the connect service needs to sign a database
+// relay grant.
+func useSetupRelay() {
+	_ = setup.EngineID(nil)
+	_ = setup.RelayHosts()
 }
 
 func useTrustpin() {

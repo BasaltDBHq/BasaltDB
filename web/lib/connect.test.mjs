@@ -38,7 +38,7 @@ import {
   openLinkMessage,
 } from "./connect.js";
 import { REMOVAL_TEXT, RemoveFlow, WAIT_MS, computerLine, relayDone, removalCode, removalItems, removeButtonText } from "./remove.js";
-import { ACCOUNT_TEXT, GOOGLE_AUTHORIZE, SIGNIN_KEY, beginSignIn, codeNetwork, completeSignIn } from "./signin.js";
+import { ACCOUNT_TEXT, GOOGLE_AUTHORIZE, SIGNIN_KEY, beginSignIn, canonicalFingerprint, completeSignIn, displayFingerprint, summaryNetwork } from "./signin.js";
 
 // A string box checks by itself: fire its input and let the page's timer
 // (0 ms in these tests) and the answer run.
@@ -2162,11 +2162,14 @@ test("the passkey list's Remove and Create passkey buttons show their working la
 // ---- Sign-in for a web-only code (CONTRACT.md, Accounts on the connect
 // service, Sign-in on the connect page) ----
 
-// webOnlyCode is a connect-only code whose payload says network WEB_ONLY,
-// deflated as basalt init writes it.
-const webOnlyCode = (payload = {}) =>
-  `basalt-setup.1.${b64urlEncode(deflateRawSync(Buffer.from(JSON.stringify({ format: 1, setupId: "0199c0de-0000-7000-8000-000000000001", kind: "INSTALL", network: "WEB_ONLY", ...payload }))))}.AbCdEf`;
-const WEB_CODE = webOnlyCode();
+// WEB_CODE is a connect-only code whose payload says network WEB_ONLY,
+// deflated as basalt init writes it. The page never reads its payload: the
+// summary's network decides.
+const WEB_CODE = `basalt-setup.1.${b64urlEncode(deflateRawSync(Buffer.from(JSON.stringify({ format: 1, setupId: "0199c0de-0000-7000-8000-000000000001", kind: "INSTALL", network: "WEB_ONLY" }))))}.AbCdEf`;
+// webOnly is DescribeSetup's summary of a web-only code.
+const webOnly = () => ({ ...connectOnly(), network: "WEB_ONLY" });
+// The setup fingerprint of summary(), in canonical form.
+const NONCE = "3f9a21c07d44e1b290ac";
 const TOKEN = "eyJhbGciOiJSUzI1NiJ9.google-id-token-Q7.sig";
 const EMAIL = "you@gmail.com";
 const CLIENT_ID = "client-1.apps.googleusercontent.com";
@@ -2175,7 +2178,7 @@ const IN_USE = { host: "db.wplmxqhtrzcy.supabase.co" };
 
 function webOnlyService(over = {}) {
   return service({
-    DescribeSetup: () => ({ body: { summary: connectOnly(), challenge: challenge() } }),
+    DescribeSetup: () => ({ body: { summary: webOnly(), challenge: challenge() } }),
     ExchangeSignIn: () => ({ body: { idToken: TOKEN, email: EMAIL } }),
     CheckSetup: () => ({ body: connectOnlyCheck({ account: ACCOUNT }) }),
     RunSetup: () => ({ body: { passkeys: [{ credentialId: CRED_ID, label: "", checkCode: BASE_POINT_CODE }], ticket: SETUP_TICKET } }),
@@ -2204,10 +2207,19 @@ async function leave(svc, guard) {
   return { nodes, e, out, url: new URL(e.went[0]), kept: JSON.parse(guard.kept.get(SIGNIN_KEY)) };
 }
 
-// comeBack loads the page again as Google's return.
+// comeBack loads the page again as Google's return. Its location is live,
+// as a browser's: history.replaceState changes what it reads.
 async function comeBack(svc, search) {
   const nodes = fakeDocument();
-  const e = webEnv(svc.fetchFn, { location: { origin: PORTAL, hash: "", pathname: "/connect/", search } });
+  const location = { origin: PORTAL, hash: "", pathname: "/connect/", search };
+  const replaced = [];
+  const history = {
+    replaceState: (state, title, url) => {
+      replaced.push(url);
+      location.search = "";
+    },
+  };
+  const e = webEnv(svc.fetchFn, { location, history, replaced });
   const out = start(e);
   await out.ready;
   return { nodes, e, out, flow: out.flow };
@@ -2236,11 +2248,52 @@ async function toApprove(nodes) {
 
 const accountRefusal = (status, code, reason, extra = {}) => ({ status, body: JSON.stringify({ code, message: "m", details: [{ type: "basalt.connect.v1.Refusal", debug: { reason, message: "The service's own words, other@example.com", ...extra } }] }) });
 
-test("codeNetwork reads WEB_ONLY from the code's own payload, and nothing from one it cannot read", async () => {
-  assert.equal(await codeNetwork(WEB_CODE), "WEB_ONLY");
-  assert.equal(await codeNetwork(webOnlyCode({ network: undefined })), "");
-  assert.equal(await codeNetwork(CODE), "", "a payload that is not deflate");
-  assert.equal(await codeNetwork("basalt-setup.1.!!.AbCdEf"), "");
+test("summaryNetwork reads WEB_ONLY from the summary only", () => {
+  assert.equal(summaryNetwork(webOnly()), "WEB_ONLY");
+  assert.equal(summaryNetwork(connectOnly()), "");
+  assert.equal(summaryNetwork({ ...connectOnly(), network: "web_only" }), "");
+  assert.equal(summaryNetwork(null), "");
+});
+
+// The contract's test vector (contract/connect-accounts.md, Signing in);
+// pkg/setup's TestFingerprintForms checks the same one.
+test("TestFingerprintForms", () => {
+  const display = "734b aaea 804e 1065 4148";
+  const canonical = "734baaea804e10654148";
+  assert.equal(canonicalFingerprint(display), canonical);
+  assert.equal(canonicalFingerprint(canonical), canonical);
+  assert.equal(displayFingerprint(canonical), display);
+  assert.equal(displayFingerprint(display), display);
+  for (const bad of ["", "734B AAEA 804E 1065 4148", "734baaea804e1065414", "734baaea804e106541480", "734b-aaea-804e-1065-4148", "734baaea804e1065414g", null]) {
+    assert.equal(canonicalFingerprint(bad), "", String(bad));
+    assert.equal(displayFingerprint(bad), "", String(bad));
+  }
+});
+
+test("TestASignInNeedsAFingerprintItCanUseAsTheNonce", async () => {
+  const ops = [];
+  await assert.rejects(
+    beginSignIn({ setupCode: WEB_CODE, fingerprint: "not a fingerprint", clientId: CLIENT_ID, redirectUri: "https://portal.basaltvault.app/connect/" }, { storage: { setItem: (k, v) => ops.push([k, v]) }, navigate: () => assert.fail("went to Google") }),
+  );
+  assert.deepEqual(ops, [], "nothing stored");
+});
+
+test("TestTheReturnLeavesNoQueryInTheAddress", async () => {
+  for (const tail of ["&code=goog-code", "&error=access_denied", "x&code=goog-code"]) {
+    const guard = guardStorage();
+    const svc = webOnlyService();
+    const left = await leave(svc, guard);
+    const back = await comeBack(svc, `?state=${left.kept.state}${tail}`);
+    assert.deepEqual(back.e.replaced, ["/connect/"], `the address is the path alone after ${tail}`);
+    assert.equal(back.e.location.search, "");
+  }
+  // The query was read before it was cleared.
+  const guard = guardStorage();
+  const svc = webOnlyService();
+  const left = await leave(svc, guard);
+  const back = await comeBack(svc, `?state=${left.kept.state}&code=goog-code`);
+  assert.equal(shown(back.nodes), "s-bot");
+  assert.deepEqual(svc.calls.find((c) => c.method === "ExchangeSignIn").body, { code: "goog-code", codeVerifier: left.kept.codeVerifier });
 });
 
 test("TestOnlyAWebOnlyCodeShowsTheSignInScreen", async () => {
@@ -2256,9 +2309,9 @@ test("TestOnlyAWebOnlyCodeShowsTheSignInScreen", async () => {
   assert.deepEqual(svc.methods(), ["DescribeSetup"]);
   assert.deepEqual(guard.log, [], "nothing stored before the person presses Continue with Google");
 
-  // A connect-only code without the flag, and a code with a target, go
-  // straight to the code check.
-  for (const [summaryOf, code] of [[connectOnly(), CODE], [summary("INSTALL"), WEB_CODE]]) {
+  // A summary without the network (whatever the code's own payload says),
+  // and a code with a target, go straight to the code check.
+  for (const [summaryOf, code] of [[connectOnly(), CODE], [connectOnly(), WEB_CODE], [{ ...summary("INSTALL"), network: "WEB_ONLY" }, CODE]]) {
     const n = fakeDocument();
     const other = service({ DescribeSetup: () => ({ body: { summary: summaryOf, challenge: challenge() } }) });
     await start(webEnv(other.fetchFn, { location: { origin: PORTAL, hash: `#${code}` } })).ready;
@@ -2314,7 +2367,7 @@ test("TestBeginSignInStoresExactlyThreeValuesUnderOneKey", async () => {
   assert.equal(q.get("response_type"), "code");
   assert.equal(q.get("scope"), "openid email");
   assert.equal(q.get("state"), kept.state);
-  assert.equal(q.get("nonce"), "3f9a 21c0 7d44 e1b2 90ac", "the setup fingerprint");
+  assert.equal(q.get("nonce"), NONCE, "the setup fingerprint in canonical form");
   assert.equal(q.get("code_challenge_method"), "S256");
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(kept.codeVerifier)));
   assert.equal(q.get("code_challenge"), b64urlEncode(digest));
@@ -2325,7 +2378,7 @@ test("TestBeginSignInStoresExactlyThreeValuesUnderOneKey", async () => {
   const left = await leave(webOnlyService(), guard);
   assert.deepEqual(Object.keys(left.kept).sort(), ["codeVerifier", "setupCode", "state"]);
   assert.equal(left.kept.setupCode, WEB_CODE);
-  assert.equal(left.url.searchParams.get("nonce"), "3f9a 21c0 7d44 e1b2 90ac");
+  assert.equal(left.url.searchParams.get("nonce"), NONCE);
   assert.deepEqual(guard.log.map((l) => l[0]), ["set"]);
 });
 
@@ -2348,7 +2401,7 @@ test("TestAReturnDeletesTheStoredValuesBeforeAnythingElse", async () => {
   const svc = webOnlyService({
     DescribeSetup: () => {
       assert.equal(guard.kept.has(SIGNIN_KEY), false, "deleted before the first call");
-      return { body: { summary: connectOnly(), challenge: challenge() } };
+      return { body: { summary: webOnly(), challenge: challenge() } };
     },
   });
   // Store as the page does before it leaves.

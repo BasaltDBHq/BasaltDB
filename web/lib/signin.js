@@ -8,15 +8,13 @@
 //
 // ACCOUNT_TEXT holds every word the page shows about the account, the
 // database relay and the account refusals, in one place.
-import { b64urlDecode, b64urlEncode, sha256, utf8 } from "./codec.js";
+import { b64urlEncode, sha256, utf8 } from "./codec.js";
 
 // SIGNIN_KEY is the one session storage key the page may use.
 export const SIGNIN_KEY = "basalt.connect.signin";
 export const GOOGLE_AUTHORIZE = "https://accounts.google.com/o/oauth2/v2/auth";
 export const WEB_ONLY = "WEB_ONLY";
 
-// A setup code inflates to far less; anything bigger is not one.
-const MAX_CODE_JSON = 64 * 1024;
 const RANDOM_BYTES = 32;
 const GIB = 1024 * 1024 * 1024;
 const MIB = 1024 * 1024;
@@ -27,51 +25,41 @@ const randomText = () => {
   return b64urlEncode(b);
 };
 
-// codeNetwork is the code's network, read from its own payload: "WEB_ONLY",
-// or "" for any other code and for a payload this page cannot read. The
-// connect service has already checked the code (DescribeSetup); this only
-// picks what the page shows, and the service refuses a web-only setup
-// without a sign-in whatever the page did.
-export async function codeNetwork(code) {
-  try {
-    const parts = String(code).split(".");
-    if (parts.length !== 4) return "";
-    const bytes = b64urlDecode(parts[2]);
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
-    const reader = stream.getReader();
-    const chunks = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.length;
-      if (total > MAX_CODE_JSON) {
-        await reader.cancel();
-        return "";
-      }
-      chunks.push(value);
-    }
-    const all = new Uint8Array(total);
-    let at = 0;
-    for (const c of chunks) {
-      all.set(c, at);
-      at += c.length;
-    }
-    const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(all));
-    return payload && typeof payload === "object" && payload.network === WEB_ONLY ? WEB_ONLY : "";
-  } catch {
-    return "";
-  }
+// summaryNetwork is the network DescribeSetup's summary names: "WEB_ONLY",
+// or "" for any other code. The page never decodes the code itself; the
+// connect service refuses a web-only setup without a sign-in whatever the
+// page did.
+export function summaryNetwork(summary) {
+  return summary && typeof summary === "object" && summary.network === WEB_ONLY ? WEB_ONLY : "";
+}
+
+// canonicalFingerprint is a setup fingerprint in its canonical form, as the
+// sign-in's nonce carries it: 20 lowercase hex digits, no spaces. It takes
+// the spaced or the canonical form, and is "" for anything else (Go:
+// pkg/setup Canonical).
+export function canonicalFingerprint(fp) {
+  const c = typeof fp === "string" ? fp.replaceAll(" ", "") : "";
+  return /^[0-9a-f]{20}$/.test(c) ? c : "";
+}
+
+// displayFingerprint is a setup fingerprint in the form people compare:
+// five groups of four lowercase hex digits, "" for anything that is not one
+// (Go: pkg/setup Display).
+export function displayFingerprint(fp) {
+  const c = canonicalFingerprint(fp);
+  return c === "" ? "" : c.match(/.{4}/g).join(" ");
 }
 
 // beginSignIn keeps exactly { state, codeVerifier, setupCode } under
-// SIGNIN_KEY and sends the tab to Google. nonce is the setup fingerprint as
-// DescribeSetup's summary gives it, which binds the ID token to this setup.
-// chooseAccount asks Google for its account chooser ("Use another
-// account"). io is { storage, navigate } (the tab's session storage and
-// location.assign in a browser). Returns the address it went to.
+// SIGNIN_KEY and sends the tab to Google. nonce is the setup fingerprint in
+// canonical form, which binds the ID token to this setup; a fingerprint
+// that is not one starts no sign-in. chooseAccount asks Google for its
+// account chooser ("Use another account"). io is { storage, navigate } (the
+// tab's session storage and location.assign in a browser). Returns the
+// address it went to.
 export async function beginSignIn({ setupCode, fingerprint, clientId, redirectUri, chooseAccount = false }, io = {}) {
-  if (!setupCode || !fingerprint || !clientId || !redirectUri) throw new Error("the sign-in is missing a value");
+  const nonce = canonicalFingerprint(fingerprint);
+  if (!setupCode || !nonce || !clientId || !redirectUri) throw new Error("the sign-in is missing a value");
   const storage = io.storage ?? globalThis.sessionStorage;
   const navigate = io.navigate ?? ((url) => globalThis.location.assign(url));
   const state = randomText();
@@ -85,7 +73,7 @@ export async function beginSignIn({ setupCode, fingerprint, clientId, redirectUr
     state,
     code_challenge: challenge,
     code_challenge_method: "S256",
-    nonce: fingerprint,
+    nonce,
   });
   if (chooseAccount) params.set("prompt", "select_account");
   storage.setItem(SIGNIN_KEY, JSON.stringify({ state, codeVerifier, setupCode }));

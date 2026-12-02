@@ -41,6 +41,26 @@ func TestConnectOnlyDescribed(t *testing.T) {
 		"up to 10 rows at a time without asking you, 11 to 50 with your passkey, never more. It cannot change your tables' structure.")
 }
 
+// A connect-only code made on a web-only network is described with its
+// network, so the connect page knows to ask for a sign-in.
+func TestWebOnlyDescribed(t *testing.T) {
+	t.Parallel()
+	d := guardtest.New(t)
+	plain := newCode(t, d, connectOnly(t))
+	toConnectOnly := connectOnly(t)
+	webOnly := newCode(t, d, func(p *setupcode.Payload) {
+		toConnectOnly(p)
+		p.Network = setupcode.NetworkWebOnly
+	})
+
+	desc, err := setup.Describe(request(webOnly))
+	require.NoError(t, err)
+	require.Equal(t, "WEB_ONLY", desc.Network)
+	desc, err = setup.Describe(request(plain))
+	require.NoError(t, err)
+	require.Empty(t, desc.Network)
+}
+
 // A connect-only code with agent.allTables runs in the database the
 // connection names: Check lists the tables the admin role owns and those
 // it leaves out, and Run grants exactly the listed ones.

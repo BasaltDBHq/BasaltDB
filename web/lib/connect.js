@@ -21,7 +21,7 @@ import { removalCode, startTabs } from "./remove.js";
 import { ENTITY_WORDS, Labels, MAX_LABELS, answersFor, fingerprintText, hostOf, labelOf, restNote, tableName, trustRootFrom, trustText } from "./picks.js";
 import { ADD_AGAIN, activePasskeys, checkView, passkeyLabel, passkeyLine, revokeLines, signalRemoved, unlabeledColumns } from "./connectupdate.js";
 import { confirmView, factsDiffer, paintConfirm, stringFacts } from "./confirm.js";
-import { ACCOUNT_REASONS, ACCOUNT_TEXT, WEB_ONLY, accountFrom, accountRefusalText, beginSignIn, codeNetwork, collectRefusalText, completeSignIn, databaseInUseText, isSignInReturn } from "./signin.js";
+import { ACCOUNT_REASONS, ACCOUNT_TEXT, WEB_ONLY, accountFrom, accountRefusalText, beginSignIn, collectRefusalText, completeSignIn, databaseInUseText, isSignInReturn, summaryNetwork } from "./signin.js";
 
 // The pieces the local setup page shares with this one.
 export { ENTITY_WORDS, Labels, MAX_LABELS, answersFor, fingerprintText, hostOf, labelOf, restNote, tableName, trustRootFrom, trustText };
@@ -448,8 +448,8 @@ export class Flow {
     this.summary = summary;
     this.challenge = challenge;
     // Only a connect-only code may be web-only (CONTRACT.md, The setup
-    // code, network).
-    this.network = isConnectOnly(summary) ? await codeNetwork(code) : "";
+    // code, network). The summary says so; the page never decodes the code.
+    this.network = isConnectOnly(summary) ? summaryNetwork(summary) : "";
     this.step = this.needsSignIn ? "signin" : "bot";
     return summary;
   }
@@ -987,7 +987,7 @@ function mark(id, state, text) {
 }
 
 // start runs the page. env carries the browser's location, fetch,
-// credentials and, for the tests, sleep and now.
+// credentials and, for the tests, sleep, now and history.
 export function start(env) {
   const { location } = env;
   // The tab's session storage, read only for a web-only code's sign-in.
@@ -1927,11 +1927,19 @@ export function start(env) {
 
   // The way back from Google: the stored values are read and deleted
   // first. Without them, or with another state, the page starts over and
-  // sends nothing.
+  // sends nothing. The query is read once, then the address goes back to
+  // the path alone, so Google's code and state stay in neither the address
+  // bar nor the history, and a reload does not send a used code again.
   if (removal === "" && isSignInReturn(location)) {
+    const fromGoogle = { search: String(location.search) };
+    try {
+      (env.history ?? globalThis.history)?.replaceState(null, "", location.pathname);
+    } catch {
+      // A browser that refuses keeps the address; the code is used once.
+    }
     let back = null;
     try {
-      back = completeSignIn(location, storage());
+      back = completeSignIn(fromGoogle, storage());
     } catch {
       back = null;
     }

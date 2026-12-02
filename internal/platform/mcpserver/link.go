@@ -22,6 +22,10 @@ import (
 // readHeaderTimeout bounds a request's headers on the agent socket.
 const readHeaderTimeout = 10 * time.Second
 
+// MaxMessageBytes is the longest message either side of the link reads, as
+// the MCP client's stdio line is read.
+const MaxMessageBytes = 16 << 20
+
 // ServeSocket serves the agent's calls on ln until ctx ends. peer checks each
 // connection's OS user ("" admits it, anything else is the refusal the shim
 // shows), and gate admits each call. Once draining ends, the
@@ -30,7 +34,7 @@ const readHeaderTimeout = 10 * time.Second
 // Unavailable and not run. When ctx ends, every connection is closed.
 func (s *Server) ServeSocket(ctx, draining context.Context, ln *net.UnixListener, peer func(*net.UnixConn) string, gate Gate) error {
 	path, h := agentlinkv1connect.NewAgentLinkServiceHandler(&link{s: s, instance: uniqueid.New()},
-		connect.WithInterceptors(linkInterceptor{s: s, gate: gate}))
+		connect.WithInterceptors(linkInterceptor{s: s, gate: gate}), connect.WithReadMaxBytes(MaxMessageBytes))
 	mux := http.NewServeMux()
 	mux.Handle(path, h)
 	// conns counts the open connections: a connection's goroutine runs its
@@ -90,7 +94,10 @@ type linkInterceptor struct {
 func (i linkInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 	return func(ctx context.Context, req connect.AnyRequest) (connect.AnyResponse, error) {
 		if refusal, _ := ctx.Value(refusalKey{}).(string); refusal != "" {
-			return nil, connect.NewError(connect.CodePermissionDenied, errors.New(refusal))
+			// The refused peer's connection ends with this answer.
+			cerr := connect.NewError(connect.CodePermissionDenied, errors.New(refusal))
+			cerr.Meta().Set("Connection", "close")
+			return nil, cerr
 		}
 		shim, _ := strconv.Atoi(req.Header().Get(HeaderShimProtocol))
 		if shim < i.s.minShim {

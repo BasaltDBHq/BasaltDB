@@ -2,8 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -19,6 +17,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pluginledger"
 	"github.com/basaltdbhq/basaltdb/internal/plugin"
+	"github.com/basaltdbhq/basaltdb/internal/plugin/in/pluginmcp"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/pluginfs"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/pluginpath"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/pluginstate"
@@ -174,33 +173,5 @@ func (p *pluginRequests) uploads(caller string, served func() error) mcpserver.U
 	if p == nil {
 		return nil
 	}
-	return pluginUploads{p: p, caller: caller, served: served}
-}
-
-type pluginUploads struct {
-	p      *pluginRequests
-	caller string
-	served func() error
-}
-
-func (u pluginUploads) Begin(ctx context.Context) (string, int, error) {
-	out, err := u.p.UploadBegin(ctx, u.caller, u.served)
-	if err != nil {
-		return "", 0, plugin.UploadError(err)
-	}
-	return out.UploadID.String(), out.MaxPartBytes, nil
-}
-
-func (u pluginUploads) Part(ctx context.Context, uploadID, path string, offset int64, data []byte) (string, int64, error) {
-	raw, err := json.Marshal(map[string]any{
-		"uploadId": uploadID, "path": path, "offset": offset, "data": base64.RawURLEncoding.EncodeToString(data),
-	})
-	if err != nil {
-		return "", 0, plugin.UploadError(err)
-	}
-	out, err := u.p.UploadPart(ctx, u.caller, u.served, raw)
-	if err != nil {
-		return "", 0, plugin.UploadError(err)
-	}
-	return out.Path, out.Size, nil
+	return pluginmcp.Uploads(p.Requests, caller, served)
 }

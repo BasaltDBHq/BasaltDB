@@ -679,16 +679,14 @@ message RenewRelayGrantRequest {
   // ECDSA P-256 over the basalt-connect-renew.1 context (CONTRACT.md,
   // Renewing a relay grant), 64 bytes r and s, base64url.
   string signature = 4;
-  // The database the grant is for, from the agent's credential: host,
-  // port, database and, when it has one, tenant. Its host and port must be
-  // the grant's, and the account service renews only when the active
-  // access of the grant's engine and agent is on this database. Sensitive:
-  // it names the person's database.
-  Target target = 5 [(sensitive) = true];
+  // Field 5 (target) is removed: the account service finds the access by
+  // the grant's accessId, never by a database the engine names.
+  reserved 5;
+  reserved "target";
 }
 
 message RenewRelayGrantResponse {
-  // The new grant: the same sub, agent, aud, host, port and protocol, a new
-  // jti, iat and exp, and the account's current limits.
+  // The new grant: the same sub, accessId, agent, aud, host, port and
+  // protocol, a new jti, iat and exp, and the account's current limits.
   string relay_grant = 1 [(sensitive) = true];
 }

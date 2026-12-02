@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -167,27 +168,39 @@ func newPluginRequests(uids map[string]uint32, admitted []uint32) *pluginRequest
 	return &pluginRequests{Requests: plugin.NewRequests(uids, admitted)}
 }
 
-// uploadMethods are the methods basalt mcp calls on a second connection to
-// caller's own socket to upload a plugin's files (CONTRACT.md, MCP tools,
-// request_plugin).
-func (p *pluginRequests) uploadMethods(caller string, served func() error) map[string]mcpserver.MethodFunc {
+// uploads take the plugin files basalt mcp uploads for caller over its own
+// socket (CONTRACT.md, MCP tools, request_plugin).
+func (p *pluginRequests) uploads(caller string, served func() error) mcpserver.Uploads {
 	if p == nil {
 		return nil
 	}
-	return map[string]mcpserver.MethodFunc{
-		mcpserver.MethodPluginUploadBegin: func(ctx context.Context, _ json.RawMessage) (any, error) {
-			out, err := p.UploadBegin(ctx, caller, served)
-			if err != nil {
-				return nil, plugin.UploadError(err)
-			}
-			return out, nil
-		},
-		mcpserver.MethodPluginUploadPart: func(ctx context.Context, raw json.RawMessage) (any, error) {
-			out, err := p.UploadPart(ctx, caller, served, raw)
-			if err != nil {
-				return nil, plugin.UploadError(err)
-			}
-			return out, nil
-		},
+	return pluginUploads{p: p, caller: caller, served: served}
+}
+
+type pluginUploads struct {
+	p      *pluginRequests
+	caller string
+	served func() error
+}
+
+func (u pluginUploads) Begin(ctx context.Context) (string, int, error) {
+	out, err := u.p.UploadBegin(ctx, u.caller, u.served)
+	if err != nil {
+		return "", 0, plugin.UploadError(err)
 	}
+	return out.UploadID.String(), out.MaxPartBytes, nil
+}
+
+func (u pluginUploads) Part(ctx context.Context, uploadID, path string, offset int64, data []byte) (string, int64, error) {
+	raw, err := json.Marshal(map[string]any{
+		"uploadId": uploadID, "path": path, "offset": offset, "data": base64.RawURLEncoding.EncodeToString(data),
+	})
+	if err != nil {
+		return "", 0, plugin.UploadError(err)
+	}
+	out, err := u.p.UploadPart(ctx, u.caller, u.served, raw)
+	if err != nil {
+		return "", 0, plugin.UploadError(err)
+	}
+	return out.Path, out.Size, nil
 }

@@ -23,6 +23,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/engine/out/engineos"
 	"github.com/basaltdbhq/basaltdb/internal/engine/out/laststop"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/status"
@@ -62,7 +63,7 @@ func serveCall(t *testing.T, srv *mcpserver.Server, tool string, args map[string
 	req, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
 	require.NoError(t, err)
 	var out strings.Builder
-	require.NoError(t, srv.ServeLine(context.Background(), &out, req))
+	require.NoError(t, mcptest.ServeLine(context.Background(), srv, &out, req))
 	var resp struct {
 		Result struct {
 			Content []struct {
@@ -90,7 +91,7 @@ func TestEngineDownToolsAnswerEveryCall(t *testing.T) {
 	t.Parallel()
 	cmds := newCommands(t, "/srv/basalt/engine.json")
 	down := EngineDown{Host: testEngineHost(), Name: "bot", Commands: cmds, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return statusNow }}
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools(down)...)
+	srv := mcpserver.NewServer(mcpserver.Info{}, downTools(down)...)
 
 	served := make([]string, 0, len(downTools(down)))
 	for _, tool := range downTools(down) {
@@ -137,7 +138,7 @@ func TestEngineDownOnAnAgentOperatedEngine(t *testing.T) {
 		Agents: []config.Agent{{Name: "bot", OSUser: "bot", Store: config.PostgresStore(statusCredential)}},
 	}
 	down := EngineDown{Host: testEngineHost(), Name: "bot", Commands: cmds, Config: cfg, Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return statusNow }}
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools(down)...)
+	srv := mcpserver.NewServer(mcpserver.Info{}, downTools(down)...)
 
 	v, ok := stepcatalogtest.CatalogOf(t).AgentOperatedEntry(mcpcontract.VariantError, guidance.CodeUnavailable, guidance.ReasonEngineUnreachable, "")
 	require.True(t, ok)
@@ -240,7 +241,7 @@ func TestEngineDownStatusSaysRemovedAfterTheConfigWentAwayDuringTheSession(t *te
 		Host: host, Name: "bot", Commands: newCommands(t, "/srv/basalt/engine.json"), Config: cfg, ConfigPath: "/srv/basalt/engine.json",
 		Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return statusNow },
 	}
-	srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools(down)...)
+	srv := mcpserver.NewServer(mcpserver.Info{}, downTools(down)...)
 	code := func() any {
 		body, _ := serveCall(t, srv, guidance.ToolStatus, map[string]any{})
 		problems, ok := body["problems"].([]any)
@@ -268,7 +269,7 @@ func TestEngineDownStatusSaysRemovedWhenTheConfigFolderIsGone(t *testing.T) {
 			Host: host, Name: "bot", Commands: cmds, ConfigErr: os.ErrNotExist, ConfigPath: "/srv/basalt/engine.json",
 			Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return statusNow },
 		}
-		srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools(down)...)
+		srv := mcpserver.NewServer(mcpserver.Info{}, downTools(down)...)
 		body, isError := serveCall(t, srv, guidance.ToolStatus, map[string]any{})
 		require.False(t, isError)
 		problems, ok := body["problems"].([]any)

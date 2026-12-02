@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 )
 
 // metaPlugins records the meta request_plugin hands the use case.
@@ -41,10 +42,10 @@ func TestRequestPluginGetsTheRequestMeta(t *testing.T) {
 			mount := func(name string, call func(context.Context, json.RawMessage) (any, error)) mcpserver.Tool {
 				return mcpserver.Tool{Name: name, InputSchema: map[string]any{"type": "object"}, Call: call}
 			}
-			srv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, Tools(p, mount)...)
+			srv := mcpserver.NewServer(mcpserver.Info{}, Tools(p, mount)...)
 			line := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"request_plugin","arguments":{"source":"/p"}` + tc.meta + `}}`
 			var out strings.Builder
-			require.NoError(t, srv.ServeLine(context.Background(), &out, []byte(line)))
+			require.NoError(t, mcptest.ServeLine(context.Background(), srv, &out, []byte(line)))
 			require.True(t, p.called, out.String())
 			if tc.want == nil {
 				require.Nil(t, p.got)

@@ -1,0 +1,96 @@
+syntax = "proto3";
+
+package basalt.agentlink.v1;
+
+option go_package = "github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1;agentlinkv1";
+
+// AgentLinkService is the link between `basalt mcp` (the shim) and the
+// engine, over the agent's own Unix socket. MCP is spoken only between the
+// MCP client and the shim; the engine serves the agent's tools here.
+//
+// Errors are Connect codes:
+//   - PERMISSION_DENIED: the peer is not the agent's OS user (message: the
+//     engine's refusal).
+//   - FAILED_PRECONDITION: the shim's protocol (header basalt-shim-protocol)
+//     is older than the engine serves (message: the reconnect step).
+//   - UNAVAILABLE, from the engine: the engine is restarting and did not run
+//     the call.
+//   - NOT_FOUND: CallTool names a tool the engine does not serve.
+//   - an upload call's refusal carries the tool error as a ToolError detail.
+service AgentLinkService {
+  rpc Hello(HelloRequest) returns (HelloResponse);
+  rpc ListTools(ListToolsRequest) returns (ListToolsResponse);
+  rpc CallTool(CallToolRequest) returns (CallToolResponse);
+  rpc BeginPluginUpload(BeginPluginUploadRequest) returns (BeginPluginUploadResponse);
+  rpc UploadPluginPart(UploadPluginPartRequest) returns (UploadPluginPartResponse);
+}
+
+message HelloRequest {
+  int32 protocol = 1;
+  string build = 2;
+}
+
+message HelloResponse {
+  int32 protocol = 1;
+  string build = 2;
+  int32 min_shim_protocol = 3;
+  // PERSON or AGENT.
+  string operated_by = 4;
+  // The origin of the local pages the engine serves; "" when none.
+  string pages_origin = 5;
+}
+
+message ListToolsRequest {}
+
+message Tool {
+  string name = 1;
+  string description = 2;
+  // The JSON Schema of the arguments, as JSON.
+  bytes input_schema_json = 3;
+}
+
+message ListToolsResponse {
+  repeated Tool tools = 1;
+}
+
+message CallToolRequest {
+  string name = 1;
+  // The arguments object, as JSON.
+  bytes arguments_json = 2;
+  // The call's _meta object, as JSON; empty when it had none.
+  bytes meta_json = 3;
+}
+
+message CallToolResponse {
+  // The result body as the engine renders it (indented JSON text).
+  string text = 1;
+  bool is_error = 2;
+  // The engine's notice for the agent to relay (an update notice); "" for
+  // none. The shim adds it to the first successful result only.
+  string notice = 3;
+}
+
+message BeginPluginUploadRequest {}
+
+message BeginPluginUploadResponse {
+  string upload_id = 1;
+  int64 max_part_bytes = 2;
+}
+
+message UploadPluginPartRequest {
+  string upload_id = 1;
+  string path = 2;
+  int64 offset = 3;
+  bytes data = 4;
+}
+
+message UploadPluginPartResponse {
+  string path = 1;
+  int64 size = 2;
+}
+
+// ToolError is the detail of an upload call's refusal: the tool error body
+// the agent gets, as JSON.
+message ToolError {
+  bytes json = 1;
+}

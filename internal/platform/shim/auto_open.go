@@ -1,17 +1,16 @@
 package shim
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
 
 	mcpcontract "github.com/basaltdbhq/basaltdb/api/mcp"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
-	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 )
 
 // openTimeout bounds one run of the browser opener: xdg-open may hang
@@ -20,7 +19,7 @@ const openTimeout = 10 * time.Second
 
 // linksKey is in every answer that carries a links list; most answers
 // have none and are not decoded.
-var linksKey = []byte(`links`)
+const linksKey = `links`
 
 // autoOpener opens in the browser the links of the engine's answers that
 // point to the engine's own local pages, on a person-operated engine only
@@ -42,18 +41,18 @@ func newAutoOpener(open func(ctx context.Context, link string) error) *autoOpene
 	return &autoOpener{open: open, seen: map[string]bool{}}
 }
 
-// answer opens the links of line, an engine's answer on a connection whose
-// hello answer was engine. It opens nothing unless the engine said it is
+// answer opens the links of text, an engine's result, when its hello said
+// operatedBy and pagesOrigin. It opens nothing unless the engine said it is
 // operated by a person and gave its local page origin.
-func (o *autoOpener) answer(ctx context.Context, engine mcpserver.Hello, line []byte) {
-	if o == nil || engine.OperatedBy != mcpcontract.OperatedByPerson {
+func (o *autoOpener) answer(ctx context.Context, operatedBy, pagesOrigin, text string) {
+	if o == nil || operatedBy != mcpcontract.OperatedByPerson {
 		return
 	}
-	origin, ok := pageOrigin(engine.PagesOrigin)
+	origin, ok := pageOrigin(pagesOrigin)
 	if !ok {
 		return
 	}
-	for _, link := range resultLinks(line) {
+	for _, link := range resultLinks(text) {
 		if !onOrigin(link, origin) || !o.first(link) {
 			continue
 		}
@@ -108,38 +107,20 @@ func onOrigin(link string, origin *url.URL) bool {
 	return u.Scheme == origin.Scheme && u.Host == origin.Host
 }
 
-// resultLinks are the URLs of the links lists of a tools/call answer that
-// hands over a link: the body's own and its held approval's (a held write,
+// resultLinks are the URLs of the links lists of a result that hands over
+// a link: the body's own and its held approval's (a held write,
 // request_revert, a plugin approval, a passkey or setup page). Nothing else
 // is read: list items and status problems restate links a person already
 // has, and free text and query rows carry database content.
-func resultLinks(line []byte) []string {
-	if !bytes.Contains(line, linksKey) {
+func resultLinks(text string) []string {
+	if !strings.Contains(text, linksKey) {
 		return nil
 	}
-	var msg struct {
-		Result struct {
-			Content []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
-			} `json:"content"`
-		} `json:"result"`
-	}
-	if json.Unmarshal(line, &msg) != nil {
+	var body linkedBody
+	if json.Unmarshal([]byte(text), &body) != nil {
 		return nil
 	}
-	var out []string
-	for _, c := range msg.Result.Content {
-		if c.Type != "text" {
-			continue
-		}
-		var body linkedBody
-		if json.Unmarshal([]byte(c.Text), &body) != nil {
-			continue
-		}
-		out = body.urls(out)
-	}
-	return out
+	return body.urls(nil)
 }
 
 // linkedBody is the part of a result body that may carry links lists.

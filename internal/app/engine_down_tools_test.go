@@ -34,7 +34,7 @@ func TestEngineDownToolsRefuseAnAdminURL(t *testing.T) {
 		served = append(served, tool.Name)
 	}
 	require.NoError(t, stepcatalogtest.CheckServed(mcpcontract.MustLoad(), served), "the shim lists exactly the IMPLEMENTED contracts")
-	downSrv := mcpserver.NewServer(mcpserver.Info{Name: "basalt"}, downTools...)
+	downSrv := mcpserver.NewServer(mcpserver.Info{}, downTools...)
 	for _, tool := range downTools {
 		for _, args := range []map[string]any{{"sql": url}, {url: true}} {
 			body, isError := serveCall(t, downSrv, tool.Name, args)

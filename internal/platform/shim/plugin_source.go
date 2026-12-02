@@ -1,16 +1,13 @@
 package shim
 
 import (
-	"bufio"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"maps"
-	"net"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,9 +16,12 @@ import (
 	"syscall"
 	"time"
 
+	"connectrpc.com/connect"
+
+	agentlinkv1 "github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1"
+
 	"github.com/basaltdbhq/basaltdb/internal/core/pluginmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
-	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/plugin"
 )
@@ -79,47 +79,24 @@ func (u Uploader) Upload(ctx context.Context, files []plugin.UploadFile) (string
 	return upload(ctx, u.socketPath, files)
 }
 
-// uploadConn is the second connection: one request, one answer.
-type uploadConn struct {
-	conn net.Conn
-	in   *bufio.Reader
-	id   int
-}
-
 // upload begins an upload and sends files in parts of at most the engine's
 // maxPartBytes, in order, and returns the upload's id.
 func upload(ctx context.Context, socketPath string, files []plugin.UploadFile) (string, error) {
-	var d net.Dialer
-	conn, err := d.DialContext(ctx, "unix", socketPath)
+	c := newLinkClient(socketPath)
+	begun, err := c.BeginPluginUpload(ctx, connect.NewRequest(&agentlinkv1.BeginPluginUploadRequest{}))
 	if err != nil {
-		return "", ErrNoUploads
+		return "", uploadAnswer(err)
 	}
-	defer conn.Close()
-	if dl, ok := ctx.Deadline(); ok {
-		_ = conn.SetDeadline(dl)
-	}
-	c := &uploadConn{conn: conn, in: bufio.NewReaderSize(conn, scannerInitSize)}
-	if _, err := conn.Write(append(mcpserver.HelloLine(buildinfo.Version), '\n')); err != nil {
-		return "", uploadFailed(err)
-	}
-	if _, err := c.answer(); err != nil {
-		return "", err
-	}
-	var begun struct {
-		UploadID     string `json:"uploadId"`
-		MaxPartBytes int    `json:"maxPartBytes"`
-	}
-	if err := c.call(mcpserver.MethodPluginUploadBegin, struct{}{}, &begun); err != nil {
-		return "", err
-	}
-	part := begun.MaxPartBytes
+	id, part := begun.Msg.GetUploadId(), int(begun.Msg.GetMaxPartBytes())
 	if part <= 0 {
 		return "", uploadFailed(fmt.Errorf("the engine offers parts of %d bytes", part))
 	}
 	send := func(path string, off int, chunk []byte) error {
-		return c.call(mcpserver.MethodPluginUploadPart, map[string]any{
-			"uploadId": begun.UploadID, "path": path, "offset": off, "data": base64.RawURLEncoding.EncodeToString(chunk),
-		}, nil)
+		_, err := c.UploadPluginPart(ctx, connect.NewRequest(&agentlinkv1.UploadPluginPartRequest{UploadId: id, Path: path, Offset: int64(off), Data: chunk}))
+		if err != nil {
+			return uploadAnswer(err)
+		}
+		return nil
 	}
 	for _, f := range files {
 		if len(f.Data) == 0 {
@@ -135,59 +112,60 @@ func upload(ctx context.Context, socketPath string, files []plugin.UploadFile) (
 			}
 		}
 	}
-	return begun.UploadID, nil
+	return id, nil
 }
 
-// call sends one request and decodes its answer's result into out.
-func (c *uploadConn) call(method string, params, out any) error {
-	c.id++
-	raw, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": c.id, "method": method, "params": params})
-	if err != nil {
+// uploadAnswer is an upload call's error as the agent gets it: the engine's
+// tool error, or ErrNoUploads when no engine takes uploads.
+func uploadAnswer(err error) error {
+	if !connect.IsWireError(err) {
+		if neverSent(err) {
+			return ErrNoUploads
+		}
 		return uploadFailed(err)
 	}
-	if _, err := c.conn.Write(append(raw, '\n')); err != nil {
-		return uploadFailed(err)
+	if connect.CodeOf(err) == connect.CodeUnimplemented {
+		return ErrNoUploads
 	}
-	result, err := c.answer()
-	if err != nil || out == nil {
-		return err
-	}
-	if err := json.Unmarshal(result, out); err != nil {
-		return uploadFailed(err)
-	}
-	return nil
-}
-
-// answer reads the next answer: its result, the engine's ToolError, or
-// ErrNoUploads when the engine does not serve the method.
-func (c *uploadConn) answer() (json.RawMessage, error) {
-	line, err := c.in.ReadBytes('\n')
-	if err != nil {
-		return nil, uploadFailed(err)
-	}
-	var resp struct {
-		Result json.RawMessage     `json:"result"`
-		Error  *mcpserver.RPCError `json:"error"`
-	}
-	if err := json.Unmarshal(line, &resp); err != nil {
-		return nil, uploadFailed(err)
-	}
+	te := detailToolError(err)
 	switch {
-	case resp.Error == nil:
-		return resp.Result, nil
-	case mcpserver.IsMethodNotFound(resp.Error):
-		return nil, ErrNoUploads
-	case resp.Error.Data != nil && resp.Error.Data.Code == codePluginRefused && len(resp.Error.Data.NextSteps) > 0:
+	case te == nil:
+		return uploadFailed(errors.New(connectMessage(err)))
+	case te.Code == codePluginRefused && len(te.NextSteps) > 0:
 		// The tool's own refusal (where request_plugin is not served, or
 		// cannot hand over a link), with the catalog's steps for its
 		// reason: the agent gets it as the call's answer.
-		return nil, resp.Error.Data
-	case resp.Error.Data != nil && resp.Error.Data.Code == codePluginRefused:
-		return nil, refusal(resp.Error.Data.Reason, resp.Error.Data.Message)
-	case resp.Error.Data != nil && resp.Error.Data.Code == "INVALID_ARGUMENT":
-		return nil, badFolder("%s", resp.Error.Data.Message)
+		return te
+	case te.Code == codePluginRefused:
+		return pluginRefusal(te.Reason, te.Message)
+	case te.Code == "INVALID_ARGUMENT":
+		return badFolder("%s", te.Message)
 	}
-	return nil, uploadFailed(errors.New(resp.Error.Message))
+	return uploadFailed(errors.New(te.Message))
+}
+
+// detailToolError is the tool error an upload refusal carries; nil when it
+// carries none.
+func detailToolError(err error) *toolresult.ToolError {
+	var ce *connect.Error
+	if !errors.As(err, &ce) {
+		return nil
+	}
+	for _, d := range ce.Details() {
+		v, derr := d.Value()
+		if derr != nil {
+			continue
+		}
+		msg, ok := v.(*agentlinkv1.ToolError)
+		if !ok {
+			continue
+		}
+		var te toolresult.ToolError
+		if json.Unmarshal(msg.GetJson(), &te) == nil {
+			return &te
+		}
+	}
+	return nil
 }
 
 // codePluginRefused is the engine's refusal of a plugin change.
@@ -204,7 +182,7 @@ func uploadFailed(err error) *toolresult.ToolError {
 
 // refusal is PLUGIN_REFUSED as the engine words it, with the catalog's
 // steps for these reasons: stop, and ask the person.
-func refusal(reason, message string) *toolresult.ToolError {
+func pluginRefusal(reason, message string) *toolresult.ToolError {
 	return &toolresult.ToolError{
 		Code: codePluginRefused, Reason: reason, Message: message,
 		PersonMessage: "BasaltDB did not add or change the plugin: " + message,

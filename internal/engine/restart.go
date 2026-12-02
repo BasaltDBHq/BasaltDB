@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"net"
 	"sync"
 	"time"
 )
@@ -27,10 +26,6 @@ const (
 	// wait ran out may finish; past it they are cancelled, and their
 	// transactions roll back.
 	DefaultDrainWait = 2 * time.Minute
-	// drainReadGrace is how long a drained connection is still read, so the
-	// requests the shim had already sent are answered ErrCodeRestarting
-	// rather than dropped.
-	drainReadGrace = 250 * time.Millisecond
 )
 
 // Restart is how the engine restarts onto a new binary.
@@ -102,13 +97,6 @@ func (g *CallGate) tryClose(force bool) bool {
 	return g.closed
 }
 
-// isClosed reports whether the gate admits no more calls.
-func (g *CallGate) isClosed() bool {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.closed
-}
-
 // closeWhenIdle closes the gate at the first moment no call runs, or when
 // wait runs out, whichever comes first; false when ctx ended first (the
 // gate is then left open).
@@ -142,24 +130,4 @@ func (g *CallGate) waitIdle(ctx context.Context) bool {
 		case <-g.idle:
 		}
 	}
-}
-
-// connGate is the gate as one connection sees it: once the gate is closed,
-// the connection is read only for drainReadGrace after its last answer.
-type connGate struct {
-	*CallGate
-	conn *net.UnixConn
-}
-
-func (c connGate) End() {
-	c.CallGate.End()
-	if c.isClosed() {
-		c.stopReading()
-	}
-}
-
-// stopReading lets the connection be read for drainReadGrace more, so the
-// requests already sent are answered, then ends it.
-func (c connGate) stopReading() {
-	_ = c.conn.SetReadDeadline(time.Now().Add(drainReadGrace))
 }

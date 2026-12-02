@@ -34,7 +34,7 @@
     "accessId": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{22}$",
-      "description": "The access id: the account service's opaque id of the database access the grant is for, one agent on one database (CONTRACT.md, Database relay, The grant). The connect service sets it from the account service's answer at collect and copies it from the old grant at renewal, never from a request. The relay keys revokes, open connections and usage by it. A renewed grant keeps it; the engine refuses a renewed grant with another accessId."
+      "description": "The access id: the account service's opaque id of the database access the grant is for, one agent on one database (CONTRACT.md, Database relay, The grant). The connect service sets it at collect from the hold's access id, which the account service answered at RunSetup, and copies it from the old grant at renewal, never from a request. The relay keys revokes, open connections and usage by it. A renewed grant keeps it; the engine refuses a renewed grant with another accessId."
     },
     "agent": {
       "type": "string",

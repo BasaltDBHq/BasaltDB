@@ -29,6 +29,17 @@ type setupService struct {
 	reach     error
 	collected *connectv1.CollectAddressRequest
 	reported  *connectv1.ReportReachRequest
+	renew     func() (*connectv1.RenewRelayGrantResponse, error)
+	renewed   *connectv1.RenewRelayGrantRequest
+}
+
+func (s *setupService) RenewRelayGrant(_ context.Context, r *connect.Request[connectv1.RenewRelayGrantRequest]) (*connect.Response[connectv1.RenewRelayGrantResponse], error) {
+	s.renewed = r.Msg
+	res, err := s.renew()
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(res), nil
 }
 
 func (s *setupService) CollectAddress(_ context.Context, r *connect.Request[connectv1.CollectAddressRequest]) (*connect.Response[connectv1.CollectAddressResponse], error) {
@@ -146,6 +157,38 @@ func TestRefusalsMapToTheEnginesErrors(t *testing.T) {
 			require.ErrorAs(t, err, &rl)
 			require.Equal(t, time.Second, rl.After)
 		}},
+		{"unavailable is never a refusal, whatever its reason", func(t *testing.T) error {
+			return refused(t, connect.CodeUnavailable, &connectv1.Refusal{Reason: "ACCOUNT_SERVICE_UNAVAILABLE", RetryAfterSeconds: 5})
+		}, func(t *testing.T, err error) {
+			require.ErrorIs(t, err, handoff.ErrUnavailable)
+		}},
+		{"unavailable with a refusal's reason is still unavailable", func(t *testing.T) error {
+			return refused(t, connect.CodeUnavailable, &connectv1.Refusal{Reason: "REVOKED"})
+		}, func(t *testing.T, err error) {
+			require.ErrorIs(t, err, handoff.ErrUnavailable)
+			require.NotErrorIs(t, err, handoff.ErrGrantRevoked)
+		}},
+		{"database limit", func(t *testing.T) error {
+			return refused(t, connect.CodeFailedPrecondition, &connectv1.Refusal{Reason: "DATABASE_LIMIT"})
+		}, func(t *testing.T, err error) { require.ErrorIs(t, err, handoff.ErrDatabaseLimit) }},
+		{"access of another account", func(t *testing.T) error {
+			return refused(t, connect.CodePermissionDenied, &connectv1.Refusal{Reason: "ACCESS_OTHER_ACCOUNT"})
+		}, func(t *testing.T, err error) { require.ErrorIs(t, err, handoff.ErrAccessOtherAccount) }},
+		{"account deleted", func(t *testing.T) error {
+			return refused(t, connect.CodeFailedPrecondition, &connectv1.Refusal{Reason: "ACCOUNT_DELETED"})
+		}, func(t *testing.T, err error) { require.ErrorIs(t, err, handoff.ErrAccountDeleted) }},
+		{"revoked", func(t *testing.T) error {
+			return refused(t, connect.CodeFailedPrecondition, &connectv1.Refusal{Reason: "REVOKED"})
+		}, func(t *testing.T, err error) { require.ErrorIs(t, err, handoff.ErrGrantRevoked) }},
+		{"plan", func(t *testing.T) error {
+			return refused(t, connect.CodeFailedPrecondition, &connectv1.Refusal{Reason: "PLAN"})
+		}, func(t *testing.T, err error) { require.ErrorIs(t, err, handoff.ErrGrantPlan) }},
+		{"grant too old", func(t *testing.T) error {
+			return refused(t, connect.CodeFailedPrecondition, &connectv1.Refusal{Reason: "GRANT_TOO_OLD"})
+		}, func(t *testing.T, err error) { require.ErrorIs(t, err, handoff.ErrGrantTooOld) }},
+		{"grant invalid", func(t *testing.T) error {
+			return refused(t, connect.CodeInvalidArgument, &connectv1.Refusal{Reason: "GRANT_INVALID"})
+		}, func(t *testing.T, err error) { require.ErrorIs(t, err, handoff.ErrGrantInvalid) }},
 		{"another reason", func(t *testing.T) error {
 			return refused(t, connect.CodePermissionDenied, &connectv1.Refusal{Reason: "BAD_SIGNATURE"})
 		}, func(t *testing.T, err error) {
@@ -168,6 +211,12 @@ func TestRefusalsMapToTheEnginesErrors(t *testing.T) {
 			s := &setupService{reach: tc.answer(t)}
 			tc.check(t, serve(t, s).ReportReach(context.Background(), connecthandoff.ReachReport{}))
 		})
+		t.Run(tc.name+"/renew", func(t *testing.T) {
+			answer := tc.answer(t)
+			s := &setupService{renew: func() (*connectv1.RenewRelayGrantResponse, error) { return nil, answer }}
+			_, err := serve(t, s).RenewRelayGrant(context.Background(), connecthandoff.RenewRequest{})
+			tc.check(t, err)
+		})
 	}
 }
 
@@ -180,6 +229,30 @@ func TestAServiceThatIsGoneIsUnavailable(t *testing.T) {
 	srv.Close()
 	c := connectrpc.New(nil, url)
 	_, err := c.CollectAddress(context.Background(), connecthandoff.CollectRequest{})
-	require.EqualError(t, err, "the connect service refused the call (unavailable)")
-	require.EqualError(t, c.ReportReach(context.Background(), connecthandoff.ReachReport{}), "the connect service refused the call (unavailable)")
+	require.ErrorIs(t, err, handoff.ErrUnavailable)
+	require.ErrorIs(t, c.ReportReach(context.Background(), connecthandoff.ReachReport{}), handoff.ErrUnavailable)
+	_, err = c.RenewRelayGrant(context.Background(), connecthandoff.RenewRequest{})
+	require.ErrorIs(t, err, handoff.ErrUnavailable)
+}
+
+// RenewRelayGrant sends the signed request with its target and reads the
+// new grant; an answer without one is an error.
+func TestRenewRelayGrantSendsTheSignedCallAndReadsTheGrant(t *testing.T) {
+	s := &setupService{renew: func() (*connectv1.RenewRelayGrantResponse, error) {
+		return &connectv1.RenewRelayGrantResponse{RelayGrant: "next"}, nil
+	}}
+	got, err := serve(t, s).RenewRelayGrant(context.Background(), connecthandoff.RenewRequest{
+		RelayGrant: "grant", EnginePublicKey: "key", Time: "at", Signature: "sig",
+		Target: setupcode.Address{Host: "db.example.com", Port: 6543, Database: "app", Tenant: "ref"},
+	})
+	require.NoError(t, err)
+	require.Equal(t, "next", got)
+	r := s.renewed
+	require.Equal(t, []string{"grant", "key", "at", "sig"}, []string{r.GetRelayGrant(), r.GetEnginePublicKey(), r.GetTime(), r.GetSignature()})
+	require.Equal(t, []any{"db.example.com", int32(6543), "app", "ref"},
+		[]any{r.GetTarget().GetHost(), r.GetTarget().GetPort(), r.GetTarget().GetDatabase(), r.GetTarget().GetTenant()})
+
+	s.renew = func() (*connectv1.RenewRelayGrantResponse, error) { return &connectv1.RenewRelayGrantResponse{}, nil }
+	_, err = serve(t, s).RenewRelayGrant(context.Background(), connecthandoff.RenewRequest{})
+	require.EqualError(t, err, "the connect service answered without a relay grant")
 }

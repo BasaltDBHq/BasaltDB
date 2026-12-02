@@ -1,6 +1,7 @@
 // Package connectrpc is the handoff domain's transport to the connect
 // service: the generated ConnectRPC client of its SetupService over HTTPS.
-// It implements handoff.SetupService: it builds the proto requests from the
+// It implements handoff.SetupService (the address hand-off and the renewal
+// of a database relay grant): it builds the proto requests from the
 // calls handoff.Client signs, and maps the service's refusals to the
 // engine's errors in internal/core/connecthandoff.
 package connectrpc
@@ -23,12 +24,32 @@ import (
 // requestTimeout bounds one call when the caller gives no HTTP client.
 const requestTimeout = 20 * time.Second
 
-// The refusals CollectAddress and ReportReach answer with (CONTRACT.md, Connect refusals).
+// The refusals CollectAddress, ReportReach and RenewRelayGrant answer with
+// (CONTRACT.md, Connect refusals).
 const (
-	reasonHandoffUnknown = "HANDOFF_UNKNOWN"
-	reasonClockSkew      = "CLOCK_SKEW"
-	reasonRateLimited    = "RATE_LIMITED"
+	reasonHandoffUnknown     = "HANDOFF_UNKNOWN"
+	reasonClockSkew          = "CLOCK_SKEW"
+	reasonRateLimited        = "RATE_LIMITED"
+	reasonRevoked            = "REVOKED"
+	reasonPlan               = "PLAN"
+	reasonDatabaseLimit      = "DATABASE_LIMIT"
+	reasonAccountDeleted     = "ACCOUNT_DELETED"
+	reasonAccessOtherAccount = "ACCESS_OTHER_ACCOUNT"
+	reasonGrantTooOld        = "GRANT_TOO_OLD"
+	reasonGrantInvalid       = "GRANT_INVALID"
 )
+
+// accountRefusals are the reasons that refuse the account or the grant
+// (CONTRACT.md, Accounts on the connect service).
+var accountRefusals = map[string]error{
+	reasonRevoked:            connecthandoff.ErrRelayRevoked,
+	reasonPlan:               connecthandoff.ErrRelayPlan,
+	reasonDatabaseLimit:      connecthandoff.ErrRelayDatabaseLimit,
+	reasonAccountDeleted:     connecthandoff.ErrRelayAccountDeleted,
+	reasonAccessOtherAccount: connecthandoff.ErrRelayOtherAccount,
+	reasonGrantTooOld:        connecthandoff.ErrRelayGrantTooOld,
+	reasonGrantInvalid:       connecthandoff.ErrRelayGrantInvalid,
+}
 
 // Client is the connect service's SetupService, for handoff.Client.
 type Client struct {
@@ -96,12 +117,35 @@ func (c *Client) ReportRemoved(ctx context.Context, req connecthandoff.RemovedRe
 	return nil
 }
 
+// RenewRelayGrant asks for a new relay grant for req.RelayGrant. Neither
+// grant nor the target is ever put in an error.
+func (c *Client) RenewRelayGrant(ctx context.Context, req connecthandoff.RenewRequest) (string, error) {
+	t := req.Target
+	res, err := c.rpc.RenewRelayGrant(ctx, connect.NewRequest(&connectv1.RenewRelayGrantRequest{
+		RelayGrant: req.RelayGrant, EnginePublicKey: req.EnginePublicKey, Time: req.Time, Signature: req.Signature,
+		Target: &connectv1.Target{Host: t.Host, Port: int32(t.Port), Database: t.Database, Tenant: t.Tenant},
+	}))
+	if err != nil {
+		return "", refusal(err)
+	}
+	if res.Msg.GetRelayGrant() == "" {
+		return "", errors.New("the connect service answered without a relay grant")
+	}
+	return res.Msg.GetRelayGrant(), nil
+}
+
 // refusal maps the service's refusal to the engine's errors. The service's
-// message is never passed on: it is not the engine's to trust.
+// message is never passed on: it is not the engine's to trust. The code
+// unavailable is never a refusal, whatever reason it carries
+// (ACCOUNT_SERVICE_UNAVAILABLE, or a service that cannot be reached): the
+// engine keeps its grant, or keeps polling.
 func refusal(err error) error {
 	var ce *connect.Error
 	if !errors.As(err, &ce) {
 		return fmt.Errorf("the connect service did not answer: %w", err)
+	}
+	if ce.Code() == connect.CodeUnavailable {
+		return connecthandoff.ErrUnavailable
 	}
 	for _, d := range ce.Details() {
 		v, derr := d.Value()
@@ -119,6 +163,9 @@ func refusal(err error) error {
 			return connecthandoff.ErrClockSkew
 		case reasonRateLimited:
 			return &connecthandoff.RateLimitedError{After: time.Duration(max(r.GetRetryAfterSeconds(), 1)) * time.Second}
+		}
+		if refused, ok := accountRefusals[r.GetReason()]; ok {
+			return refused
 		}
 	}
 	return fmt.Errorf("the connect service refused the call (%s)", ce.Code())

@@ -259,9 +259,9 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if ev.Keys != nil {
 		env.keys = ev.Keys
 	}
-	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, log)
-	env.reserves = &reserveSet{dir: env.stateDir}
 	env.handoff = wireHandoff(restart.Handoff)
+	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), log)
+	env.reserves = &reserveSet{dir: env.stateDir}
 	env.reload = askReload
 	if restart.Removal != nil {
 		// A removal on the connect page stops the engine: Serve returns,
@@ -762,6 +762,7 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	deps.Status.Vault, deps.Status.Portal, deps.Status.Plugins = env.vault, env.portal, env.plugins
 	if g := env.grants.Agent(a.Name); g != nil {
 		deps.Status.Relay = g.For(cc.Host, int(cc.Port))
+		g.SetTarget(credentialTarget(env.handoff, cc))
 	}
 	deps.Status.CrashDirs = status.CrashDirs(env.stateDir)
 	deps.Status.Access = func(ctx context.Context) (status.CatalogAccess, error) { return agentAccess(ctx, pool) }

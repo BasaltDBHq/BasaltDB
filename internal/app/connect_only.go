@@ -111,6 +111,21 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 	}, nil
 }
 
+// grantRenewer renews the relay grants with the connect service's
+// RenewRelayGrant, signed with keys; nil without keys.
+func grantRenewer(o handoffOptions, keys handoff.Signer) handoff.GrantRenewer {
+	if keys == nil {
+		return nil
+	}
+	return handoff.NewClient(connectrpc.New(o.HTTP, o.serviceURL()), keys, o.now())
+}
+
+// credentialTarget is the database the agent's credential cc connects to,
+// as a relay grant's renewal names it.
+func credentialTarget(o handoffOptions, cc *pgx.ConnConfig) setupcode.Address {
+	return setupcode.Address(setupcode.ConnTarget(o.Prober.Providers, cc.Host, int(cc.Port), cc.Database, cc.User))
+}
+
 // newRepin is the collect loop of agent a's certificateChanged setup
 // (CONTRACT.md, A changed certificate on persona 2), or nil when it has
 // none, the engine runs as root or its key is refused: the certificate is

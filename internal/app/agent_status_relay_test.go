@@ -11,6 +11,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
+	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handofffiles"
 	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
@@ -26,7 +27,9 @@ const (
 // renewWith answers every renewal with err.
 type renewWith struct{ err error }
 
-func (r renewWith) Renew(context.Context, string) (string, error) { return "", r.err }
+func (r renewWith) Renew(context.Context, string, setupcode.Address) (string, error) {
+	return "", r.err
+}
 
 // relayStatusOf is status for an agent whose database the engine reaches
 // through the relay: a grant issued 12 hours before statusNow, renewed
@@ -41,6 +44,7 @@ func relayStatusOf(operatedBy string, renewer handoff.GrantRenewer, seen *handof
 		g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
 			File: file, Renewer: renewer, EngineID: testEngineID, Agent: "bot", Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
 		})
+		g.SetTarget(setupcode.Address{Host: relayCaseHost, Port: relayCasePort, Database: "postgres"})
 		g.Step(context.Background())
 		if seen != nil {
 			g.Observe(*seen)

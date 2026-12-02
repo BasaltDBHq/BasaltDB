@@ -100,6 +100,7 @@ context-rotate = basalt-engine-rotate.1\n
 context-connect-collect = basalt-connect-collect.1\n
 context-connect-reach = basalt-connect-reach.1\n
 context-connect-removed = basalt-connect-removed.1\n
+context-connect-renew = basalt-connect-renew.1\n
 context-db-relay-auth = basalt-db-relay-auth.1\n
 padding-min = 1024
 padding-max = 32768

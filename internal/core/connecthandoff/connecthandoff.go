@@ -50,6 +50,20 @@ type RemovedReport struct {
 	Signature       string
 }
 
+// RenewRequest is a signed RenewRelayGrant call (CONTRACT.md, Accounts on
+// the connect service, Renewing a relay grant). RelayGrant is the grant the
+// engine holds now, Target the agent's database from its credential
+// (canonical); EnginePublicKey, Time and Signature are as in
+// CollectRequest. The grant and the target name the person's database:
+// nothing logs them.
+type RenewRequest struct {
+	RelayGrant      string
+	Target          setupcode.Address
+	EnginePublicKey string
+	Time            string
+	Signature       string
+}
+
 // The phases of a hold (CONTRACT.md, Connect, The reach check).
 const (
 	// HoldRemoved is RunRemove's hold for a removal link's code: BasaltDB
@@ -97,6 +111,39 @@ var (
 	// ErrClockSkew is CLOCK_SKEW: the engine's clock is more than 5 minutes
 	// off the service's.
 	ErrClockSkew = errors.New("the clock of the bot's machine is more than 5 minutes off")
+)
+
+// ErrUnavailable is the ConnectRPC code unavailable, whatever its reason
+// (ACCOUNT_SERVICE_UNAVAILABLE, or a service that cannot be reached): never
+// a refusal of the account. The engine keeps its grant, or keeps polling.
+var ErrUnavailable = errors.New("the connect service or its account service did not answer; the engine tries again")
+
+// The account refusals of a web-only setup's collect and of a relay grant's
+// renewal (CONTRACT.md, Connect refusals, and Accounts on the connect
+// service). The messages name nothing of another account or database.
+var (
+	// ErrRelayRevoked is REVOKED: the access was turned off in the
+	// BasaltVault account (or moved to another database, or BasaltDB was
+	// removed from it).
+	ErrRelayRevoked = errors.New("the database relay was turned off for this database in the BasaltVault account")
+	// ErrRelayPlan is PLAN: at renewal, the account's limits no longer
+	// allow this database.
+	ErrRelayPlan = errors.New("the BasaltVault plan allows fewer databases through the database relay")
+	// ErrRelayDatabaseLimit is DATABASE_LIMIT: at collect, the account
+	// already uses the relay for as many databases as its limits allow.
+	ErrRelayDatabaseLimit = errors.New("the BasaltVault account already uses the database relay for as many databases as its limits allow")
+	// ErrRelayAccountDeleted is ACCOUNT_DELETED.
+	ErrRelayAccountDeleted = errors.New("the BasaltVault account was deleted")
+	// ErrRelayOtherAccount is ACCESS_OTHER_ACCOUNT: at collect, this
+	// engine's access for this agent is active under another BasaltVault
+	// account.
+	ErrRelayOtherAccount = errors.New("this database access belongs to another BasaltVault account")
+	// ErrRelayGrantTooOld is GRANT_TOO_OLD: the grant expired more than 7
+	// days ago.
+	ErrRelayGrantTooOld = errors.New("the database relay grant ran out more than 7 days ago")
+	// ErrRelayGrantInvalid is GRANT_INVALID: the connect service does not
+	// accept the grant, the key, the signature or the target.
+	ErrRelayGrantInvalid = errors.New("the connect service does not accept the database relay grant")
 )
 
 // RateLimitedError is RATE_LIMITED: wait After before the next call.

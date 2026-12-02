@@ -211,8 +211,3 @@ func uploadError(err error) error {
 	}
 	return cerr
 }
-
-// oldShimListener answers a shim of protocol 1 or older, which writes a
-// JSON-RPC line where HTTP is expected, with the one refusal line it reads
-// as the engine's refusal (the null-id -32001 line), so its client gets the
-// reconnect step instead of the HTTP server's 400.

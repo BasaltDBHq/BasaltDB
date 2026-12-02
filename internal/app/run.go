@@ -259,9 +259,9 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if ev.Keys != nil {
 		env.keys = ev.Keys
 	}
-	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, log)
-	env.reserves = &reserveSet{dir: env.stateDir}
 	env.handoff = wireHandoff(restart.Handoff)
+	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), log)
+	env.reserves = &reserveSet{dir: env.stateDir}
 	env.reload = askReload
 	if restart.Removal != nil {
 		// A removal on the connect page stops the engine: Serve returns,

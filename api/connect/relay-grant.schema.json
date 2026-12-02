@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://basaltvault.app/schemas/relay-grant.v1.json",
   "title": "Database relay grant claims",
-  "description": "The claims of a database relay grant: a JWT in compact JWS form whose header is {\"alg\":\"ES256\",\"typ\":\"basalt-db-relay-grant.v1+jwt\"} (CONTRACT.md, Database relay, The grant). Signed ES256 by the connect service; the relay checks the signature with alg pinned to ES256, the typ exactly and aud equal to its own host. The engine only reads the claims to compare them with the address it collected. Closed: an unknown claim is refused. It holds no database name, user, password or email.",
+  "description": "The claims of a database relay grant: a JWT in compact JWS form whose header is {\"alg\":\"ES256\",\"typ\":\"basalt-db-relay-grant.v1+jwt\",\"kid\":\"<key id>\"} (CONTRACT.md, Database relay, The grant). Signed ES256 by the connect service; kid names its signing key. Each environment (production, staging) has its own signing key, and its relays trust only that environment's published key set (JWKS), checking the key kid names, with alg pinned to ES256, the typ exactly and aud equal to its own host. After a routine rotation the old public key stays in the key set 8 days (the grant's 24 h life plus the 7-day renewal window); a leaked key is removed at once. The engine does not check kid or the signature: it only reads the claims to compare them with the address it collected, and a renewed grant with the one it replaces. Closed: an unknown claim is refused. It holds no database name, user, password or email.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["aud", "sub", "jti", "iat", "exp", "accountId", "agent", "protocol", "host", "port", "limits"],
+  "required": ["aud", "sub", "jti", "iat", "exp", "accountId", "accessId", "agent", "protocol", "host", "port", "limits"],
   "properties": {
     "aud": {
       "type": "string",
@@ -20,7 +20,7 @@
     "jti": {
       "type": "string",
       "format": "uuid",
-      "description": "The grant id. Keys the relay's daily byte counter and its revoke list."
+      "description": "The grant id. It changes at every renewal, so nothing that must outlive one grant is keyed by it: revokes, open connections and usage are keyed by accessId."
     },
     "iat": { "type": "integer", "description": "Issued at: NumericDate, whole seconds." },
     "exp": { "type": "integer", "description": "Expiry: NumericDate, whole seconds, 24 hours after iat." },
@@ -31,12 +31,17 @@
       "pattern": "^[A-Za-z0-9_-]+$",
       "description": "An opaque account id. Not an email address."
     },
+    "accessId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{22}$",
+      "description": "The access id: the account service's opaque id of the database access the grant is for, one agent on one database (CONTRACT.md, Database relay, The grant). The connect service sets it at collect from the hold's access id, which the account service answered at RunSetup, and copies it from the old grant at renewal, never from a request. The relay keys revokes, open connections and usage by it. A renewed grant keeps it; the engine refuses a renewed grant with another accessId."
+    },
     "agent": {
       "type": "string",
       "minLength": 1,
       "maxLength": 50,
       "pattern": "^[a-z][a-z0-9_]*$",
-      "description": "The name of the agent whose database access the grant is for (the engine's agent-name rules, CONTRACT.md, Agents). The relay counts open connections per engine and agent. A renewed grant keeps it; the engine refuses a grant stored for another agent."
+      "description": "The name of the agent whose database access the grant is for (the engine's agent-name rules, CONTRACT.md, Agents). A renewed grant keeps it; the engine refuses a grant stored for another agent."
     },
     "protocol": {
       "type": "string",

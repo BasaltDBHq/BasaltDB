@@ -78,8 +78,6 @@ type ContractDescription struct {
 	EngineKey          string
 	TrustPin           string
 	Summary            []string
-	// Network is the code's network: setupcode.NetworkWebOnly or "".
-	Network string
 }
 
 // ContractNothingToDo is an UPGRADE code whose guard the database already
@@ -248,7 +246,7 @@ func describeContract(s *Setup) ContractDescription {
 		SetupID: p.SetupID, Kind: p.Kind, AgentWord: AgentWord(p), AgentRole: p.Role(), Prefix: p.Prefix,
 		GuardFrom: p.Guard.From, GuardTo: p.Guard.To, ExpiresAt: s.Expires, Fingerprint: p.Fingerprint(),
 		Summary:  setupcode.Summary(p, setupcode.SummaryState{GuardVersion: p.Guard.From}, s.prov),
-		TrustPin: p.TrustPin, Network: p.Network,
+		TrustPin: p.TrustPin,
 	}
 	if t := p.Target; t != nil {
 		d.Target = &ContractTarget{Host: t.Host, Port: t.Port, Database: t.Database, Tenant: t.Tenant}

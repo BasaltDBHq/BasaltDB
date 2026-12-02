@@ -82,6 +82,25 @@ func TestConnectRemovedBody(t *testing.T) {
 	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectRemoved, body, collect), "a collect signature")
 }
 
+// The renewal body is the contract's example (CONTRACT.md, Renewing a relay
+// grant): the context line, the audience, the grant's jti and the time, with
+// nothing after the time; it verifies only under its own context.
+func TestConnectRenewBody(t *testing.T) {
+	t.Parallel()
+	const jti, at = "01a1f78c-52b8-7c3a-9f00-0000000000f1", "2026-12-02T06:00:00Z"
+	want := "basalt-connect-renew.1\nconnect.basaltvault.app\n" + jti + "\n" + at
+	require.Equal(t, want, string(ContextConnectRenew)+string(ConnectRenewBody(jti, at)))
+
+	keys, err := GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	body := ConnectRenewBody(jti, at)
+	sig, err := keys.Sign(ContextConnectRenew, body)
+	require.NoError(t, err)
+	require.NoError(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectRenew, body, sig))
+	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectCollect, body, sig), "another context")
+	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectRenew, ConnectRenewBody("01a1f78c-52b8-7c3a-9f00-0000000000f2", at), sig), "another grant")
+}
+
 // The bytes the engine signs to answer the database relay's challenge
 // (CONTRACT.md, Database relay, The socket), as a fixed vector the relay
 // service checks its own verifier against: the context line, the challenge

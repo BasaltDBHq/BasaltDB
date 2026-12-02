@@ -3427,9 +3427,10 @@ var file_basalt_connect_v1_connect_proto_extTypes = []protoimpl.ExtensionInfo{
 // Extension fields to descriptorpb.FieldOptions.
 var (
 	// A field whose value must stay out of logs: the admin connection string,
-	// the hand-off ticket and every field that names the person's database,
-	// the sign-in values (Google's one-time code, its verifier and the ID
-	// token) and the database relay grant. Nothing may write it to a log, a
+	// the hand-off ticket, the database addresses the hand-off and the setup
+	// checks return or a DATABASE_LIMIT refusal names, the sign-in values
+	// (Google's one-time code, its verifier and the ID token) and the database
+	// relay grant. Nothing may write it to a log, a
 	// trace, an error report or a metric label.
 	// The number is from the in-house range; a program that also links another
 	// extension of FieldOptions with this number would not start.

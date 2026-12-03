@@ -114,9 +114,12 @@ const (
 	// computer that was paused wakes it late, so it looks again often.
 	grantRecheck = time.Minute
 	// grantBackoffMin and grantBackoffMax bound the wait after a renewal
-	// the connect service did not answer.
+	// the connect service did not answer. A grant lives 10 minutes and is
+	// renewed at 5, so the cap stays well under half its life: a short
+	// outage of the connect service leaves the engine without a grant for
+	// at most about this long after the service is back.
 	grantBackoffMin = time.Minute
-	grantBackoffMax = 30 * time.Minute
+	grantBackoffMax = 2 * time.Minute
 	// grantBackoffDoublings caps the shift, past grantBackoffMax already.
 	grantBackoffDoublings = 10
 	// grantRenewTimeout bounds one renewal call, and the wait a new

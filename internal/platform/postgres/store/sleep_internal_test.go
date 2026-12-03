@@ -502,4 +502,10 @@ func TestConnectionLostIsOnlyALostConnection(t *testing.T) {
 	require.True(t, connectionLost(fmt.Errorf("failed to read frame header: %w", syscall.ECONNRESET)))
 	const byteLimitClose = 4003
 	require.False(t, connectionLost(fmt.Errorf("receive message failed: %w", &pgdial.RelayClosedError{Code: byteLimitClose})))
+	// The relay closes every connection at its grant's exp: a read cut by
+	// that close runs once more, on a connection with the renewed grant.
+	const grantExpiredClose = 4100
+	require.True(t, connectionLost(fmt.Errorf("receive message failed: %w", &pgdial.RelayClosedError{Code: grantExpiredClose})))
+	const byteLimitRelayClose = 4103
+	require.False(t, connectionLost(fmt.Errorf("receive message failed: %w", &pgdial.RelayClosedError{Code: byteLimitRelayClose})))
 }

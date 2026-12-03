@@ -846,6 +846,8 @@ func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
 		require.Equal(t, 25*time.Minute, cfg.MaxConnLifetime)
 		require.Less(t, cfg.MaxConnLifetime+cfg.MaxConnLifetimeJitter, 30*time.Minute)
 		require.Equal(t, 5*time.Minute, cfg.MaxConnIdleTime)
+		require.NotNil(t, cfg.PrepareConn, "and before the grant's exp (retiring)")
+		require.NotNil(t, cfg.AfterRelease)
 	})
 	t.Run("a direct pool keeps its settings", func(t *testing.T) {
 		base := pool(t, dsn)
@@ -861,6 +863,8 @@ func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
 			require.Equal(t, base.MaxConnLifetime, cfg.MaxConnLifetime, name)
 			require.Equal(t, base.MaxConnLifetimeJitter, cfg.MaxConnLifetimeJitter, name)
 			require.Equal(t, base.MaxConnIdleTime, cfg.MaxConnIdleTime, name)
+			require.Nil(t, cfg.PrepareConn, name)
+			require.Nil(t, cfg.AfterRelease, name)
 		}
 	})
 }

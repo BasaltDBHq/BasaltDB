@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://basaltvault.app/schemas/relay-grant.v1.json",
   "title": "Database relay grant claims",
-  "description": "The claims of a database relay grant: a JWT in compact JWS form whose header is {\"alg\":\"ES256\",\"typ\":\"basalt-db-relay-grant.v1+jwt\",\"kid\":\"<key id>\"} (CONTRACT.md, Database relay, The grant). Signed ES256 by the connect service; kid names its signing key. Each environment (production, staging) has its own signing key, and its relays trust only that environment's published key set (JWKS), checking the key kid names, with alg pinned to ES256, the typ exactly and aud equal to its own host. After a routine rotation the old public key stays in the key set 8 days (the grant's 24 h life plus the 7-day renewal window); a leaked key is removed at once. The engine does not check kid or the signature: it only reads the claims to compare them with the address it collected, and a renewed grant with the one it replaces. Closed: an unknown claim is refused. It holds no database name, user, password or email.",
+  "description": "The claims of a database relay grant: a JWT in compact JWS form whose header is {\"alg\":\"ES256\",\"typ\":\"basalt-db-relay-grant.v1+jwt\",\"kid\":\"<key id>\"} (CONTRACT.md, Database relay, The grant). Signed ES256 by the connect service; kid names its signing key. Each environment (production, staging) has its own signing key, and its relays trust only that environment's published key set (JWKS), checking the key kid names, with alg pinned to ES256, the typ exactly and aud equal to its own host. After a routine rotation the old public key stays in the key set 7 days and 10 minutes (the grant's 10-minute life plus the 7-day renewal window); a leaked key is removed at once. The engine does not check kid or the signature: it only reads the claims to compare them with the address it collected, and a renewed grant with the one it replaces. Closed: an unknown claim is refused. It holds no database name, user, password or email.",
   "type": "object",
   "additionalProperties": false,
   "required": ["aud", "sub", "jti", "iat", "exp", "accountId", "accessId", "agent", "protocol", "host", "port", "limits"],
@@ -25,7 +25,7 @@
       "description": "The grant id. It changes at every renewal, so nothing that must outlive one grant is keyed by it: revokes, open connections and usage are keyed by accessId."
     },
     "iat": { "type": "integer", "description": "Issued at: NumericDate, whole seconds." },
-    "exp": { "type": "integer", "description": "Expiry: NumericDate, whole seconds, 24 hours after iat." },
+    "exp": { "type": "integer", "description": "Expiry: NumericDate, whole seconds, 10 minutes after iat. The relay refuses a grant whose exp - iat is over 10 minutes and 60 seconds, and closes every connection at its grant's exp." },
     "accountId": {
       "type": "string",
       "minLength": 1,

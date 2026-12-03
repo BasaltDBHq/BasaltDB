@@ -24,6 +24,12 @@ import (
 // with a code of its own (*pgdial.RelayClosedError: a byte cap, a revoked
 // grant), a timeout, and the caller's own context ending are not a lost
 // connection.
+// connectionLost reports whether err is a connection that died under a
+// statement: a read then runs once more on another connection. Through the
+// database relay, the relay's close at the grant's expiry (GRANT_EXPIRED,
+// which also ends a revoked grant) is one: the pool's next connection uses
+// the renewed grant, or is refused when there is none. Any other close code
+// of the relay is not: it would refuse the next connection the same way.
 func connectionLost(err error) bool {
 	var (
 		pe *pgconn.PgError
@@ -31,8 +37,11 @@ func connectionLost(err error) bool {
 		rc *pgdial.RelayClosedError
 		ne net.Error
 	)
+	if errors.As(err, &rc) {
+		return rc.GrantExpired()
+	}
 	switch {
-	case err == nil, errors.As(err, &pe), errors.As(err, &ce), errors.As(err, &rc),
+	case err == nil, errors.As(err, &pe), errors.As(err, &ce),
 		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), pgconn.Timeout(err):
 		return false
 	case errors.Is(err, pgconn.ErrConnClosed), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),

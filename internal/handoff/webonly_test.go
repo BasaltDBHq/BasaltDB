@@ -36,13 +36,13 @@ func TestWebOnlyCheck(t *testing.T) {
 		host  string
 		want  bool
 	}{
-		"web-only":                             {map[string]string{"db.example.com": "198.18.0.1", RelayControlHost: "198.18.0.1"}, httpsOK, "db.example.com", true},
-		"web-only, no database host yet":       {map[string]string{RelayControlHost: "198.18.0.1"}, httpsOK, "", true},
-		"real private address":                 {map[string]string{"db.example.com": "10.0.0.5", RelayControlHost: "203.0.113.9"}, httpsOK, "db.example.com", false},
-		"normal network":                       {map[string]string{"db.example.com": "203.0.113.7", RelayControlHost: "203.0.113.9"}, httpsOK, "db.example.com", false},
-		"private database on a normal network": {map[string]string{"db.example.com": "198.18.0.1", RelayControlHost: "203.0.113.9"}, httpsOK, "db.example.com", false},
-		"https does not work":                  {map[string]string{"db.example.com": "198.18.0.1", RelayControlHost: "198.18.0.1"}, httpsDown, "db.example.com", false},
-		"an IP literal proves nothing":         {map[string]string{RelayControlHost: "198.18.0.1"}, httpsOK, "198.18.0.1", false},
+		"web-only":                             {map[string]string{"db.example.com": "198.18.0.1", relayControlHost(): "198.18.0.1"}, httpsOK, "db.example.com", true},
+		"web-only, no database host yet":       {map[string]string{relayControlHost(): "198.18.0.1"}, httpsOK, "", true},
+		"real private address":                 {map[string]string{"db.example.com": "10.0.0.5", relayControlHost(): "203.0.113.9"}, httpsOK, "db.example.com", false},
+		"normal network":                       {map[string]string{"db.example.com": "203.0.113.7", relayControlHost(): "203.0.113.9"}, httpsOK, "db.example.com", false},
+		"private database on a normal network": {map[string]string{"db.example.com": "198.18.0.1", relayControlHost(): "203.0.113.9"}, httpsOK, "db.example.com", false},
+		"https does not work":                  {map[string]string{"db.example.com": "198.18.0.1", relayControlHost(): "198.18.0.1"}, httpsDown, "db.example.com", false},
+		"an IP literal proves nothing":         {map[string]string{relayControlHost(): "198.18.0.1"}, httpsOK, "198.18.0.1", false},
 		"control name does not resolve":        {map[string]string{"db.example.com": "198.18.0.1"}, httpsOK, "db.example.com", false},
 	}
 	for name, c := range cases {
@@ -66,12 +66,12 @@ func TestResolveReportsWebOnly(t *testing.T) {
 		require.True(t, ok)
 		return got.Reason, err
 	}
-	got, err := reason(map[string]string{"db.example.com": "198.18.0.1", RelayControlHost: "198.18.0.1"})
+	got, err := reason(map[string]string{"db.example.com": "198.18.0.1", relayControlHost(): "198.18.0.1"})
 	require.Equal(t, ReasonWebOnlyNetwork, got)
 	require.ErrorIs(t, err, ErrUnreachable)
 	require.NotErrorIs(t, err, setupcode.ErrAddressInvalid)
 
-	got, err = reason(map[string]string{"db.example.com": "10.0.0.5", RelayControlHost: "203.0.113.9"})
+	got, err = reason(map[string]string{"db.example.com": "10.0.0.5", relayControlHost(): "203.0.113.9"})
 	require.Equal(t, ReasonAddressRefused, got)
 	require.ErrorIs(t, err, setupcode.ErrAddressInvalid)
 }

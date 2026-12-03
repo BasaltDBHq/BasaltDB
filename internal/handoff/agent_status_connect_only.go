@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 )
@@ -32,7 +34,7 @@ const connectOnlyExpiredHold = "Waiting for a setup already started on the conne
 
 // connectPortal is where a connect-only code is pasted when its link does
 // not fit the link budget.
-const connectPortal = "portal.basaltvault.app/connect"
+const connectPortal = controlplane.PortalHost + links.ConnectPath
 
 // connectOnlySteps: the person opens the connect link (the code pasted at
 // the portal when the link does not fit), pastes the database's connection

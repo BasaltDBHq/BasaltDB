@@ -114,7 +114,7 @@ func newKeptFixture(t *testing.T, names []string, scoped ...string) *keptFixture
 		store: store, cfg: f.cfg, configPath: f.configPath, agents: f.agents, euid: os.Geteuid(), goos: runtimeGOOS(),
 		log: slog.New(slog.DiscardHandler),
 	}
-	f.pk, err = passkeytest.New(passkey.Production)
+	f.pk, err = passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(context.Background(), f.d.Admin, f.pk.Credential(), "app"))
 

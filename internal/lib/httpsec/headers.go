@@ -26,35 +26,28 @@ func Headers() func(http.Handler) http.Handler {
 	}
 }
 
-// PortalCSP is the policy the hosted portal serves its pages with
-// (web/_headers; a test fails on drift): the engine's own, plus connect-src
-// naming the Vault and nothing else (CONTRACT.md, Page relay channel, The page's
-// socket), so a short link's page can open its session through
-// wss://relay.basaltvault.app. The portal pages never fetch their own
-// origin, so connect-src lists no 'self'. The engine's own pages keep
-// cspPolicy: they fetch only their own origin and never open the Vault.
-const PortalCSP = "default-src 'self'; connect-src wss://relay.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-
 // ExpectedPortal is the header set the portal must serve its pages with:
-// Expected's, with PortalCSP.
-func ExpectedPortal() http.Header {
+// Expected's, with the portal's policy csp (web/_headers; a test fails on
+// drift). That policy is the engine's own plus connect-src naming the Vault
+// and nothing else (CONTRACT.md, Page relay channel, The page's socket); the
+// portal pages never fetch their own origin, so connect-src lists no
+// 'self'. The engine's own pages keep cspPolicy: they fetch only their own
+// origin and never open the Vault.
+func ExpectedPortal(csp string) http.Header {
 	h := Expected()
-	h.Set("Content-Security-Policy", PortalCSP)
+	h.Set("Content-Security-Policy", csp)
 	return h
 }
 
-// ConnectPageCSP is the portal's connect page policy (CONTRACT.md, The
-// connect page): the pages' policy with connect-src naming the connect
-// service, its one other origin. The portal's edge function serves it
-// (web/edge/portal.js CONNECT_CSP; a test fails on drift). The engine never
-// serves the connect page.
-const ConnectPageCSP = "default-src 'self'; connect-src https://connect.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-
 // ExpectedConnectPage is the header set the portal must serve the connect
-// page with: Expected's, with ConnectPageCSP, and never stored.
-func ExpectedConnectPage() http.Header {
+// page with: Expected's, with the connect page's policy csp, and never
+// stored. That policy is the pages' policy with connect-src naming the
+// connect service, its one other origin (CONTRACT.md, The connect page);
+// the portal's edge function serves it (web/edge/portal.js CONNECT_CSP; a
+// test fails on drift). The engine never serves the connect page.
+func ExpectedConnectPage(csp string) http.Header {
 	h := Expected()
-	h.Set("Content-Security-Policy", ConnectPageCSP)
+	h.Set("Content-Security-Policy", csp)
 	h.Set("Cache-Control", "no-store")
 	return h
 }

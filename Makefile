@@ -23,8 +23,9 @@ lint: deps ## Run golangci-lint (includes formatters check and a config check)
 	@$(GOLANGCI) run -c .golangci.yml ./...
 
 .PHONY: vet
-vet: ## go vet
+vet: ## go vet, with no tag and with each other control plane profile (staging, local), and each profile's own test
 	@go vet ./...
+	@for t in staging local; do go vet -tags $$t ./... && go test -count=1 -tags $$t ./internal/core/controlplane/ || exit 1; done
 
 .PHONY: deadcode
 deadcode: bin/deadcode ## Fail on dead code not in scripts/deadcode-allowlist.txt, and on entries there that are no longer dead (linux and darwin)
@@ -140,6 +141,7 @@ install-sh-check: ## POSIX syntax, default repo, and archive names for install.s
 	@grep -Fq 'name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"' .goreleaser.yaml
 	@grep -Fq 'goos: [linux, darwin]' .goreleaser.yaml
 	@grep -Fq 'goarch: [amd64, arm64]' .goreleaser.yaml
+	@if grep -nE -- '-tags|^[[:space:]]*-?[[:space:]]*tags:' .goreleaser.yaml; then echo '.goreleaser.yaml must build with no build tag: a tag picks another control plane profile' >&2; exit 1; fi
 	@grep -Fq 'mod_timestamp: "{{ .CommitTimestamp }}"' .goreleaser.yaml
 	@grep -Fq 'SOURCE_DATE_EPOCH={{ .CommitTimestamp }}' .goreleaser.yaml
 	@test "$$(grep -Fc 'mtime: "{{ .CommitDate }}"' .goreleaser.yaml)" -ge 6

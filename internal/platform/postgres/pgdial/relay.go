@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	coretrust "github.com/basaltdbhq/basaltdb/internal/core/trustprofile"
 	"github.com/basaltdbhq/basaltdb/internal/platform/provider/supabase"
@@ -271,7 +272,7 @@ var noRedirects = &http.Client{CheckRedirect: func(*http.Request, []*http.Reques
 // signature covers.
 func (r *Relay) endpoint() (endpoint, host string, err error) {
 	if r.url == "" {
-		if !slices.Contains(relaygrant.RelayHosts, r.grant.RelayHost) {
+		if !controlplane.IsRelayHost(r.grant.RelayHost) {
 			return "", "", errors.New("pgdial: the grant names a database relay this engine does not know")
 		}
 		return "wss://" + r.grant.RelayHost + "/v1/engines/" + r.grant.EngineID + "/database", r.grant.RelayHost, nil

@@ -9,13 +9,14 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 )
 
 const (
-	// Portal is the hosted pages' origin (not live yet), the only one an
-	// agent-operated engine uses (CONTRACT.md, Page origins; CO-8). Its
-	// passkeys use RP ID basaltvault.app, which never changes.
-	Portal = "https://portal.basaltvault.app"
+	// Portal is the hosted pages' origin, the control plane's, the only
+	// one an agent-operated engine uses (CONTRACT.md, Page origins).
+	Portal = controlplane.PortalOrigin
 	// DefaultLocal is the engine's local pages, the default base until
 	// hosting exists.
 	DefaultLocal = "http://localhost:8787"

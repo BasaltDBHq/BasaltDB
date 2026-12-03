@@ -568,6 +568,61 @@ func TestOneStrictJSONReader(t *testing.T) {
 		"decode strict JSON with strictjson.Decode (internal/lib/strictjson)")
 }
 
+// --- Trusted hosts -------------------------------------------------------
+
+// controlPlaneHome holds the profiles of the control plane: the only place
+// a hosted host is spelled. Everything else reads internal/core/controlplane.
+var controlPlaneHome = "internal/core/controlplane"
+
+// hostedDomain is the domain every hosted service of the control plane is
+// under.
+const hostedDomain = "basaltvault.app"
+
+// hostLiteralFindings are the string literals that name a host under
+// hostedDomain outside the profiles.
+func hostLiteralFindings(pkgs map[string]*goPkg) ([]string, int) {
+	var out []string
+	files := eachFile(pkgs, func(rel, file string, f *ast.File, _ map[string]string) {
+		if underAny(rel, []string{controlPlaneHome}) {
+			return
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			if v, ok := n.(ast.Expr); ok {
+				if s, ok := stringValue(v); ok && strings.Contains(s, hostedDomain) {
+					out = append(out, file+": a "+hostedDomain+" host")
+				}
+			}
+			return true
+		})
+	})
+	return tally(out), files
+}
+
+// hostLiteralsAllowed are the hosted links that are not the control plane:
+// the documentation site, which no check trusts, spelled once.
+var hostLiteralsAllowed = map[string]string{
+	"internal/core/toolresult/toolresult.go: a basaltvault.app host": "toolresult.DocsBase, the docs site every docs link starts with",
+}
+
+func TestTrustedHostsLiveInTheControlPlane(t *testing.T) {
+	findings, files := hostLiteralFindings(moduleTree(t))
+	requireRule(t, findings, files, hostLiteralsAllowed,
+		"a hosted host (portal, connect, relay, passkey RP ID, Vault) is spelled only in a profile under "+
+			controlPlaneHome+"; read it from controlplane")
+}
+
+func TestTrustedHostRuleCatchesProbes(t *testing.T) {
+	pkgs := probeTree(t, map[string]string{
+		"internal/core/controlplane/production.go": "package controlplane\nconst portalHost = \"portal." + hostedDomain + "\"\n",
+		"internal/bad/bad.go":                      "package bad\nconst Relay = \"wss://relay." + hostedDomain + "\"\n// a comment naming portal." + hostedDomain + " is fine\n",
+	})
+	findings, _ := hostLiteralFindings(pkgs)
+	want := []string{"internal/bad/bad.go: a " + hostedDomain + " host"}
+	if !reflect.DeepEqual(findings, want) {
+		t.Fatalf("findings = %v, want %v", findings, want)
+	}
+}
+
 // --- Probes --------------------------------------------------------------
 
 // probeTree writes files (path -> source) under a new module and parses it.

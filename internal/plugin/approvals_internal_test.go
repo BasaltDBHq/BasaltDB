@@ -117,7 +117,7 @@ func (l pluginLedgers) person(t *testing.T) *passkeytest.Authenticator {
 
 func registerPerson(t *testing.T, d *guardtest.DB) *passkeytest.Authenticator {
 	t.Helper()
-	p, err := passkeytest.New(passkey.Production)
+	p, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(context.Background(), d.Admin, p.Credential(), "app"))
 	return p

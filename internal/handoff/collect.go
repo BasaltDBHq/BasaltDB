@@ -7,12 +7,14 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/connecthandoff"
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 )
 
-// ServiceURL is the connect service the engine collects from.
-const ServiceURL = "https://" + channel.ConnectAudience
+// ServiceURL is the connect service the engine collects from: the control
+// plane's.
+const ServiceURL = controlplane.ConnectURL
 
 // collectTimeout bounds one CollectAddress or ReportReach call.
 const collectTimeout = 20 * time.Second

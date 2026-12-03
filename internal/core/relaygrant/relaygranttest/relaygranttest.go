@@ -12,6 +12,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 )
 
@@ -52,7 +53,7 @@ type Claims struct {
 func For(engineID, host string, port int) Claims {
 	now := time.Now().Truncate(time.Second)
 	return Claims{
-		Aud: relaygrant.RelayHosts[0], Sub: engineID, Jti: "0193a1f7-8c52-7b8a-9c3a-9f0000000001",
+		Aud: controlplane.RelayHosts()[0], Sub: engineID, Jti: "0193a1f7-8c52-7b8a-9c3a-9f0000000001",
 		Iat: now.Unix(), Exp: now.Add(lifetime).Unix(), AccountID: "acct_test", AccessID: AccessID, Agent: "bot", Protocol: relaygrant.ProtocolPostgres,
 		Host: host, Port: port, Limits: relaygrant.Limits{OpenConnections: freeConnections, DailyBytes: freeBytes},
 	}

@@ -71,7 +71,7 @@ func newRelayEnvWith(t *testing.T, opts vaulttest.Options) *relayEnv {
 	d := guardtest.New(t).WithDemo(t)
 	leads := []string{"public.leads"}
 	bot := d.NewAgent(t, "bot", leads, leads)
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(ctx, d.Admin, person.Credential(), "app"))
 

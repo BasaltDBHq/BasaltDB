@@ -28,7 +28,7 @@ func TestPagesOfferOnlyThisDatabasesActivePasskeys(t *testing.T) {
 	other, err := passkeytest.New(pages)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(ctx, admin, other.Credential(), "laptop"))
-	portal, err := passkeytest.New(passkey.Production)
+	portal, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(ctx, admin, portal.Credential(), "portal phone"))
 	revoked, err := passkeytest.New(pages)

@@ -223,13 +223,13 @@ func TestAgentCannotForgePluginApproved(t *testing.T) {
 		}
 	})
 	t.Run("made-up assertions", func(t *testing.T) {
-		forger, err := passkeytest.New(passkey.Production)
+		forger, err := passkeytest.New(passkey.Portal)
 		require.NoError(t, err)
 		forger.ID = p.ID
 		_, err = guard.SubmitPluginApproval(ctx, a.Conn, signPlugin(t, forger, opened))
 		requireInvalid(t, err, "bad passkey signature")
 
-		stranger, err := passkeytest.New(passkey.Production)
+		stranger, err := passkeytest.New(passkey.Portal)
 		require.NoError(t, err)
 		_, err = guard.SubmitPluginApproval(ctx, a.Conn, signPlugin(t, stranger, opened))
 		requireInvalid(t, err, "unknown passkey")

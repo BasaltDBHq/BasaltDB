@@ -78,7 +78,7 @@ func TestVaultSessionOnAnUnsafeGuardAnswersAsLoopback(t *testing.T) {
 		return rec.Code, rec.Body.String()
 	}
 
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	as, err := person.Sign(passkeytest.Challenge("{}"), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)

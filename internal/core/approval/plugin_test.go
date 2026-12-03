@@ -214,7 +214,7 @@ func TestVerifyPlugin(t *testing.T) {
 	t.Parallel()
 	v := readPluginVectors(t).Vectors[2]
 	id := pluginID(t, v.Binding)
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	as, err := person.Sign(passkeytest.Challenge(v.Binding), passkeytest.FlagsUPUV, nil)
 	require.NoError(t, err)

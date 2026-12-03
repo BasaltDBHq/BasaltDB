@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 )
 
 // SigningContext is the line every input the engine's signing key signs
@@ -50,8 +52,8 @@ const (
 
 // ConnectAudience is the connect service's host, the audience every
 // basalt-connect-collect.1, basalt-connect-reach.1, basalt-connect-removed.1
-// and basalt-connect-renew.1 signature names.
-const ConnectAudience = "connect.basaltvault.app"
+// and basalt-connect-renew.1 signature names: the control plane's.
+const ConnectAudience = controlplane.ConnectAudience
 
 // ConnectCollectBody is what follows the basalt-connect-collect.1 line:
 // the audience, the setupId, the setup fingerprint as printed and the time

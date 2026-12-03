@@ -117,7 +117,7 @@ func TestRevertDoesNotDependOnTheSessionZone(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			d, a := zoneDB(t)
-			signer, err := passkeytest.New(passkey.Production)
+			signer, err := passkeytest.New(passkey.Portal)
 			require.NoError(t, err)
 			require.NoError(t, guard.RegisterPasskey(ctx, d.Admin, signer.Credential(), "app"))
 			limits := action.DefaultLimits()
@@ -240,7 +240,7 @@ func TestAWriteThatSkipsTheEngineStoresTheEngineImages(t *testing.T) {
 			0.1::float8 + 0.2::float8, 1234.5, 'note' FROM generate_series(1, 4) g`)
 	tables := []string{"public.readings"}
 	a := d.NewAgent(t, "bot", tables, tables)
-	signer, err := passkeytest.New(passkey.Production)
+	signer, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(ctx, d.Admin, signer.Credential(), "app"))
 
@@ -348,7 +348,7 @@ func blobDB(t *testing.T) (*guardtest.DB, *guardtest.Agent, *passkeytest.Authent
 			0.1::float8 + 0.2::float8, '\x00ff41'::bytea, 'note' FROM generate_series(1, 4) g`)
 	tables := []string{"public.files"}
 	a := d.NewAgent(t, "bot", tables, tables)
-	signer, err := passkeytest.New(passkey.Production)
+	signer, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(context.Background(), d.Admin, signer.Credential(), "app"))
 	return d, a, signer

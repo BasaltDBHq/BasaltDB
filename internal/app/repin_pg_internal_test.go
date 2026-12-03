@@ -73,7 +73,7 @@ func newRotationFixture(t *testing.T) rotationFixture {
 	t.Helper()
 	d := guardtest.New(t).WithDemo(t)
 	d.NewAgent(t, "bot", []string{"public.leads"}, []string{"public.leads"})
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(context.Background(), d.Admin, person.Credential(), "app"))
 

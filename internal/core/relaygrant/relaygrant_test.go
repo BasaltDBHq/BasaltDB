@@ -9,6 +9,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 )
@@ -107,7 +108,7 @@ func TestParseRefusesWhatTheSchemaRefuses(t *testing.T) {
 		"a numeric accessId": relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["accessId"] = 7 })),
 		"no exp":             relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "exp") })),
 		"no iat":             relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { delete(m, "iat") })),
-		"an aud array":       relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["aud"] = []string{relaygrant.RelayHosts[0]} })),
+		"an aud array":       relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["aud"] = []string{controlplane.RelayHosts()[0]} })),
 		"a fractional exp":   relaygranttest.Signed(t, typ, claims(func(m jwt.MapClaims) { m["exp"] = 1.5 })),
 		"no typ":             relaygranttest.Signed(t, nil, claims(func(jwt.MapClaims) {})),
 		"another typ":        relaygranttest.Signed(t, map[string]any{"typ": "JWT"}, claims(func(jwt.MapClaims) {})),

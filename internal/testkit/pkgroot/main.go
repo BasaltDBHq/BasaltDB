@@ -82,6 +82,7 @@ func useSetupConnect(ctx context.Context) {
 func useSetupRelay() {
 	_ = setup.EngineID(nil)
 	_ = setup.RelayHosts()
+	_ = setup.CurrentControlPlane()
 }
 
 func useTrustpin() {

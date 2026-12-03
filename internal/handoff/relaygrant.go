@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
@@ -114,14 +115,27 @@ const (
 	// computer that was paused wakes it late, so it looks again often.
 	grantRecheck = time.Minute
 	// grantBackoffMin and grantBackoffMax bound the wait after a renewal
-	// the connect service did not answer.
+	// the connect service did not answer. A grant lives 10 minutes and is
+	// renewed at 5, so the cap stays well under half its life: a short
+	// outage of the connect service leaves the engine without a grant for
+	// at most about this long after the service is back.
 	grantBackoffMin = time.Minute
-	grantBackoffMax = 30 * time.Minute
+	grantBackoffMax = 2 * time.Minute
 	// grantBackoffDoublings caps the shift, past grantBackoffMax already.
 	grantBackoffDoublings = 10
 	// grantRenewTimeout bounds one renewal call, and the wait a new
 	// connection spends on a renewal before it dials.
 	grantRenewTimeout = 15 * time.Second
+	// grantRenewFrom and grantRenewSpread place a grant's renewal at a
+	// random point from 40% to 50% of its life, so an engine's agents,
+	// whose renewals share one rate per engine key at the connect service,
+	// do not all ask at once.
+	grantRenewFrom   = 0.4
+	grantRenewSpread = 0.1
+	// grantRateJitter is the most added at random to the wait the connect
+	// service asks for after RATE_LIMITED, so agents told the same wait
+	// do not all come back in the same second.
+	grantRateJitter = 10 * time.Second
 )
 
 // RelayOutcome is how one dial through the relay ended, for status: it
@@ -164,6 +178,19 @@ type RelayGrants struct {
 	limitChanged func()
 	token        string
 	grant        relaygrant.Grant
+	// received is when this machine got the grant, by its own clock, and
+	// renewFrac where in the grant's life it renews. The engine never
+	// compares the connect service's iat or exp with its own clock: its
+	// renewal and the grant's expiry are received plus a part of the life
+	// (exp - iat), so an engine clock that is off by minutes still renews
+	// in time.
+	received  time.Time
+	renewFrac float64
+	// renewNow is set when the relay refused a dial GRANT_EXPIRED: the
+	// grant is renewed at once, whatever this machine thinks its age is.
+	renewNow bool
+	// jitter is a random number in [0, 1).
+	jitter func() float64
 	// refused is the renewal refusal that stopped renewing, until a new
 	// grant is stored.
 	refused error
@@ -187,6 +214,9 @@ type RelayGrantOptions struct {
 	Agent string
 	Now   func() time.Time
 	Log   *slog.Logger
+	// Jitter is a random number in [0, 1), for the renewal's point in the
+	// grant's life and the wait after RATE_LIMITED; nil is math/rand.
+	Jitter func() float64
 }
 
 // NewRelayGrants reads the stored grant. A file that does not hold a grant
@@ -196,7 +226,10 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 	if o.File == nil || o.EngineID == "" || o.Agent == "" || o.Now == nil || o.Log == nil {
 		panic("handoff: relay grants need a file, the engine id, a clock and a logger")
 	}
-	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: o.Now, log: o.Log}
+	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: o.Now, log: o.Log, jitter: o.Jitter}
+	if g.jitter == nil {
+		g.jitter = rand.Float64
+	}
 	token, err := o.File.Load()
 	switch {
 	case err != nil:
@@ -209,8 +242,52 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 			break
 		}
 		g.token, g.grant = token, gr
+		g.stamp(loadedAt(gr, g.now()))
 	}
 	return g
+}
+
+// loadedAt is the receipt time of a grant read from the file at start,
+// when the time it was received is not known: its age by this machine's
+// clock (now - iat), held between none and its whole life. A clock that
+// runs ahead renews early; one that runs behind renews late, and a dial
+// the relay then refuses GRANT_EXPIRED renews at once.
+func loadedAt(gr relaygrant.Grant, now time.Time) time.Time {
+	age := min(max(now.Sub(gr.IssuedAt), 0), gr.ExpiresAt.Sub(gr.IssuedAt))
+	return now.Add(-age)
+}
+
+// stamp records, under mu, that the stored grant was received at, and picks
+// where in its life it renews.
+func (g *RelayGrants) stamp(at time.Time) {
+	g.received = at
+	g.renewFrac = grantRenewFrom + grantRenewSpread*g.jitter()
+	g.renewNow = false
+}
+
+// life is the grant's own life, exp - iat: the connect service's two
+// times, never compared with this machine's clock.
+func life(gr relaygrant.Grant) time.Duration { return gr.ExpiresAt.Sub(gr.IssuedAt) }
+
+// localExpiry is when the stored grant runs out by this machine's clock.
+func (g *RelayGrants) localExpiry() time.Time { return g.received.Add(life(g.grant)) }
+
+// renewAt is when the stored grant is due for renewal by this machine's
+// clock.
+func (g *RelayGrants) renewAt() time.Time {
+	return g.received.Add(time.Duration(float64(life(g.grant)) * g.renewFrac))
+}
+
+// Expires is when the stored grant runs out by this machine's clock (its
+// receipt time plus its life), zero when there is none. The relay closes
+// every connection at its grant's exp; the pool retires them before this.
+func (g *RelayGrants) Expires() time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.token == "" {
+		return time.Time{}
+	}
+	return g.localExpiry()
 }
 
 // Adopt stores token, the grant that came with the collected address a,
@@ -229,6 +306,7 @@ func (g *RelayGrants) Adopt(token string, a setupcode.Address) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.token, g.grant, g.refused, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, 0, time.Time{}, RelayOutcome{}, time.Time{}
+	g.stamp(g.now())
 	return nil
 }
 
@@ -261,6 +339,15 @@ func (g *RelayGrants) Matches(host string, port int) bool {
 // renewed first, waiting at most grantRenewTimeout; a renewal that fails
 // leaves the current grant.
 func (g *RelayGrants) Token(ctx context.Context) string {
+	token, _ := g.TokenAndExpiry(ctx)
+	return token
+}
+
+// TokenAndExpiry is Token with that grant's expiry by this machine's clock
+// (Expires), read together under one lock, so a renewal between two reads
+// never pairs one grant's token with another's expiry. Zero expiry with
+// no token.
+func (g *RelayGrants) TokenAndExpiry(ctx context.Context) (string, time.Time) {
 	if g.due(g.now()) {
 		ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
 		g.Step(ctx)
@@ -268,7 +355,10 @@ func (g *RelayGrants) Token(ctx context.Context) string {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.token
+	if g.token == "" {
+		return "", time.Time{}
+	}
+	return g.token, g.localExpiry()
 }
 
 // Run renews the grant at half its life until ctx ends.
@@ -315,13 +405,19 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 		g.log.Info("renewed the database relay grant")
 	case renewalRefused(err):
 		g.refuse(err)
+	case errors.As(err, &rl):
+		// The engine's agents share one renewal rate at the connect
+		// service: come back when it says, plus a little at random so the
+		// agents told the same wait spread out. Not a failure: no backoff.
+		wait := rl.After + time.Duration(float64(grantRateJitter)*g.jitter())
+		g.mu.Lock()
+		g.retryAt = now.Add(wait)
+		g.mu.Unlock()
+		g.log.Info("the connect service asks to wait before renewing the database relay grant", "retryIn", wait.String())
 	default:
 		g.mu.Lock()
 		g.failures++
 		backoff := min(grantBackoffMin<<min(g.failures-1, grantBackoffDoublings), grantBackoffMax)
-		if errors.As(err, &rl) {
-			backoff = max(backoff, rl.After)
-		}
 		g.retryAt = now.Add(backoff)
 		g.mu.Unlock()
 		g.log.Warn("renew the database relay grant; the engine keeps its grant and tries again", "err", err, "retryIn", backoff.String())
@@ -347,6 +443,7 @@ func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 		changed = nil
 	}
 	g.token, g.grant, g.failures, g.retryAt = next, gr, 0, time.Time{}
+	g.stamp(g.now())
 	g.mu.Unlock()
 	if changed != nil {
 		go changed()
@@ -372,22 +469,24 @@ func (g *RelayGrants) refuse(err error) {
 	g.log.Warn("the database relay grant is not renewed", "reason", err.Error())
 }
 
-// due reports whether a renewal should run at now: a grant past half its
-// life, not refused, outside a backoff.
+// due reports whether a renewal should run at now: a grant past its
+// renewal point (40 to 50% of its life since it was received), or one the
+// relay refused as expired, not refused by the connect service, outside a
+// backoff.
 func (g *RelayGrants) due(now time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.token == "" || g.refused != nil || now.Before(g.retryAt) {
 		return false
 	}
-	return !now.Before(halfLife(g.grant))
+	return g.renewNow || !now.Before(g.renewAt())
 }
 
 // wait is how long the loop sleeps from now.
 func (g *RelayGrants) wait(now time.Time) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	next := halfLife(g.grant)
+	next := g.renewAt()
 	if g.retryAt.After(next) {
 		next = g.retryAt
 	}
@@ -397,15 +496,16 @@ func (g *RelayGrants) wait(now time.Time) time.Duration {
 	return grantRecheck
 }
 
-func halfLife(gr relaygrant.Grant) time.Time {
-	return gr.IssuedAt.Add(gr.ExpiresAt.Sub(gr.IssuedAt) / 2)
-}
-
 // Observe records how a dial through the relay ended, for status.
+// A dial the relay refused GRANT_EXPIRED means the grant ran out by the
+// relay's clock, whatever this machine's clock says: it is renewed at once.
 func (g *RelayGrants) Observe(o RelayOutcome) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.last, g.lastAt = o, g.now()
+	if !o.Connected && o.Close == RelayCloseGrantExpired {
+		g.renewNow = true
+	}
 }
 
 // For is the status of the relay for an agent whose database is host and
@@ -427,7 +527,9 @@ type RelayReport struct {
 
 // relayView is what status reads of the grants, at one time.
 type relayView struct {
-	grant   relaygrant.Grant
+	grant relaygrant.Grant
+	// expires is when the grant runs out by this machine's clock.
+	expires time.Time
 	refused error
 	last    RelayOutcome
 	lastAt  time.Time
@@ -441,7 +543,7 @@ func (r *RelayReport) view() (relayView, bool) {
 	if g.token == "" || !g.grant.Matches(r.host, r.port) {
 		return relayView{}, false
 	}
-	return relayView{grant: g.grant, refused: g.refused, last: g.last, lastAt: g.lastAt, now: g.now()}, true
+	return relayView{grant: g.grant, expires: g.localExpiry(), refused: g.refused, last: g.last, lastAt: g.lastAt, now: g.now()}, true
 }
 
 // Status is status.relay, nil when the agent's database is not reached
@@ -467,11 +569,11 @@ func (v relayView) problem() string {
 		return ProblemRelayGrantRevoked
 	case v.last.Close == RelayCloseByteLimit && v.now.Before(nextUTCDay(v.lastAt)):
 		return ProblemRelayByteLimit
-	case v.now.Before(v.grant.ExpiresAt) && v.last.Reach == ReasonAddressRefused:
+	case v.now.Before(v.expires) && v.last.Reach == ReasonAddressRefused:
 		return ProblemAddressInvalid
-	case v.now.Before(v.grant.ExpiresAt) && v.last.Close == RelayCloseUnreachable:
+	case v.now.Before(v.expires) && v.last.Close == RelayCloseUnreachable:
 		return ProblemRelayDatabaseUnreachable
-	case !v.now.Before(v.grant.ExpiresAt), !v.lastAt.IsZero() && !v.last.Connected && v.last.Close != RelayCloseByteLimit:
+	case !v.now.Before(v.expires), !v.lastAt.IsZero() && !v.last.Connected && v.last.Close != RelayCloseByteLimit:
 		return ProblemDatabaseUnreachable
 	}
 	return ""
@@ -518,7 +620,7 @@ func (r *RelayReport) AddProblem(ps *guidance.Problems) bool {
 // unreachable says why the relay does not carry the agent's connections.
 func (v relayView) unreachable() string {
 	switch {
-	case !v.now.Before(v.grant.ExpiresAt) || v.last.Close == RelayCloseGrantExpired:
+	case !v.now.Before(v.expires) || v.last.Close == RelayCloseGrantExpired:
 		return "the database relay grant ran out and the connect service could not renew it; the engine keeps trying"
 	case v.last.Close == RelayCloseRateLimited:
 		return "the database relay refuses new connections for a while after too many attempts; the engine retries"

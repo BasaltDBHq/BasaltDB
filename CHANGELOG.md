@@ -14,6 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The engine's `RELAY_PLAN_LIMIT` message speaks of the account's alpha limits instead of a plan.
+- Database relay grants live 10 minutes and the engine renews them every 5 minutes. The relay closes each connection when its grant expires, and the engine's pool replaces it with one on the renewed grant beforehand, so queries carry on. A revoked database access loses the relay within 10 minutes, even when the revoke never reached that relay.
 
 ## [0.2.0-alpha] - 2026-12-01
 

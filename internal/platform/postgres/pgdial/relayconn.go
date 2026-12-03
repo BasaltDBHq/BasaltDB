@@ -55,10 +55,15 @@ type relayConn struct {
 	ws   *websocket.Conn
 	host string
 	// observe, when set, is told of a close code the relay sends after
-	// READY: a relay that could not reach the database closes then.
+	// READY: a relay that could not reach the database closes then. The
+	// close at the grant's own exp is routine and not told (expiryClose).
 	observe func(error)
-	ctx     context.Context
-	cancel  context.CancelFunc
+	// opened is when the relay answered READY, and expires the exp of the
+	// grant the connection opened with: the relay closes the connection
+	// then, and the pool retires it a little before (retiring).
+	opened, expires time.Time
+	ctx             context.Context
+	cancel          context.CancelFunc
 
 	// in carries the chunks the socket brought; it is closed, after err is
 	// set, when the socket ends.
@@ -77,12 +82,15 @@ type relayConn struct {
 	closeOnce sync.Once
 }
 
-func newRelayConn(ws *websocket.Conn, host string, observe func(error)) *relayConn {
+func newRelayConn(ws *websocket.Conn, host string, observe func(error), expires time.Time) *relayConn {
 	// The socket outlives the dial's context: it is the pool's connection
 	// until Close.
 	ctx, cancel := context.WithCancel(context.Background())
 	ws.SetReadLimit(-1)
-	c := &relayConn{ws: ws, host: host, observe: observe, ctx: ctx, cancel: cancel, in: make(chan []byte, relayBacklog), readWake: make(chan struct{})}
+	c := &relayConn{
+		ws: ws, host: host, observe: observe, opened: time.Now(), expires: expires,
+		ctx: ctx, cancel: cancel, in: make(chan []byte, relayBacklog), readWake: make(chan struct{}),
+	}
 	go c.pump()
 	return c
 }
@@ -90,7 +98,7 @@ func newRelayConn(ws *websocket.Conn, host string, observe func(error)) *relayCo
 func (c *relayConn) pump() {
 	c.err = c.readAll()
 	var closed *RelayClosedError
-	if c.observe != nil && errors.As(c.err, &closed) && closed.Name() != "" {
+	if c.observe != nil && errors.As(c.err, &closed) && closed.Name() != "" && !c.expiryClose(closed, time.Now()) {
 		c.observe(c.err)
 	}
 	close(c.in)
@@ -249,3 +257,17 @@ type relayAddr string
 
 func (a relayAddr) Network() string { return "database-relay" }
 func (a relayAddr) String() string  { return string(a) }
+
+// relayExpirySkew is how far before the grant's exp, by this machine's
+// clock, a GRANT_EXPIRED close still counts as the close at the grant's
+// expiry: the relay's clock may run ahead of the engine's.
+const relayExpirySkew = time.Minute
+
+// expiryClose reports whether closed, arriving at now, is the relay's
+// routine close at the exp of the grant the connection opened with
+// (CONTRACT.md, Database relay, The grant): not a failure, so status is not
+// told. The pool opens the next connection with the renewed grant; a grant
+// that was not renewed shows on that dial.
+func (c *relayConn) expiryClose(closed *RelayClosedError, now time.Time) bool {
+	return closed.GrantExpired() && !c.expires.IsZero() && !now.Before(c.expires.Add(-relayExpirySkew))
+}

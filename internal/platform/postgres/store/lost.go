@@ -13,17 +13,13 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 )
 
-// connectionLost reports whether err says an open connection to the
-// database was lost: closed by the other end, reset, or closed by pgx
-// after a network failure (pgconn.ErrConnClosed).
-// It is false for anything else, so a caller that runs a read again on it
-// runs it again only when it is sure: an error the database returned
-// (*pgconn.PgError), a connection that could not be opened
-// (*pgconn.ConnectError: the database is unreachable or refused the login,
-// and the pool already tried), the database relay closing the connection
-// with a code of its own (*pgdial.RelayClosedError: a byte cap, a revoked
-// grant), a timeout, and the caller's own context ending are not a lost
-// connection.
+// connectionLost reports whether err is a connection that died under a
+// statement: a read then runs once more on another connection, a write
+// never. Through the database relay, the relay closes every connection at
+// its grant's exp; pgx mostly reports that as pgconn.ErrConnClosed, which
+// is lost. Where the relay's close itself surfaces, GRANT_EXPIRED (expiry,
+// or a revoke) is lost too and any other close code is not. A dial the
+// relay refused is a connect error, never run again.
 func connectionLost(err error) bool {
 	var (
 		pe *pgconn.PgError
@@ -31,8 +27,14 @@ func connectionLost(err error) bool {
 		rc *pgdial.RelayClosedError
 		ne net.Error
 	)
+	if errors.As(err, &ce) {
+		return false
+	}
+	if errors.As(err, &rc) {
+		return rc.GrantExpired()
+	}
 	switch {
-	case err == nil, errors.As(err, &pe), errors.As(err, &ce), errors.As(err, &rc),
+	case err == nil, errors.As(err, &pe), errors.As(err, &ce),
 		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded), pgconn.Timeout(err):
 		return false
 	case errors.Is(err, pgconn.ErrConnClosed), errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, net.ErrClosed),

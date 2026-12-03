@@ -2,6 +2,7 @@ package pgdial
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -50,6 +51,11 @@ type Relay struct {
 	// engine's own single connections (ConnectEngine) hold it, one at a
 	// time, while the pool is sized one below the grant's limit.
 	Reserve *Reserve
+	// Expires, when set, is when the grant runs out by this machine's
+	// clock (the time the engine received it plus its life): the pool
+	// retires a connection before it, and the relay's close at it is
+	// routine. Zero uses the grant's own exp.
+	Expires time.Time
 	// Logins, when set, is the agent's first-login gate: the pool's
 	// connections log in one at a time until one succeeds, and a password
 	// the database refused is not sent again (LoginGate).
@@ -68,6 +74,14 @@ type Relay struct {
 // again on every dial.
 func NewRelay(token string, signer channel.Signer, url string) *Relay {
 	return &Relay{Token: token, Signer: signer, url: url}
+}
+
+// expires is when the connection's grant runs out by this machine's clock.
+func (r *Relay) expires() time.Time {
+	if !r.Expires.IsZero() {
+		return r.Expires
+	}
+	return r.grant.ExpiresAt
 }
 
 // parsed is r with its token read. A token that is not a grant refuses
@@ -260,7 +274,7 @@ func (r *Relay) dialOnce(ctx context.Context, _, _ string) (net.Conn, error) {
 		_ = ws.CloseNow()
 		return nil, err
 	}
-	return newRelayConn(ws, dialed, r.Observe), nil
+	return newRelayConn(ws, dialed, r.Observe, r.expires()), nil
 }
 
 // noRedirects fails the upgrade on a redirect: following one would send
@@ -353,6 +367,7 @@ type RelayClosedError struct {
 
 // The relay's close codes the engine acts on.
 const (
+	closeGrantExpired        = 4100
 	closeDatabaseUnreachable = 4105
 	closeAddressRefused      = 4107
 )
@@ -371,6 +386,10 @@ var relayCloseNames = map[int]string{
 
 // Name is the close code's name, "" for a code the contract does not list.
 func (e *RelayClosedError) Name() string { return relayCloseNames[e.Code] }
+
+// GrantExpired reports whether the relay closed the connection at its
+// grant's expiry, or on a revoke (GRANT_EXPIRED).
+func (e *RelayClosedError) GrantExpired() bool { return e.Code == closeGrantExpired }
 
 // The reach reasons a relay close maps to (CONTRACT.md, Connect, The reach
 // check).
@@ -431,9 +450,16 @@ func relayError(err error) error {
 }
 
 // Pool settings on the relay path (CONTRACT.md, Database relay, Limits): the
-// relay closes a connection at its 30-minute lifetime and after 10 idle
-// minutes, so the pool retires its connections before either.
+// relay closes a connection at its grant's exp, at its 30-minute lifetime and
+// after 10 idle minutes, so the pool retires its connections before each.
 const (
+	// RelayRetireBeforeExpiry retires a pooled connection this long before
+	// the exp of the grant it opened with, when it is next handed out or
+	// given back: a new connection uses the renewed grant, and a statement
+	// is not cut by the relay's close at that exp. A connection opened less
+	// than this long ago is kept to the end (a grant that could not be
+	// renewed), so the pool never dials in a loop.
+	RelayRetireBeforeExpiry = time.Minute
 	// RelayConnLifetime and RelayConnLifetimeJitter retire a connection
 	// after 25 to 27 minutes, below the relay's 30.
 	RelayConnLifetime       = 25 * time.Minute
@@ -491,7 +517,57 @@ func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource)
 	cfg.MaxConnLifetime = RelayConnLifetime
 	cfg.MaxConnLifetimeJitter = RelayConnLifetimeJitter
 	cfg.MaxConnIdleTime = RelayConnIdleTime
+	prepare, release := cfg.PrepareConn, cfg.AfterRelease
+	cfg.PrepareConn = func(ctx context.Context, c *pgx.Conn) (bool, error) {
+		if retiring(c.PgConn().Conn(), time.Now()) {
+			return false, nil
+		}
+		if prepare != nil {
+			return prepare(ctx, c)
+		}
+		return true, nil
+	}
+	cfg.AfterRelease = func(c *pgx.Conn) bool {
+		if retiring(c.PgConn().Conn(), time.Now()) {
+			return false
+		}
+		if release != nil {
+			return release(c)
+		}
+		return true
+	}
 	return true
+}
+
+// retiring reports whether c, a pooled connection, goes through the relay
+// and is due to retire at now: within RelayRetireBeforeExpiry of the exp of
+// the grant it opened with, and opened at least that long ago.
+func retiring(c net.Conn, now time.Time) bool {
+	rc := relayConnOf(c)
+	if rc == nil || rc.expires.IsZero() {
+		return false
+	}
+	return !now.Before(rc.expires.Add(-RelayRetireBeforeExpiry)) && now.Sub(rc.opened) >= RelayRetireBeforeExpiry
+}
+
+// relayConnOf is the relay socket under c, the net.Conn of a pgx
+// connection (TLS over the reserve's or the login gate's wrapper over the
+// socket), or nil for a direct connection.
+func relayConnOf(c net.Conn) *relayConn {
+	for {
+		switch v := c.(type) {
+		case *relayConn:
+			return v
+		case *tls.Conn:
+			c = v.NetConn()
+		case *slotConn:
+			c = v.Conn
+		case *gateConn:
+			c = v.Conn
+		default:
+			return nil
+		}
+	}
 }
 
 // Reserve is one agent's spare relay connection: ConnectEngine's single

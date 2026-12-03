@@ -23,7 +23,7 @@ const freeConnections = 3
 const freeBytes = 1 << 30
 
 // lifetime is a grant's life.
-const lifetime = 24 * time.Hour
+const lifetime = 10 * time.Minute
 
 // AccessID is the access id of every grant For makes: a renewal of it
 // keeps it.

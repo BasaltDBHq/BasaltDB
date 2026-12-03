@@ -54,12 +54,12 @@ func (env agentEnv) agentRelay(agent string) pgdial.RelaySource {
 // relaySource is the relay of g's agent for a new connection.
 func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserve *pgdial.Reserve, logins *pgdial.LoginGate) pgdial.RelaySource {
 	return func(ctx context.Context) *pgdial.Relay {
-		token := g.Token(ctx)
+		token, expires := g.TokenAndExpiry(ctx)
 		if token == "" {
 			return nil
 		}
 		r := pgdial.NewRelay(token, keys, url)
-		r.Reserve, r.Logins = reserve, logins
+		r.Reserve, r.Logins, r.Expires = reserve, logins, expires
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}

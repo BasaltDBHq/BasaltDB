@@ -80,7 +80,8 @@ func Current() ControlPlane {
 	}
 }
 
-// RelayHosts returns a copy of the database relay hosts, one per region.
+// RelayHosts returns a copy of the database relay hosts: one per region in
+// production, one in staging and local.
 // The first is the one the web-only check asks for.
 func RelayHosts() []string { return slices.Clone(relayHosts[:]) }
 

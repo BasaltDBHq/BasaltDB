@@ -17,7 +17,7 @@ type ControlPlane struct {
 	// ConnectAudience is the host the engine's signed requests to the
 	// connect service name.
 	ConnectAudience string `json:"connectAudience"`
-	// RelayHosts are the database relay hosts, one per region.
+	// RelayHosts are the database relay hosts (one per region in production).
 	RelayHosts []string `json:"relayHosts"`
 	// PasskeyRPID is the relying party of the portal's passkeys.
 	PasskeyRPID string `json:"passkeyRpId"`

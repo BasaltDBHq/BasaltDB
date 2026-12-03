@@ -27,6 +27,7 @@ const (
 	RelayMinOpenConnections = handoff.RelayMinOpenConnections
 )
 
-// RelayHosts are the relay hosts compiled into the engine, one per region:
-// a grant's aud must be one of them. The connect service picks the region.
+// RelayHosts are the relay hosts compiled into the engine (one per region
+// in production, one in staging): a grant's aud must be one of them. The
+// connect service picks the relay.
 func RelayHosts() []string { return handoff.RelayHosts() }

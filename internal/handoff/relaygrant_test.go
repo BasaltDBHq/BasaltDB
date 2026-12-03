@@ -97,6 +97,9 @@ func newGrantsFixture(t *testing.T, stored string, next func(string) (string, er
 	f.g = NewRelayGrants(RelayGrantOptions{
 		File: f.file, Renewer: f.renewer, EngineID: grantEngine, Agent: "bot", Now: f.clock.now,
 		Log: slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		// The renewal lands at exactly half the grant's life, and a
+		// RATE_LIMITED wait gets the full jitter.
+		Jitter: func() float64 { return 1 },
 	})
 	return f
 }

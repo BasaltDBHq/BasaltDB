@@ -51,6 +51,11 @@ type Relay struct {
 	// engine's own single connections (ConnectEngine) hold it, one at a
 	// time, while the pool is sized one below the grant's limit.
 	Reserve *Reserve
+	// Expires, when set, is when the grant runs out by this machine's
+	// clock (the time the engine received it plus its life): the pool
+	// retires a connection before it, and the relay's close at it is
+	// routine. Zero uses the grant's own exp.
+	Expires time.Time
 	// Logins, when set, is the agent's first-login gate: the pool's
 	// connections log in one at a time until one succeeds, and a password
 	// the database refused is not sent again (LoginGate).
@@ -69,6 +74,14 @@ type Relay struct {
 // again on every dial.
 func NewRelay(token string, signer channel.Signer, url string) *Relay {
 	return &Relay{Token: token, Signer: signer, url: url}
+}
+
+// expires is when the connection's grant runs out by this machine's clock.
+func (r *Relay) expires() time.Time {
+	if !r.Expires.IsZero() {
+		return r.Expires
+	}
+	return r.grant.ExpiresAt
 }
 
 // parsed is r with its token read. A token that is not a grant refuses
@@ -261,7 +274,7 @@ func (r *Relay) dialOnce(ctx context.Context, _, _ string) (net.Conn, error) {
 		_ = ws.CloseNow()
 		return nil, err
 	}
-	return newRelayConn(ws, dialed, r.Observe, r.grant.ExpiresAt), nil
+	return newRelayConn(ws, dialed, r.Observe, r.expires()), nil
 }
 
 // noRedirects fails the upgrade on a redirect: following one would send

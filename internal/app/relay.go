@@ -59,7 +59,7 @@ func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserv
 			return nil
 		}
 		r := pgdial.NewRelay(token, keys, url)
-		r.Reserve, r.Logins = reserve, logins
+		r.Reserve, r.Logins, r.Expires = reserve, logins, g.Expires()
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}

@@ -48,14 +48,20 @@ func TestRelayCloseAtTheGrantsExpiryIsNotObserved(t *testing.T) {
 	url, _ := fakeRelay(t, f.keys, expire, nil)
 	for name, tc := range map[string]struct {
 		exp      time.Time
+		local    time.Time
 		observed bool
 	}{
-		"at the grant's exp":          {time.Now().Add(-time.Second), false},
-		"within the clock skew":       {time.Now().Add(30 * time.Second), false},
-		"long before the grant's exp": {time.Now().Add(8 * time.Minute), true},
+		"at the grant's exp":          {exp: time.Now().Add(-time.Second)},
+		"within the clock skew":       {exp: time.Now().Add(30 * time.Second)},
+		"long before the grant's exp": {exp: time.Now().Add(8 * time.Minute), observed: true},
+		// The engine's own expiry (receipt time plus life) decides, not the
+		// signed exp read against this machine's clock.
+		"at the expiry by the engine's clock": {exp: time.Now().Add(8 * time.Minute), local: time.Now()},
+		"long before the engine's expiry":     {exp: time.Now(), local: time.Now().Add(8 * time.Minute), observed: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := f.relayExpiring(t, url, tc.exp)
+			r.Expires = tc.local
 			var mu sync.Mutex
 			var closes []error
 			r.Observe = func(err error) {

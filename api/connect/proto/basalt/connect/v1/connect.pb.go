@@ -175,7 +175,11 @@ type SetupSummary struct {
 	// The code's trustPin: the SHA-256 of the certificate the bot's engine
 	// has pinned for the target's host, 64 lowercase hex digits; empty when
 	// it has none. A hint for the trust step, never trust by itself.
-	TrustPin      string `protobuf:"bytes,17,opt,name=trust_pin,json=trustPin,proto3" json:"trust_pin,omitempty"`
+	TrustPin string `protobuf:"bytes,17,opt,name=trust_pin,json=trustPin,proto3" json:"trust_pin,omitempty"`
+	// WEB_ONLY for a connect-only code made on a web-only network: the
+	// engine connects through the database relay and the setup needs a
+	// sign-in. Empty for any other code.
+	Network       string `protobuf:"bytes,18,opt,name=network,proto3" json:"network,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -325,6 +329,13 @@ func (x *SetupSummary) GetAllTablesSchemas() []string {
 func (x *SetupSummary) GetTrustPin() string {
 	if x != nil {
 		return x.TrustPin
+	}
+	return ""
+}
+
+func (x *SetupSummary) GetNetwork() string {
+	if x != nil {
+		return x.Network
 	}
 	return ""
 }
@@ -3453,7 +3464,7 @@ const file_basalt_connect_v1_connect_proto_rawDesc = "" +
 	"\x04code\x18\x01 \x01(\tR\x04code\"\x95\x01\n" +
 	"\x15DescribeSetupResponse\x129\n" +
 	"\asummary\x18\x01 \x01(\v2\x1f.basalt.connect.v1.SetupSummaryR\asummary\x12A\n" +
-	"\tchallenge\x18\x02 \x01(\v2#.basalt.connect.v1.PasskeyChallengeR\tchallenge\"\x99\x04\n" +
+	"\tchallenge\x18\x02 \x01(\v2#.basalt.connect.v1.PasskeyChallengeR\tchallenge\"\xb3\x04\n" +
 	"\fSetupSummary\x12\x19\n" +
 	"\bsetup_id\x18\x01 \x01(\tR\asetupId\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x14\n" +
@@ -3474,7 +3485,8 @@ const file_basalt_connect_v1_connect_proto_rawDesc = "" +
 	"\x12engine_fingerprint\x18\x0e \x01(\tR\x11engineFingerprint\x12\x14\n" +
 	"\x05lines\x18\x0f \x03(\tR\x05lines\x12,\n" +
 	"\x12all_tables_schemas\x18\x10 \x03(\tR\x10allTablesSchemas\x12\x1b\n" +
-	"\ttrust_pin\x18\x11 \x01(\tR\btrustPin\"d\n" +
+	"\ttrust_pin\x18\x11 \x01(\tR\btrustPin\x12\x18\n" +
+	"\anetwork\x18\x12 \x01(\tR\anetwork\"d\n" +
 	"\x06Target\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x12\n" +
 	"\x04port\x18\x02 \x01(\x05R\x04port\x12\x1a\n" +

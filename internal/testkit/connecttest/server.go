@@ -481,6 +481,7 @@ func summary(d setup.Description) *connectv1.SetupSummary {
 		StatementTimeoutMs: int32(d.StatementTimeoutMs), GuardFrom: int32(d.GuardFrom), GuardTo: int32(d.GuardTo),
 		ExpiresAt: d.ExpiresAt.UTC().Format(time.RFC3339), Fingerprint: d.Fingerprint,
 		EngineFingerprint: d.EngineFingerprint, Lines: slices.Clone(d.Summary), TrustPin: d.TrustPin,
+		Network: d.Network,
 	}
 	if d.Target != nil {
 		out.Target = target(*d.Target)

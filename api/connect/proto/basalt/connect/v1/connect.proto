@@ -130,6 +130,10 @@ message SetupSummary {
   // has pinned for the target's host, 64 lowercase hex digits; empty when
   // it has none. A hint for the trust step, never trust by itself.
   string trust_pin = 17;
+  // WEB_ONLY for a connect-only code made on a web-only network: the
+  // engine connects through the database relay and the setup needs a
+  // sign-in. Empty for any other code.
+  string network = 18;
 }
 
 // The database the setup code is for.

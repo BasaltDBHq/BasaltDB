@@ -25,11 +25,13 @@ import (
 // grant), a timeout, and the caller's own context ending are not a lost
 // connection.
 // connectionLost reports whether err is a connection that died under a
-// statement: a read then runs once more on another connection. Through the
-// database relay, the relay's close at the grant's expiry (GRANT_EXPIRED,
-// which also ends a revoked grant) is one: the pool's next connection uses
-// the renewed grant, or is refused when there is none. Any other close code
-// of the relay is not: it would refuse the next connection the same way.
+// statement: a read then runs once more on another connection. The relay
+// closes every connection at its grant's expiry; pgx mostly reports that as
+// a closed connection (pgconn.ErrConnClosed, lost). Where the relay's close
+// itself surfaces, GRANT_EXPIRED (expiry, or a revoke) is lost too: the
+// pool's next connection uses the renewed grant, or its dial is refused, a
+// connect error that is never run again. Any other close code of the relay
+// is not lost.
 func connectionLost(err error) bool {
 	var (
 		pe *pgconn.PgError
@@ -37,6 +39,12 @@ func connectionLost(err error) bool {
 		rc *pgdial.RelayClosedError
 		ne net.Error
 	)
+	// A dial the relay refused (a revoked or unrenewed grant) is a
+	// connect error: never run again. Only an established connection the
+	// relay closed GRANT_EXPIRED is lost.
+	if errors.As(err, &ce) {
+		return false
+	}
 	if errors.As(err, &rc) {
 		return rc.GrantExpired()
 	}

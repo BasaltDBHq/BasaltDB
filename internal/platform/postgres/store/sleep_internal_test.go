@@ -506,6 +506,7 @@ func TestConnectionLostIsOnlyALostConnection(t *testing.T) {
 	// that close runs once more, on a connection with the renewed grant.
 	const grantExpiredClose = 4100
 	require.True(t, connectionLost(fmt.Errorf("receive message failed: %w", &pgdial.RelayClosedError{Code: grantExpiredClose})))
+	require.False(t, connectionLost(&pgconn.ConnectError{Config: &pgconn.Config{}}), "a dial the relay refused is not run again")
 	const byteLimitRelayClose = 4103
 	require.False(t, connectionLost(fmt.Errorf("receive message failed: %w", &pgdial.RelayClosedError{Code: byteLimitRelayClose})))
 }

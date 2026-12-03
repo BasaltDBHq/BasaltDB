@@ -3,14 +3,17 @@ package pgdial
 import (
 	"context"
 	"crypto/tls"
+	"encoding/binary"
 	"errors"
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
@@ -112,4 +115,82 @@ func TestPoolRetiresARelayConnectionBeforeItsGrantsExpiry(t *testing.T) {
 	defer func() { _ = direct.Close(); _ = other.Close() }()
 	require.False(t, retiring(direct, exp.Add(time.Hour)), "a direct connection")
 	require.Equal(t, time.Minute, RelayRetireBeforeExpiry)
+}
+
+// The relay closes a live connection at its grant's exp with GRANT_EXPIRED.
+// The statement it cut fails as a lost connection: pgx reports a
+// connection that died under a statement as pgconn.ErrConnClosed, which the
+// store reads as lost (a read runs once more, a write returns the error);
+// where the relay's close itself surfaces, GRANT_EXPIRED is lost too. The
+// next connection opens a new socket with the grant the source holds then.
+func TestAGrantExpiredCloseOfALiveConnectionReachesTheStatement(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	sockets := make(chan *websocket.Conn, 2)
+	open := func(ctx context.Context, ws *websocket.Conn, s *seen, spki []byte) bool {
+		if !honestOpening(ctx, ws, s, spki) {
+			return false
+		}
+		sockets <- ws
+		return true
+	}
+	ready := append(authRequest(0, nil), 'Z', 0, 0, 0, 5, 'I')
+	cert := f.ca.leaf(t, relayPooler)
+	db := func(c net.Conn, s *seen) {
+		ws := <-sockets
+		if !readSSLRequest(c) {
+			return
+		}
+		if _, err := c.Write([]byte{'S'}); err != nil {
+			return
+		}
+		tc := tls.Server(c, &tls.Config{MinVersion: tls.VersionTLS12, Certificates: []tls.Certificate{cert}})
+		if tc.Handshake() != nil {
+			return
+		}
+		var n [4]byte
+		if _, err := io.ReadFull(tc, n[:]); err != nil {
+			return
+		}
+		if _, err := io.CopyN(io.Discard, tc, int64(binary.BigEndian.Uint32(n[:]))-4); err != nil {
+			return
+		}
+		if _, err := tc.Write(ready); err != nil {
+			return
+		}
+		// The engine's statement arrives; the grant runs out under it.
+		var typ [1]byte
+		if _, err := io.ReadFull(tc, typ[:]); err != nil {
+			return
+		}
+		_ = ws.Close(4100, "GRANT_EXPIRED")
+	}
+	url, s := fakeRelay(t, f.keys, open, db)
+	var sourced atomic.Int32
+	source := func(context.Context) *Relay {
+		sourced.Add(1)
+		return f.relay(t, relayPooler, 6543, url)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	dsn := relayDSN(relayPooler, 6543, "sslmode=verify-full")
+
+	conn, err := connectEngine(ctx, dsn, f.set, source, true)
+	require.NoError(t, err)
+	_, err = conn.Exec(ctx, "select 1")
+	require.Error(t, err)
+	var closed *RelayClosedError
+	if errors.As(err, &closed) {
+		require.True(t, closed.GrantExpired())
+	} else {
+		require.ErrorIs(t, err, pgconn.ErrConnClosed, "a lost connection, as the store reads it")
+	}
+	_ = conn.Close(ctx)
+	before, sourcedBefore := s.get().sockets, sourced.Load()
+
+	next, err := connectEngine(ctx, dsn, f.set, source, true)
+	require.NoError(t, err)
+	defer func() { _ = next.Close(ctx) }()
+	require.Greater(t, s.get().sockets, before, "the next connection opens a new socket")
+	require.Greater(t, sourced.Load(), sourcedBefore, "with the grant the source holds then")
 }

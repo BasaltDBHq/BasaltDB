@@ -27,7 +27,8 @@ type ActivePasskey struct {
 	LastUsedAt *time.Time
 }
 
-// PortalRPID is the relying party of the portal's passkeys.
+// PortalRPID is the relying party of the portal's passkeys: the control
+// plane's (CurrentControlPlane), chosen when the engine module is built.
 const PortalRPID = passkey.RPID
 
 // AcceptsTrustRoot reports whether a certificate authority the person

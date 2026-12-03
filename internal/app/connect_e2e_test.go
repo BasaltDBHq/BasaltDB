@@ -147,7 +147,7 @@ func newConnectFixture(t *testing.T) connectFixture {
 	cfg := tempConfig(t)
 	install := codeFor(t, d, dbURL, cfg)
 	srv, base := connecttest.Start(t)
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	return connectFixture{t: t, d: d, cfg: cfg, install: install, srv: srv, page: page{t, base}, person: person}
 }
@@ -289,7 +289,7 @@ func TestConnectPageRefusesHostileSetupsClosed(t *testing.T) {
 
 		again := f.describe(code) // no database: still decodes
 		f.page.refused("CheckSetup", map[string]any{"code": code, "databaseUrl": f.d.URL}, "failed_precondition", "USED")
-		other, err := passkeytest.New(passkey.Production)
+		other, err := passkeytest.New(passkey.Portal)
 		require.NoError(t, err)
 		f.page.refused("RunSetup", f.runBody(code, again.GetChallenge(), passkeyOf(t, other, again.GetChallenge())), "failed_precondition", "USED")
 		keys := installedPasskeys(t, f.d)

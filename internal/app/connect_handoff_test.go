@@ -104,7 +104,7 @@ func newHandoffFixture(t *testing.T) handoffFixture {
 		}
 		return p.Connect(ctx, pasted)
 	}})
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	return handoffFixture{
 		t: t, d: d, cfg: cfg, install: install, password: secretOf(t, cfg), role: install.payload.Role(),

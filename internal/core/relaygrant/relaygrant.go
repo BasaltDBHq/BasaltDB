@@ -20,6 +20,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
@@ -44,10 +45,6 @@ const sigBytes = 64
 
 // maxPort is the highest TCP port.
 const maxPort = 65535
-
-// RelayHosts are the relay hosts compiled into the engine, one per region.
-// The engine dials a grant's audience only when it is one of them.
-var RelayHosts = []string{"db-relay-us.basaltvault.app", "db-relay-eu.basaltvault.app", "db-relay-sea.basaltvault.app"}
 
 var (
 	engineIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
@@ -143,7 +140,9 @@ func Parse(token string) (Grant, error) {
 
 func (c claims) grant() (Grant, error) {
 	switch {
-	case !slices.Contains(RelayHosts, c.Aud):
+	// The engine dials a grant's audience only when it is one of the
+	// control plane's relay hosts.
+	case !controlplane.IsRelayHost(c.Aud):
 		return Grant{}, errors.New("aud is not a relay this engine knows")
 	case !engineIDPattern.MatchString(c.Sub):
 		return Grant{}, errors.New("sub is not an engine id")

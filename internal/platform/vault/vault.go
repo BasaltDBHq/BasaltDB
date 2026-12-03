@@ -37,10 +37,12 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 )
 
-// DefaultURL is the Vault, compiled in (CONTRACT.md: as the page origins are).
-const DefaultURL = "wss://relay.basaltvault.app"
+// DefaultURL is the Vault, the control plane's, compiled in (CONTRACT.md: as
+// the page origins are).
+const DefaultURL = controlplane.VaultURL
 
 // EngineKeyHeader carries the engine's signing key SPKI when it opens its socket.
 const EngineKeyHeader = "basalt-engine-key"

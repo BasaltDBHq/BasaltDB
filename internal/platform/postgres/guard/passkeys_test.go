@@ -128,7 +128,7 @@ func TestAgentCannotRegisterOrRevokePasskeys(t *testing.T) {
 
 	_, err := guard.RevokePasskey(ctx, a.Conn, p.ID, true)
 	require.Equal(t, "42501", guardtest.SQLState(err))
-	stranger, err := passkeytest.New(passkey.Production)
+	stranger, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.Equal(t, "42501", guardtest.SQLState(guard.RegisterPasskey(ctx, a.Conn, stranger.Credential(), "mine")))
 	_, err = a.Conn.Exec(ctx, `UPDATE basalt_meta.passkeys SET revoked_at = NULL`)
@@ -142,7 +142,7 @@ func TestRegisterPasskeyStoresUserHandle(t *testing.T) {
 	d := guardtest.New(t)
 	d.Init(t, guardmodel.AgentSpec{})
 	ctx := context.Background()
-	p, err := passkeytest.New(passkey.Production)
+	p, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	cred := p.Credential()
 	cred.UserHandle = []byte{1, 2, 3, 4}

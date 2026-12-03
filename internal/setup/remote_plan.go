@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"strings"
 	"time"
 
 	mcpcontract "github.com/basaltdbhq/basaltdb/api/mcp"
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
@@ -257,7 +257,7 @@ func (r RemoteRun) connectOnlyResult(res RemoteInitResult, s config.Setup, conne
 		return res
 	}
 	res.PasteAtPortal = true
-	page := strings.TrimPrefix(links.Portal+links.ConnectPath, "https://")
+	page := controlplane.PortalHost + links.ConnectPath
 	res.PersonMessage = lead + " Open " + page + ", paste the setup code the agent shows you, check that it shows the setup fingerprint " + s.Fingerprint +
 		", and follow the page. The page asks for your database's connection string: paste it there only. The agent never needs it, so never paste it into this chat."
 	return res
@@ -270,5 +270,5 @@ func SetupPersonMessage(name, fingerprint string) string {
 	return fmt.Sprintf("Finish setting up BasaltDB for %s: open %s, paste the setup code the agent shows you, "+
 		"check that it shows the setup fingerprint %s, and follow the page. "+
 		"The page asks for your database's connection string: paste it there only, never into this chat.",
-		name, strings.TrimPrefix(links.Portal+links.ConnectPath, "https://"), fingerprint)
+		name, controlplane.PortalHost+links.ConnectPath, fingerprint)
 }

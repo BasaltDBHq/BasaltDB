@@ -722,7 +722,7 @@ func TestDecodeResponseRefuses(t *testing.T) {
 func TestDecodeResponseOfASignedRevert(t *testing.T) {
 	t.Parallel()
 	binding := bindingText(revertLines())
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 
 	as, err := person.Sign(passkeytest.Challenge(binding), passkeytest.FlagsUPUV, nil)

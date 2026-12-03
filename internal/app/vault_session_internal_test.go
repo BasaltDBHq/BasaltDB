@@ -168,7 +168,7 @@ func newVaultSession(t *testing.T) *vaultSession {
 // newVaultSessionWith is newVaultSession behind a fake Vault with opts.
 func newVaultSessionWith(t *testing.T, w *wire, opts vaulttest.Options) *vaultSession {
 	t.Helper()
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	id := uuid.Must(uuid.NewV7())
 	lines := []string{`{"op": "UPDATE", "shape": "RECORD", "store": {"kind": "POSTGRES", "verb": "UPDATE"}, "cascaded": false, "resource": "public.leads"}`}
@@ -270,7 +270,7 @@ func TestVaultSessionApprovesAHeldWrite(t *testing.T) {
 
 	// Another key's signature is relayed and refused: the session carries
 	// signatures, it does not make them.
-	thief, err := passkeytest.New(passkey.Production)
+	thief, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	r, err = p.Do(ctx, http.MethodPost, s.approvalPath()+"/approve", pagetest.PostHeaders(s.secret), signed(t, thief, req), 0)
 	require.NoError(t, err)

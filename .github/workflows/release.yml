@@ -98,6 +98,16 @@ jobs:
           go build -o "${RUNNER_TEMP}/basalt-check" ./cmd/basalt
           sh scripts/release-check-buildinfo.sh "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/basalt-check"
 
+      # The release trusts the production control plane only: the default
+      # build's hosts, spelled out in the test, and no tag (checked above).
+      # The test must have run and passed: under a tag it would not exist.
+      - name: The default build trusts the production hosts
+        run: |
+          set -eu
+          go test -count=1 -v -run '^TestTheDefaultBuildIsProduction$' ./internal/core/controlplane/ > "${RUNNER_TEMP}/controlplane.txt" 2>&1 || { cat "${RUNNER_TEMP}/controlplane.txt"; exit 1; }
+          cat "${RUNNER_TEMP}/controlplane.txt"
+          grep -q -- '--- PASS: TestTheDefaultBuildIsProduction' "${RUNNER_TEMP}/controlplane.txt"
+
       # Builds, packages, checksums and signs; publishes nothing. The publish
       # job uploads exactly these files once every e2e leg passed.
       - uses: goreleaser/goreleaser-action@v7
@@ -329,6 +339,16 @@ jobs:
           set -eu
           go build -o "${RUNNER_TEMP}/basalt-check" ./cmd/basalt
           sh scripts/release-check-buildinfo.sh "${GITHUB_REF_NAME}" "${RUNNER_TEMP}/basalt-check"
+
+      # The release trusts the production control plane only: the default
+      # build's hosts, spelled out in the test, and no tag (checked above).
+      # The test must have run and passed: under a tag it would not exist.
+      - name: The default build trusts the production hosts
+        run: |
+          set -eu
+          go test -count=1 -v -run '^TestTheDefaultBuildIsProduction$' ./internal/core/controlplane/ > "${RUNNER_TEMP}/controlplane.txt" 2>&1 || { cat "${RUNNER_TEMP}/controlplane.txt"; exit 1; }
+          cat "${RUNNER_TEMP}/controlplane.txt"
+          grep -q -- '--- PASS: TestTheDefaultBuildIsProduction' "${RUNNER_TEMP}/controlplane.txt"
 
       - name: Set version
         run: |

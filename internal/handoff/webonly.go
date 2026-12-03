@@ -5,13 +5,15 @@ import (
 	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 )
 
-// RelayControlHost is the control name of the web-only check: the relay's
-// default region. It cannot be a database, so a network that answers it
-// with a fake address answers every name that way, and HTTPS to it goes
-// through the real proxy.
-const RelayControlHost = "db-relay-us.basaltvault.app"
+// relayControlHost is the control name of the web-only check: the control
+// plane's first relay host, the relay's default region. It cannot be a
+// database, so a network that answers it with a fake address answers every
+// name that way, and HTTPS to it goes through the real proxy.
+func relayControlHost() string { return controlplane.RelayHosts()[0] }
 
 // fakeIPs is the range a web-only network answers every name with
 // (198.18.0.0/15, benchmarking).
@@ -30,7 +32,7 @@ type WebOnly struct {
 	// HTTPS is the HTTPS reach of the control name (handoffnet.HTTPSHead
 	// outside tests); it is required: nil finds no web-only network.
 	HTTPS HTTPSReach
-	// Control is the control name; empty is RelayControlHost.
+	// Control is the control name; empty is relayControlHost().
 	Control string
 }
 
@@ -47,7 +49,7 @@ func (w WebOnly) Check(ctx context.Context, dbHost string) bool {
 	}
 	control := w.Control
 	if control == "" {
-		control = RelayControlHost
+		control = relayControlHost()
 	}
 	if !w.fake(ctx, control) {
 		return false

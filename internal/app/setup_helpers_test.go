@@ -47,7 +47,7 @@ func runViaConnect(t *testing.T, d *guardtest.DB, code string, ticked ...string)
 	var chk connectv1.CheckSetupResponse
 	p.ok("CheckSetup", map[string]any{"code": code, "databaseUrl": d.URL}, &chk)
 	if chk.GetPasskeyNeeded() {
-		person, err := passkeytest.New(passkey.Production)
+		person, err := passkeytest.New(passkey.Portal)
 		require.NoError(t, err)
 		body["challenge"] = challengeJSON(desc.GetChallenge())
 		body["passkey"] = passkeyOf(t, person, desc.GetChallenge())

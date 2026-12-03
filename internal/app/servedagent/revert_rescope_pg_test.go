@@ -122,7 +122,7 @@ func newRescopeEnv(t *testing.T) *rescopeEnv {
 		d: d, bot: d.NewAgent(t, "bot", all, all), helper: d.NewAgent(t, "helper", all, all),
 		task: uuid.Must(uuid.NewV7()), linksPath: filepath.Join(t.TempDir(), "bot.links.json"), calls: &pgCalls{}, sent: &notices{},
 	}
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	e.person = person
 	ctx := context.Background()
@@ -320,7 +320,7 @@ func TestScopeRouteRefusesEveryBadWidenAlike(t *testing.T) {
 	id, secret := e.request(t)
 	nonce := e.nonce(t, id, secret)
 	require.Equal(t, e.adminNonce(t, id), nonce, "GET serves the stored nonce")
-	thief, err := passkeytest.New(passkey.Production)
+	thief, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	signedFor := newLinkSecret(t)
 	swapped := e.widenBody(t, e.person, id, nonce, e.every(), signedFor)

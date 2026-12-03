@@ -70,7 +70,7 @@ func TestVaultSessionWidensARevert(t *testing.T) {
 		require.NoError(t, guard.StartRun(ctx, w.a.Conn, in))
 		require.NoError(t, guardtest.Guarded(ctx, w.a.Conn, in, w.sql))
 	}
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(ctx, d.Admin, person.Credential(), "app"))
 

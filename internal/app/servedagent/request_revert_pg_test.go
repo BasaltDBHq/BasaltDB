@@ -344,7 +344,7 @@ func TestRequestedRevertNeedsThePersonsSignature(t *testing.T) {
 	req, b, err := reverttest.ParseRequest(link[strings.Index(link, "#")+1:])
 	require.NoError(t, err)
 
-	forger, err := passkeytest.New(passkey.Production)
+	forger, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	forger.ID = env.person.ID
 	forged, err := forger.Sign(passkeytest.Challenge(req.Binding), passkeytest.FlagsUPUV, nil)

@@ -43,6 +43,24 @@ git tag v0.1.0-alpha-rc.17
 build_with v0.1.0-alpha-rc.17
 sh "$ROOT/scripts/release-check-buildinfo.sh" v0.1.0-alpha-rc.17 "$out/bin-v0.1.0-alpha-rc.17" || fail=1
 
+# A build tag selects another control plane profile: the right version
+# with a tag is still refused, by name.
+(cd "$work" && go build -tags staging -o "$out/bin-tagged" .)
+if msg=$(sh "$ROOT/scripts/release-check-buildinfo.sh" v0.1.0-alpha-rc.17 "$out/bin-tagged" 2>&1); then
+	echo "FAIL check accepted a binary built with -tags staging" >&2
+	fail=1
+else
+	case $msg in
+	*"-tags=staging"*) ;;
+	*) echo "FAIL the refusal does not name the tag: $msg" >&2; fail=1 ;;
+	esac
+fi
+(cd "$work" && GOFLAGS=-tags=local go build -o "$out/bin-goflags" .)
+if sh "$ROOT/scripts/release-check-buildinfo.sh" v0.1.0-alpha-rc.17 "$out/bin-goflags" 2>/dev/null; then
+	echo "FAIL check accepted a binary built with GOFLAGS=-tags=local" >&2
+	fail=1
+fi
+
 if (cd "$work" && sh "$ROOT/scripts/release-only-tag.sh" v9.9.9 2>/dev/null); then
 	echo "FAIL release-only-tag accepted a missing tag" >&2
 	fail=1

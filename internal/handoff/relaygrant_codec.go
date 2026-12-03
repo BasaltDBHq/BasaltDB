@@ -1,8 +1,7 @@
 package handoff
 
 import (
-	"slices"
-
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 )
 
@@ -15,5 +14,13 @@ const (
 	RelayMinOpenConnections = relaygrant.MinOpenConnections
 )
 
-// RelayHosts returns a copy of the relay hosts compiled into the engine.
-func RelayHosts() []string { return slices.Clone(relaygrant.RelayHosts) }
+// RelayHosts returns a copy of the control plane's relay hosts.
+func RelayHosts() []string { return controlplane.RelayHosts() }
+
+// ControlPlane is the control plane this engine was built for, forwarded
+// for pkg/setup.
+type ControlPlane = controlplane.ControlPlane
+
+// CurrentControlPlane returns a copy of the control plane this engine was
+// built for.
+func CurrentControlPlane() ControlPlane { return controlplane.Current() }

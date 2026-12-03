@@ -37,7 +37,7 @@ func requireRejected(t *testing.T, err error, detail string) {
 // The same cases basalt_meta.submit_approval verifies in Postgres.
 func TestVerifyAssertion(t *testing.T) {
 	t.Parallel()
-	person := newAuthenticator(t, passkey.Production)
+	person := newAuthenticator(t, passkey.Portal)
 	cred := person.Credential()
 	challenge := sha256.Sum256([]byte("binding text"))
 
@@ -53,12 +53,12 @@ func TestVerifyAssertion(t *testing.T) {
 		detail string
 	}{
 		{"another key signs", func() passkey.Assertion {
-			forger := newAuthenticator(t, passkey.Production)
+			forger := newAuthenticator(t, passkey.Portal)
 			forger.ID = person.ID
 			return sign(t, forger, challenge[:], passkeytest.FlagsUPUV, nil)
 		}, "bad passkey signature"},
 		{"another credential id", func() passkey.Assertion {
-			return sign(t, newAuthenticator(t, passkey.Production), challenge[:], passkeytest.FlagsUPUV, nil)
+			return sign(t, newAuthenticator(t, passkey.Portal), challenge[:], passkeytest.FlagsUPUV, nil)
 		}, "another passkey"},
 		{"challenge for another action", func() passkey.Assertion {
 			return sign(t, person, []byte("another action"), passkeytest.FlagsUPUV, nil)
@@ -110,7 +110,7 @@ func TestVerifyAssertion(t *testing.T) {
 		requireRejected(t, err, "counter")
 	})
 	t.Run("a zero counter is accepted while the stored count is zero", func(t *testing.T) {
-		zero := newAuthenticator(t, passkey.Production)
+		zero := newAuthenticator(t, passkey.Portal)
 		zero.Counter = 0
 		as, err := zero.Sign(challenge[:], passkeytest.FlagsUPUV, func(as *passkey.Assertion) {
 			copy(as.AuthenticatorData[33:37], []byte{0, 0, 0, 0})
@@ -136,13 +136,13 @@ func newRequest(t *testing.T) passkey.RegistrationRequest {
 
 func TestVerifyRegistration(t *testing.T) {
 	t.Parallel()
-	person := newAuthenticator(t, passkey.Production)
+	person := newAuthenticator(t, passkey.Portal)
 	req := newRequest(t)
 
 	t.Run("valid, and the stored key verifies assertions", func(t *testing.T) {
 		resp, err := person.Register(req, nil)
 		require.NoError(t, err)
-		cred, err := passkey.VerifyRegistration(req, resp, passkey.Production)
+		cred, err := passkey.VerifyRegistration(req, resp, passkey.Portal)
 		require.NoError(t, err)
 		require.Equal(t, person.ID, cred.ID)
 		x, y, err := cred.XY()
@@ -164,27 +164,27 @@ func TestVerifyRegistration(t *testing.T) {
 	}{
 		{"another challenge", func(r *passkey.RegistrationResponse) {
 			r.ClientDataJSON = bytes.Replace(r.ClientDataJSON, []byte(req.Challenge.String()), []byte("AAAA"), 1)
-		}, passkey.Production, "client data does not match"},
+		}, passkey.Portal, "client data does not match"},
 		{"assertion type", func(r *passkey.RegistrationResponse) {
 			r.ClientDataJSON = bytes.Replace(r.ClientDataJSON, []byte("webauthn.create"), []byte("webauthn.get"), 1)
-		}, passkey.Production, "client data does not match"},
+		}, passkey.Portal, "client data does not match"},
 		{"another relying party", nil, passkey.Relying{RPID: "evil.example", Origin: passkey.Origin}, "rpIdHash"},
 		{"another origin", nil, passkey.Relying{RPID: passkey.RPID, Origin: "https://evil.example"}, "client data does not match"},
 		{"no user verification", func(r *passkey.RegistrationResponse) {
 			r.AuthenticatorData[32] &^= passkeytest.FlagUV
-		}, passkey.Production, "verification required"},
+		}, passkey.Portal, "verification required"},
 		{"no attested credential", func(r *passkey.RegistrationResponse) {
 			r.AuthenticatorData[32] &^= passkeytest.FlagAT
-		}, passkey.Production, "attested credential id"},
+		}, passkey.Portal, "attested credential id"},
 		{"credential id swapped", func(r *passkey.RegistrationResponse) {
 			r.CredentialID = []byte("someone else's id")
-		}, passkey.Production, "attested credential id"},
+		}, passkey.Portal, "attested credential id"},
 		{"RS256", func(r *passkey.RegistrationResponse) {
 			r.PublicKeyAlgorithm = -257
-		}, passkey.Production, "ES256"},
+		}, passkey.Portal, "ES256"},
 		{"garbage key", func(r *passkey.RegistrationResponse) {
 			r.PublicKey = []byte("not a key")
-		}, passkey.Production, "SubjectPublicKeyInfo"},
+		}, passkey.Portal, "SubjectPublicKeyInfo"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -206,7 +206,7 @@ func TestRegistrationCodes(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, req, got)
 
-	resp, err := newAuthenticator(t, passkey.Production).Register(req, nil)
+	resp, err := newAuthenticator(t, passkey.Portal).Register(req, nil)
 	require.NoError(t, err)
 	code, err := resp.Code()
 	require.NoError(t, err)

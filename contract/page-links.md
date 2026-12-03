@@ -14,10 +14,12 @@ Owner decisions, Decided Nov 12. Every link is built from one pages base URL (`p
 
 ### Page origins
 
-Chat-only operator CO-8. The origins a link may point at, and that the engine and the CLI accept for passkeys, are a closed list compiled into the binary (Go: `links.Portal` and the checks of `internal/config`; JS: `relyingParty` in `web/lib/codec.js`):
+Chat-only operator CO-8. The origins a link may point at, and that the engine and the CLI accept for passkeys, are a closed list compiled into the binary (Go: the control plane profile in `internal/core/controlplane`, read by `links.Portal` and the checks of `internal/config`; JS: `relyingParty` in `web/lib/codec.js`):
 
 - `https://portal.basaltvault.app`, always (RP ID `basaltvault.app`).
 - `http://localhost:<port>` (the host is `localhost` exactly: a passkey's origin, and so the page a link opens, is `localhost` only, RP ID `localhost`, so a `pagesUrl`, `approvalPage` or `--pages-url` on `127.0.0.1`, `[::1]` or another spelling is refused, not rewritten, with `the local pages run only at localhost; use http://localhost:<port>`), only when `operatedBy` is `PERSON`: the engine runs on the person's own machine, so the loopback page is theirs.
+
+The hosts named here and in [Database relay](database-relay.md#database-relay) and [Configuration and status](vault-channel.md#configuration-and-status) (the portal, the connect service and its audience, the relays, the passkey RP ID, the Vault and the portal's content security policies) are one control plane profile, chosen when the binary is built. No setting, flag or environment variable changes the profile at run time; the only run-time overrides are the existing development ones, `vaultUrl` and `relayUrl` in `engine.json`, which accept only a `ws://` URL on a loopback address. A release is built with no build tag and trusts the production hosts above; the release workflow refuses a binary built with any tag. A build with `-tags staging` or `-tags local` trusts that profile's hosts instead and is for development only.
 
 Neither `engine.json`, a flag, nor the bot can add an origin. `*.pages.dev` (Cloudflare's preview and branch URLs, which serve the same files but whose passkeys would not belong to `basaltvault.app`) and every other host are refused in both modes. Where the list is checked:
 

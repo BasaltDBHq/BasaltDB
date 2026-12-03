@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 )
 
 // Wire constants of CONTRACT.md, Page relay channel.
 const (
 	// PortalOrigin is the only Origin the Vault accepts on a page socket.
-	PortalOrigin = "https://portal.basaltvault.app"
+	PortalOrigin = controlplane.PortalOrigin
 	// EngineKeyHeader carries the engine's signing key SPKI on the engine socket.
 	EngineKeyHeader = "basalt-engine-key"
 	// AuthContext starts the input the engine signs to answer CHALLENGE.

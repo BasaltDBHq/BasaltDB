@@ -12,6 +12,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/lib/httpsec"
 )
 
@@ -69,10 +70,10 @@ func TestPortalHeadersMatchEngine(t *testing.T) {
 	hsts := portal["Strict-Transport-Security"]
 	delete(portal, "Strict-Transport-Security")
 	// The CSP is the engine's with the portal's connect-src, the Vault.
-	require.Equal(t, httpsec.PortalCSP, portal["Content-Security-Policy"], "web/_headers CSP drifted from websec.PortalCSP")
-	engine["Content-Security-Policy"] = httpsec.PortalCSP
+	require.Equal(t, controlplane.PortalCSP, portal["Content-Security-Policy"], "web/_headers CSP drifted from controlplane.PortalCSP")
+	engine["Content-Security-Policy"] = controlplane.PortalCSP
 	require.Equal(t, engine, portal, "web/_headers /* block drifted from internal/lib/httpsec")
-	for name, values := range httpsec.ExpectedPortal() {
+	for name, values := range httpsec.ExpectedPortal(controlplane.PortalCSP) {
 		require.Equal(t, values[0], portal[name], name)
 	}
 	require.Equal(t, "max-age=31536000; includeSubDomains", hsts)
@@ -88,13 +89,13 @@ func TestConnectPageCSPMatchesEdgeFunction(t *testing.T) {
 	require.NoError(t, err)
 	m := regexp.MustCompile(`(?m)^export const CONNECT_CSP = "([^"]*)";$`).FindSubmatch(edge)
 	require.NotNil(t, m, "web/edge/portal.js has no CONNECT_CSP")
-	require.Equal(t, httpsec.ConnectPageCSP, string(m[1]))
+	require.Equal(t, controlplane.ConnectPageCSP, string(m[1]))
 
 	def := httpsec.Expected().Get("Content-Security-Policy")
-	require.Equal(t, strings.Replace(def, "default-src 'self'; ", "default-src 'self'; connect-src https://connect.basaltvault.app; ", 1), httpsec.ConnectPageCSP)
+	require.Equal(t, strings.Replace(def, "default-src 'self'; ", "default-src 'self'; connect-src https://connect.basaltvault.app; ", 1), controlplane.ConnectPageCSP)
 
-	h := httpsec.ExpectedConnectPage()
-	require.Equal(t, httpsec.ConnectPageCSP, h.Get("Content-Security-Policy"))
+	h := httpsec.ExpectedConnectPage(controlplane.ConnectPageCSP)
+	require.Equal(t, controlplane.ConnectPageCSP, h.Get("Content-Security-Policy"))
 	require.Equal(t, "no-store", h.Get("Cache-Control"))
 	for name := range httpsec.Expected() {
 		if name != "Content-Security-Policy" {
@@ -124,7 +125,7 @@ func TestEngineCSPHasNoConnectSrc(t *testing.T) {
 	csp := httpsec.Expected().Get("Content-Security-Policy")
 	require.NotContains(t, csp, "connect-src")
 	require.NotRegexp(t, regexp.MustCompile(`https?:|wss?:|\*`), csp)
-	require.Equal(t, strings.Replace(csp, "default-src 'self'; ", "default-src 'self'; connect-src wss://relay.basaltvault.app; ", 1), httpsec.PortalCSP)
+	require.Equal(t, strings.Replace(csp, "default-src 'self'; ", "default-src 'self'; connect-src wss://relay.basaltvault.app; ", 1), controlplane.PortalCSP)
 }
 
 func TestPortalPagesHaveNoInlineScriptsOrHandlers(t *testing.T) {

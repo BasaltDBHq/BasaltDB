@@ -165,7 +165,7 @@ func ContractPasskeyRequestFor(challenge, userID []byte, userName, displayName, 
 // (basalt-passkey.1....) against the request, and returns the passkey Run
 // registers.
 func (r ContractPasskeyRequest) Verify(code string) (ContractPasskey, error) {
-	cred, err := VerifyRegistrationCode(code, r.Req, passkey.Production)
+	cred, err := VerifyRegistrationCode(code, r.Req, passkey.Portal)
 	if err != nil {
 		return ContractPasskey{}, err
 	}

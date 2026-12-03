@@ -9,8 +9,10 @@
   "properties": {
     "aud": {
       "type": "string",
-      "enum": ["db-relay-us.basaltvault.app", "db-relay-eu.basaltvault.app", "db-relay-sea.basaltvault.app"],
-      "description": "The relay host the engine dials: the region nearest the database, chosen by the connect service when it signs the grant. One string, not an array."
+      "minLength": 1,
+      "maxLength": 253,
+      "pattern": "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$",
+      "description": "The relay host the engine dials, a lowercase host name with no port: the relay nearest the database, chosen by the connect service when it signs the grant. One string, not an array. The schema fixes only its shape: the engine accepts only the relay hosts compiled into its build (a release: db-relay-us.basaltvault.app, db-relay-eu.basaltvault.app, db-relay-sea.basaltvault.app) and refuses a grant that names any other."
     },
     "sub": {
       "type": "string",

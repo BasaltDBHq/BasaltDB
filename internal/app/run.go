@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 
 	agentsvc "github.com/basaltdbhq/basaltdb/internal/agent"
 
@@ -99,7 +100,7 @@ const adminInstructions = "Never ask the person for, or accept, their database a
 // docsInstructions is the one sentence that points an agent to the public
 // docs (CONTRACT.md, What the agent is told). The .md form of each page is
 // written for agents.
-const docsInstructions = "For error codes and troubleshooting, read https://docs.basaltvault.app/llms.txt (each page is also Markdown at its path with .md in place of the trailing slash, e.g. https://docs.basaltvault.app/reference/errors.md)."
+const docsInstructions = "For error codes and troubleshooting, read " + toolresult.DocsBase + "/llms.txt (each page is also Markdown at its path with .md in place of the trailing slash, e.g. " + toolresult.DocsBase + "/reference/errors.md)."
 
 // linkInstructions is the sentence CONTRACT.md (Showing links, What the agent
 // is told) puts in the initialize instructions, unchanged.

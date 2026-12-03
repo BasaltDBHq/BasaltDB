@@ -599,10 +599,9 @@ func hostLiteralFindings(pkgs map[string]*goPkg) ([]string, int) {
 }
 
 // hostLiteralsAllowed are the hosted links that are not the control plane:
-// the documentation site, which no check trusts.
+// the documentation site, which no check trusts, spelled once.
 var hostLiteralsAllowed = map[string]string{
-	"internal/core/toolresult/toolresult.go: a basaltvault.app host": "the error reference link on docs.basaltvault.app",
-	"internal/app/run.go: a basaltvault.app host":                    "the MCP instructions' docs.basaltvault.app links",
+	"internal/core/toolresult/toolresult.go: a basaltvault.app host": "toolresult.DocsBase, the docs site every docs link starts with",
 }
 
 func TestTrustedHostsLiveInTheControlPlane(t *testing.T) {

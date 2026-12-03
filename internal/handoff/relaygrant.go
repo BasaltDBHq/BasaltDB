@@ -339,6 +339,15 @@ func (g *RelayGrants) Matches(host string, port int) bool {
 // renewed first, waiting at most grantRenewTimeout; a renewal that fails
 // leaves the current grant.
 func (g *RelayGrants) Token(ctx context.Context) string {
+	token, _ := g.TokenAndExpiry(ctx)
+	return token
+}
+
+// TokenAndExpiry is Token with that grant's expiry by this machine's clock
+// (Expires), read together under one lock, so a renewal between two reads
+// never pairs one grant's token with another's expiry. Zero expiry with
+// no token.
+func (g *RelayGrants) TokenAndExpiry(ctx context.Context) (string, time.Time) {
 	if g.due(g.now()) {
 		ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
 		g.Step(ctx)
@@ -346,7 +355,10 @@ func (g *RelayGrants) Token(ctx context.Context) string {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.token
+	if g.token == "" {
+		return "", time.Time{}
+	}
+	return g.token, g.localExpiry()
 }
 
 // Run renews the grant at half its life until ctx ends.

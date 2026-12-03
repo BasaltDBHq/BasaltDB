@@ -150,3 +150,68 @@ func TestAGrantExpiredDialRefusalRenewsAtOnce(t *testing.T) {
 	f.g.Step(context.Background())
 	require.Equal(t, 1, f.renewer.count(), "and only once")
 }
+
+// The token and its expiry are read together: while a renewal replaces the
+// grant over and over, every pair names one grant (its expiry is its own
+// receipt time plus its life), never one grant's token with another's
+// expiry.
+func TestTheTokenAndItsExpiryAreReadTogether(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	f := newGrantsFixture(t, tenMinuteGrant(t, "bot", issued), nil)
+	ctx := context.Background()
+	tokens := make([]string, 0, 50)
+	for i := range 50 {
+		tokens = append(tokens, tenMinuteGrant(t, "bot", issued.Add(time.Duration(i+1)*time.Second)))
+	}
+	expiry := map[string]time.Time{}
+	var mu sync.Mutex
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, next := range tokens {
+			f.clock.add(time.Second)
+			old, err := relaygrant.Parse(f.g.Token(ctx))
+			require.NoError(t, err)
+			mu.Lock()
+			expiry[next] = f.clock.now().Add(10 * time.Minute)
+			mu.Unlock()
+			require.NoError(t, f.g.renewed(next, old))
+		}
+	}()
+	for {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		token, exp := f.g.TokenAndExpiry(ctx)
+		mu.Lock()
+		want, ok := expiry[token]
+		mu.Unlock()
+		if ok {
+			require.Equal(t, want, exp, "a token paired with another grant's expiry")
+		}
+	}
+}
+
+// With jitter 0 the renewal lands at 40% of the grant's life, the early
+// end of the spread: 4 minutes for a 10-minute grant.
+func TestTheRenewalSpreadStartsAt40Percent(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	var f grantsFixture
+	f = newGrantsFixture(t, "", func(string) (string, error) {
+		return tenMinuteGrant(t, "bot", f.clock.now()), nil
+	})
+	f.g.jitter = func() float64 { return 0 }
+	f.clock.set(issued)
+	require.NoError(t, f.g.Adopt(tenMinuteGrant(t, "bot", issued), grantAddr))
+
+	f.clock.add(4*time.Minute - time.Second)
+	f.g.Step(context.Background())
+	require.Zero(t, f.renewer.count(), "not before 40% of its life")
+	f.clock.add(time.Second)
+	f.g.Step(context.Background())
+	require.Equal(t, 1, f.renewer.count(), "renewed at 40% of its life")
+}

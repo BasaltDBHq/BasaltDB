@@ -3,7 +3,7 @@
 package controlplane
 
 // The staging control plane (-tags staging): its own portal, connect
-// service and relays. Its portal is under basaltvault.app, so its passkeys
+// service and relay. Its portal is under basaltvault.app, so its passkeys
 // keep the relying party basaltvault.app. No staging Vault host is set, so
 // the Vault URL stays production's.
 const (
@@ -16,4 +16,5 @@ const (
 	vaultURL        = "wss://relay.basaltvault.app"
 )
 
-var relayHosts = [...]string{"db-relay-staging-us.basaltvault.app", "db-relay-staging-eu.basaltvault.app", "db-relay-staging-asia.basaltvault.app"}
+// Staging has one relay and no regions.
+var relayHosts = [...]string{"db-relay-staging.basaltvault.app"}

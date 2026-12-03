@@ -125,7 +125,9 @@ function block(root, files, page) {
   return { html, text: lines.map((l, i) => (i ? "  " : "") + l).join("\n"), script: m[0] };
 }
 
-function rewrite(root, files, page) {
+// rewrite returns the page with its sri block made from the files under
+// root (scripts/portal-hosts.mjs runs it on a retargeted build).
+export function rewrite(root, files, page) {
   const { html, text, script } = block(root, files, page);
   if (html.includes(BEGIN)) {
     const a = html.indexOf(BEGIN);

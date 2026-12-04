@@ -461,3 +461,53 @@ jobs:
 
       - name: Compare the portal with this release's pages
         run: make portal-verify
+
+  # Production serves the pages of the newest released engine, never master.
+  # The Cloudflare Pages project `basalt-portal` builds the branch
+  # `portal-release`, and this job is the only thing that moves it: to the
+  # commit of a stable tag, fast-forward only, after the release succeeded.
+  # An rc tag never gets here (kind is `rc`). The push uses a write deploy key
+  # (secret PORTAL_RELEASE_DEPLOY_KEY), not GITHUB_TOKEN, because the branch's
+  # ruleset lets only a deploy key or an admin update it. docs/deploy-portal.md.
+  portal-release:
+    name: Move portal-release
+    if: needs.kind.outputs.kind == 'tag'
+    needs: [kind, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Move portal-release to the tag's commit
+        env:
+          DEPLOY_KEY: ${{ secrets.PORTAL_RELEASE_DEPLOY_KEY }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          [ -n "${DEPLOY_KEY}" ] || { echo "secret PORTAL_RELEASE_DEPLOY_KEY is not set" >&2; exit 1; }
+          sha=$(git rev-parse "refs/tags/${TAG}^{commit}")
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "${sha}" FETCH_HEAD; then
+            echo "${TAG} (${sha}) is not on master: refusing to move portal-release" >&2
+            exit 1
+          fi
+
+          umask 077
+          key="${RUNNER_TEMP}/portal-release-key"
+          known="${RUNNER_TEMP}/portal-release-known-hosts"
+          printf '%s\n' "${DEPLOY_KEY}" > "${key}"
+          # GitHub's published ed25519 host key (docs.github.com, SSH key fingerprints).
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' > "${known}"
+          export GIT_SSH_COMMAND="ssh -i ${key} -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=${known}"
+
+          # No --force: a non-fast-forward is rejected and fails the job.
+          git push "git@github.com:${GITHUB_REPOSITORY}.git" "${sha}:refs/heads/portal-release"
+          rm -f "${key}"
+
+          echo "portal-release is now:"
+          git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" refs/heads/portal-release

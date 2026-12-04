@@ -36,13 +36,13 @@ In the Cloudflare dashboard: Workers & Pages, Create, Pages, Connect to Git.
 
 1. Install the Cloudflare Pages GitHub app on `BasaltDBHq/BasaltDB` **only** (choose "Only select repositories", never "All repositories"), and pick that repository.
 2. Project name: `basalt-portal` (any name works; it only decides the `*.pages.dev` address).
-3. Production branch: `master`.
+3. Production branch: `portal-release` (see [Which branch production serves](#which-branch-production-serves)).
 4. Framework preset: None. Build command: `make portal-build`. Build output directory: `dist/portal`.
 5. Save and deploy.
 
 Then in the project settings, Builds and deployments:
 
-- Turn **off** preview deployments for non-production branches (set "Branch control" to None for preview), so only `master` ever builds.
+- Turn **off** preview deployments for non-production branches (set "Branch control" to None for preview), so only the production branch ever builds.
 - Do not add environment variables or secrets. Nothing needs them.
 
 ## 3. Custom domain
@@ -104,6 +104,22 @@ curl -s https://portal.basaltvault.app/ | grep -c cloudflareinsights   # prints 
 make portal-verify
 ```
 
+## Which branch production serves
+
+The engine checks the portal against the pages it embeds (`web/`), so production must serve the pages of the newest **released** engine, never `master`. Production therefore builds the branch `portal-release`, not `master`.
+
+- **What moves it.** The `portal-release` job of the [Release workflow](../.github/workflows/release.yml) runs on every stable tag (`v*` with no `-`, such as `v0.2.0-alpha`, not `v0.2.0-alpha-rc.3`), after the release job succeeds. It fails unless the tag's commit is on `master`, then pushes that commit to `portal-release` over SSH, fast-forward only. A non-fast-forward fails the job and is never forced. A release candidate never touches the branch. Cloudflare then deploys the new commit.
+- **Who can write it.** A ruleset on `portal-release` allows no update, deletion or force push except from a deploy key or a repository admin. GitHub Actions cannot be a bypass actor, which is why the job pushes with a deploy key and not with `GITHUB_TOKEN`.
+- **Deploy key setup** (once, by an admin):
+  1. Generate a key pair with no passphrase: `ssh-keygen -t ed25519 -N '' -C portal-release -f portal-release-key`.
+  2. Repository Settings, Deploy keys, Add deploy key: paste `portal-release-key.pub`, tick **Allow write access**.
+  3. Repository Settings, Secrets and variables, Actions: add the secret `PORTAL_RELEASE_DEPLOY_KEY` with the contents of the private file `portal-release-key`.
+  4. Delete both local files. Rotate by repeating the steps and removing the old deploy key.
+- **Staging.** A second Pages project (staging) builds `master`, so a change is visible there before the release that ships it. Production never builds `master`.
+- **Roll back.** An admin runs `git push origin <older stable tag>:refs/heads/portal-release`, which needs the ruleset bypass. Going back to an older commit is not a fast-forward, so git also needs `--force` for this one push. The next stable tag moves the branch forward again, because it is a descendant of the older tag.
+
+After each stable tag, check that `portal-release` equals the tag (`git ls-remote origin refs/heads/portal-release "refs/tags/<tag>^{}"`) and that `make portal-verify` passes against production.
+
 ## Changing the portal
 
-A change goes in by pull request to `master` and deploys from there. Roll back by reverting the commit on `master` (or promoting an earlier deployment in the Cloudflare dashboard). If the account is ever in doubt, rotate the Cloudflare credentials, review the deployment history and the DNS records, and tell people to re-register their passkeys.
+A change goes in by pull request to `master`, shows on staging, and reaches production with the next stable tag (above). To roll back, see the previous section (or promote an earlier deployment in the Cloudflare dashboard). If the account is ever in doubt, rotate the Cloudflare credentials, review the deployment history and the DNS records, and tell people to re-register their passkeys.

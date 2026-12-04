@@ -54,6 +54,8 @@ git push origin "$NEXT_TAG"
 
    Its `gate` job (`scripts/rc-gate.sh`) looks for a Release run of `<release>-rc.<N>` on this commit that ended in success with every `e2e` leg green; any green candidate counts, however many red ones the commit also has. Without one the run stops and names the candidate to push. If you pushed the release tag before the candidate's run finished, the gate sees it `in_progress` and refuses: once the candidate is green, re-run the failed jobs of the release tag's run, once. No new tag is needed. Branches play no part: the gate checks the commit. Then the release is built again from that commit and published as described below. It is not a copy of the candidate's files: the version is built into the binary and the signature names the tag, so the files differ from the candidate's only in that.
 
+6. Check the portal. After the release run is green, its `portal-release` job has moved the branch `portal-release` to the stable tag's commit and Cloudflare serves it ([deploy-portal.md](deploy-portal.md#which-branch-production-serves)). Confirm `git ls-remote origin refs/heads/portal-release "refs/tags/$NEXT_TAG^{}"` shows the same commit twice and `make portal-verify` passes against production. A release candidate never moves it.
+
 The release tag's push is the only trigger for a full GitHub Release. The first releases publish to GitHub only: npm, the MCP registry and the Homebrew tap are off until you switch them on (see [Other channels](#other-channels)). The [Release](../.github/workflows/release.yml) workflow then:
 
 1. Builds linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 (`CGO_ENABLED=0`). Windows is not built yet.

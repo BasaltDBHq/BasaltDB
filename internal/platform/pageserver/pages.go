@@ -406,21 +406,40 @@ func (s *Server) linkLive(id uuid.UUID, secret string) bool {
 // Find asks each of s's agents in turn and answers with the first that
 // knows the id; none does: NOT_FOUND, reason LINK, the same as a link
 // without its secret: the two are told apart by nothing.
+//
+// An agent that cannot reach its database (UNAVAILABLE, reason
+// DATABASE_UNREACHABLE: a revoked or expired access, a database down)
+// cannot tell whether the id is its own, so it neither answers nor ends the
+// search: the next agent is asked, and only each agent's own record decides
+// whose item the id is. Should no other agent know the id, the first such
+// failure is the answer, as before.
 func Find[T any](ctx context.Context, s *Server, ask func(context.Context, Agent) (T, error)) (T, error) {
 	s.mu.RLock()
 	agents := s.agents
 	s.mu.RUnlock()
+	var unreachable error
 	for _, a := range agents {
 		out, err := ask(ctx, a)
 		if errors.Is(err, linksvc.ErrNotThisAgent) {
 			continue
 		}
 		if err != nil {
-			return out, pageFailure(a, err)
+			pf := pageFailure(a, err)
+			var te *toolresult.ToolError
+			if errors.As(pf, &te) && te.Code == guidance.CodeUnavailable && te.Reason == guidance.ReasonDatabaseUnreachable {
+				if unreachable == nil {
+					unreachable = pf
+				}
+				continue
+			}
+			return out, pf
 		}
 		return out, nil
 	}
 	var zero T
+	if unreachable != nil {
+		return zero, unreachable
+	}
 	return zero, unknownLink()
 }
 

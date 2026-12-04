@@ -16,11 +16,15 @@ import (
 func (sc *Service) UnavailableSteps(b *guidance.Steps, te *toolresult.ToolError, f guidance.Failure) string {
 	switch te.Reason {
 	case guidance.ReasonDatabaseUnreachable:
-		b.RepeatCall(f.Tool, nil, 0, "Try the same call once more, in case the database was only briefly busy.")
+		if f.Tool != "" {
+			b.RepeatCall(f.Tool, nil, 0, "Try the same call once more, in case the database was only briefly busy.")
+		}
 		b.AskPerson("Then tell the person the database cannot be reached and ask them to check that Postgres is running.")
 		return guidance.DatabaseUnreachableMessage
 	case guidance.ReasonTooManyConnections:
-		b.RepeatCall(f.Tool, nil, 0, "Try the same call once more: a connection may have closed since.")
+		if f.Tool != "" {
+			b.RepeatCall(f.Tool, nil, 0, "Try the same call once more: a connection may have closed since.")
+		}
 		b.AskPerson(guidance.TooManyConnectionsAsk)
 		return guidance.TooManyConnectionsMessage(sc.core.Commands)
 	case guidance.ReasonCredentialRejected, guidance.ReasonGuardMissing, guidance.ReasonGuardOutdated:

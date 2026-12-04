@@ -5,6 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -12,6 +16,7 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
+	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
@@ -167,4 +172,43 @@ func TestRelayProbeError(t *testing.T) {
 	}
 	other := &pgdial.RelayClosedError{Code: 4106}
 	require.Same(t, error(other), relayProbeError(other))
+}
+
+// A renewal the connect service refuses is final for that agent: the next
+// connections fail locally with the refusal's problem and no dial reaches
+// the relay, and status keeps the problem.
+func TestAgentRelayStopsDialingOnceRenewalIsRefused(t *testing.T) {
+	t.Parallel()
+	keys, err := channel.GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	var dials atomic.Int32
+	fakeRelay := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { dials.Add(1) }))
+	t.Cleanup(fakeRelay.Close)
+
+	now := time.Now().Truncate(time.Second)
+	c := relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort)
+	c.Iat, c.Exp = now.Add(-6*time.Minute).Unix(), now.Add(-time.Minute).Unix() // expired
+	dir := t.TempDir()
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c)))
+	renewer := renewerFunc(func(context.Context, string) (string, error) { return "", handoff.ErrGrantRevoked })
+	env := agentEnv{keys: keys, cfg: config.Config{RelayURL: "ws" + strings.TrimPrefix(fakeRelay.URL, "http")}}
+	env.grants = handoff.NewRelayGrantSet([]string{"bot"}, func(agent string) *handoff.RelayGrants {
+		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
+			File: handofffiles.GrantFile{Dir: dir, Agent: agent}, Renewer: renewer, EngineID: keys.EngineID(), Agent: agent,
+			Now: time.Now, Log: slog.New(slog.DiscardHandler), Jitter: func() float64 { return 0 },
+		})
+	})
+	relay := env.agentRelay("bot")
+
+	for range 3 {
+		_, err = pgdial.RelayHandshake(context.Background(), relay, relayCaseHost, relayCasePort)
+		require.ErrorIs(t, err, handoff.ErrGrantRevoked)
+		require.ErrorContains(t, err, handoff.ProblemRelayGrantRevoked)
+	}
+	require.Zero(t, dials.Load(), "no dial reaches the relay")
+
+	status := env.grants.Agent("bot").For(relayCaseHost, relayCasePort)
+	require.Equal(t, handoff.RelayUnreachable, status.Status().State)
+	var ps guidance.Problems
+	require.True(t, status.AddProblem(&ps))
 }

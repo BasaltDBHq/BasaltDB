@@ -131,19 +131,14 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if err != nil {
 		return err
 	}
-	// Folders first: an update of the computer drops empty ones and resets
-	// the rest to 0755, and the lock below makes the socket directory.
-	if err := engine.EnsureOwnDirs(engineos.OS{}, cfg, agentUIDs, os.Geteuid()); err != nil {
-		return err
-	}
-	lock, err := pidlock.AcquireLock(engine.LockPath(cfg.SocketDir))
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	if err := lock.WritePID(os.Getpid()); err != nil {
-		// basalt status then shows the engine running without its pid.
-		log.Warn("could not write the engine's pid to its lock file", "err", err)
+	// The engine lock: the caller holds it for the whole process when it runs
+	// the engine (runEngineOn), else it is taken here for this run only.
+	if restart.Lock == nil {
+		lock, err := takeEngineLock(cfg, log)
+		if err != nil {
+			return err
+		}
+		defer lock.Release()
 	}
 	var closers []func()
 	defer func() {
@@ -889,4 +884,33 @@ func (env agentEnv) updateNotice() func() *updatecheck.Notice {
 		return nil
 	}
 	return env.update.Cached
+}
+
+// takeEngineLock makes the engine's own folders and takes its lock, the one
+// file that keeps a second engine off this config. The folders come first:
+// an update of the computer drops empty ones and resets the rest to 0755,
+// and the lock makes the socket directory. A held lock is refused in words
+// for the person and nothing of the running engine is touched. The pid is
+// written for basalt status.
+func takeEngineLock(cfg config.Config, log *slog.Logger) (*pidlock.Lock, error) {
+	agentUIDs, err := engine.AgentOSUIDs(cfg.Agents, lookupUID)
+	if err != nil {
+		return nil, err
+	}
+	if err := engine.EnsureOwnDirs(engineos.OS{}, cfg, agentUIDs, os.Geteuid()); err != nil {
+		return nil, err
+	}
+	lock, err := pidlock.AcquireLock(engine.LockPath(cfg.SocketDir))
+	var running *pidlock.AlreadyRunningError
+	if errors.As(err, &running) {
+		return nil, fmt.Errorf("another engine already runs on this config (pid %d, lock %s): this one did not start and the running one is untouched", running.PID, running.PIDFile)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := lock.WritePID(os.Getpid()); err != nil {
+		// basalt status then shows the engine running without its pid.
+		log.Warn("could not write the engine's pid to its lock file", "err", err)
+	}
+	return lock, nil
 }

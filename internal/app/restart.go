@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/engine"
+	"github.com/basaltdbhq/basaltdb/internal/lib/pidlock"
 	"github.com/basaltdbhq/basaltdb/internal/setup"
 )
 
@@ -35,6 +36,10 @@ type restartOptions struct {
 	// on the connect page (selfremove.go): runWith then stops, and the
 	// caller deletes the engine's folders (finishSelfRemoval).
 	Removal *selfRemoval
+	// Lock, when set, is the engine lock the caller holds for the whole
+	// process, across reloads: runWith neither takes nor releases it. Nil
+	// has runWith take its own for the one run.
+	Lock *pidlock.Lock
 }
 
 // defaultStableAfter is how long an engine serves before an earlier

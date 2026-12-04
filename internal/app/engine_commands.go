@@ -61,6 +61,19 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 	if err != nil {
 		return fail(io.Err, "engine", err)
 	}
+	// The engine lock, before anything else of the engine starts (even the
+	// binary watch): a second engine on this config refuses here and leaves
+	// the running one untouched. It is held for the life of the process,
+	// across reloads, and let go only when a removal deletes its file.
+	lock, err := takeEngineLock(cfg, log)
+	if err != nil {
+		return cli.Fail(io.Err, "engine", err)
+	}
+	defer func() {
+		if lock != nil {
+			lock.Release()
+		}
+	}()
 	// One store for the whole process, outside run: a config reload (the
 	// certificate fix, a reinstall) calls run again and builds a new setup
 	// service, and basalt init's wait must still see what the old one marked.
@@ -73,6 +86,7 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 		o.Handoff.Prober.Guard = guard
 		o.StartedBy = *startedBy
 		o.PagesListener, handed = handed, nil
+		o.Lock = lock
 		err := runWith(ctx, cfg, engine.EnginePath(*configPath), log, o)
 		if rm := o.Removal.taken(); rm != nil {
 			// BasaltDB was removed from the agent's database on the connect
@@ -81,6 +95,9 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 			// then stops too). When engine.json changed since the
 			// confirmation (another agent, a newer link), nothing is deleted
 			// and the engine serves its config again, as for a reload.
+			// The removal deletes the lock file with the other files.
+			lock.Release()
+			lock = nil
 			if !finishSelfRemoval(ctx, engine.EnginePath(*configPath), rm, log) {
 				return engine.ErrReload
 			}
@@ -94,6 +111,18 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 		next, err := cli.LoadEngineConfigAs(shell{}, h.Euid(), *configPath)
 		if err != nil {
 			return err
+		}
+		if lock == nil || engine.LockPath(next.SocketDir) != engine.LockPath(cfg.SocketDir) {
+			// After a removal that kept the engine, or a config that moved
+			// the socket folder: the lock of the folder it serves from now.
+			held, err := takeEngineLock(next, log)
+			if err != nil {
+				return err
+			}
+			if lock != nil {
+				lock.Release()
+			}
+			lock = held
 		}
 		cfg = next
 		return nil

@@ -61,10 +61,29 @@ type Client struct {
 // httpClient is nil.
 func New(httpClient *http.Client, baseURL string) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: requestTimeout}
+		httpClient = defaultClient()
 	}
 	return &Client{rpc: connectv1connect.NewSetupServiceClient(httpClient, baseURL)}
 }
+
+// defaultClient is the client of an engine: requestTimeout per call, and a
+// pooled HTTP/2 connection that went silent (a network that drops idle
+// connections without a reset) is pinged and closed after idleProbe, so
+// the next poll dials again instead of waiting out requestTimeout on a dead
+// connection, call after call.
+func defaultClient() *http.Client {
+	tr, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{Timeout: requestTimeout}
+	}
+	tr = tr.Clone()
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: idleProbe, PingTimeout: idleProbe}
+	return &http.Client{Timeout: requestTimeout, Transport: tr}
+}
+
+// idleProbe is how long a connection stays silent before it is pinged, and
+// how long the ping waits for its answer.
+const idleProbe = 5 * time.Second
 
 // CollectAddress asks for the address the service holds for req's setup.
 func (c *Client) CollectAddress(ctx context.Context, req connecthandoff.CollectRequest) (connecthandoff.Collected, error) {

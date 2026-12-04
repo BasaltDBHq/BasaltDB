@@ -61,10 +61,35 @@ type Client struct {
 // httpClient is nil.
 func New(httpClient *http.Client, baseURL string) *Client {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: requestTimeout}
+		httpClient = defaultClient()
 	}
 	return &Client{rpc: connectv1connect.NewSetupServiceClient(httpClient, baseURL)}
 }
+
+// defaultClient is the client of an engine: requestTimeout per call, and a
+// pooled HTTP/2 connection that went silent (a network that drops idle
+// connections without a reset) is pinged and closed after pingAfter, so
+// the next poll dials again instead of waiting out requestTimeout on a dead
+// connection, call after call.
+func defaultClient() *http.Client {
+	tr, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{Timeout: requestTimeout}
+	}
+	tr = tr.Clone()
+	tr.HTTP2 = &http.HTTP2Config{SendPingTimeout: pingAfter, PingTimeout: pingWait}
+	return &http.Client{Timeout: requestTimeout, Transport: tr}
+}
+
+// pingAfter is how long a pooled connection stays silent before it is
+// pinged, and pingWait how long the ping waits for its answer before the
+// connection is dropped. On a bot's computer (4 Dec) every CollectAddress
+// timed out for minutes while curl to the same host answered in 0.18 s: a
+// pooled connection had gone dead without a reset and nothing ever checked it.
+const (
+	pingAfter = 15 * time.Second
+	pingWait  = 15 * time.Second
+)
 
 // CollectAddress asks for the address the service holds for req's setup.
 func (c *Client) CollectAddress(ctx context.Context, req connecthandoff.CollectRequest) (connecthandoff.Collected, error) {

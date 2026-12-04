@@ -67,6 +67,63 @@ func TestAgentRelayUsesOnlyTheAgentsOwnGrant(t *testing.T) {
 	require.Nil(t, agentEnv{}.agentRelay("bot"), "no grants: direct")
 }
 
+// renewerFunc is a GrantRenewer.
+type renewerFunc func(ctx context.Context, token string) (string, error)
+
+func (f renewerFunc) Renew(ctx context.Context, token string) (string, error) { return f(ctx, token) }
+
+// Every relay the engine makes for an agent, the pool's, the single
+// connections' and the reach probe's, presents the grant the agent holds
+// when it dials, so after a renewal none presents the one it replaced. The
+// expiry that goes with it (what the pool retires by) is the renewed
+// grant's too.
+func TestAgentRelayPresentsTheRenewedGrantAfterARenewal(t *testing.T) {
+	t.Parallel()
+	keys, err := channel.GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	now := time.Now().Truncate(time.Second)
+	old := relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort)
+	old.Iat, old.Exp = now.Add(-6*time.Minute).Unix(), now.Add(4*time.Minute).Unix()
+	oldToken := relaygranttest.Token(t, old)
+	fresh := relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort)
+	fresh.Iat, fresh.Exp = now.Unix(), now.Add(10*time.Minute).Unix()
+	freshToken := relaygranttest.Token(t, fresh)
+	renewals := 0
+	renewer := renewerFunc(func(_ context.Context, token string) (string, error) {
+		require.Equal(t, oldToken, token)
+		renewals++
+		return freshToken, nil
+	})
+	dir := t.TempDir()
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(oldToken))
+	env := agentEnv{keys: keys, cfg: config.Config{}}
+	env.grants = handoff.NewRelayGrantSet([]string{"bot"}, func(agent string) *handoff.RelayGrants {
+		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
+			File: handofffiles.GrantFile{Dir: dir, Agent: agent}, Renewer: renewer, EngineID: keys.EngineID(), Agent: agent,
+			Now: time.Now, Log: slog.New(slog.DiscardHandler), Jitter: func() float64 { return 0 },
+		})
+	})
+	pool := env.agentRelay("bot") // made once, as the pool and the singles hold it
+
+	r := pool(context.Background())
+	require.NotNil(t, r)
+	require.Equal(t, freshToken, r.Token, "past half its life: renewed before the dial")
+	require.Equal(t, 1, renewals)
+	require.True(t, r.Expires.After(now.Add(9*time.Minute)), "the renewed grant's expiry, not the first one's")
+
+	for name, relay := range map[string]pgdial.RelaySource{
+		"pool":         env.agentRelay("bot"),
+		"single":       env.agentRelay("bot"),
+		"the held one": pool,
+	} {
+		got := relay(context.Background())
+		require.NotNil(t, got, name)
+		require.Equal(t, freshToken, got.Token, name)
+	}
+	require.NotNil(t, env.relayReach("bot"), "the reach probe asks the same source per call")
+	require.Equal(t, 1, renewals, "one renewal for all of them")
+}
+
 // A reload builds the grants again from engine.json as it is then, so an
 // agent added since the start (a new connect-only agent) has its own.
 func TestOpenRelayGrantsCoversEveryAgent(t *testing.T) {

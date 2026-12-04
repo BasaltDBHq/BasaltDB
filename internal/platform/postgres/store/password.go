@@ -36,7 +36,7 @@ func NewSwitchablePool(ctx context.Context, url string, maxConns int32, relay pg
 	cfg.MaxConns = maxConns
 	// On the relay path the pool is the grant's open-connection limit and
 	// retires connections before the relay does; a direct pool keeps maxConns.
-	pgdial.ApplyRelayPool(ctx, cfg, relay)
+	onRelay := pgdial.ApplyRelayPool(ctx, cfg, relay)
 	cfg.ConnConfig.MaxProtocolMessageBodyLen = maxMessageBytes
 	cfg.ConnConfig.RuntimeParams["application_name"] = "basalt-engine"
 	pw := &Password{}
@@ -54,6 +54,10 @@ func NewSwitchablePool(ctx context.Context, url string, maxConns int32, relay pg
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, nil, err
+	}
+	if onRelay {
+		// Until ctx ends: the engine's run, which closes the pool with it.
+		go pgdial.RetireRelayIdle(ctx, pool)
 	}
 	return pool, pw, nil
 }

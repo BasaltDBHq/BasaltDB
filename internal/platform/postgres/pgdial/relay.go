@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -166,10 +167,14 @@ func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 	// The relay resolves the host; the bot's own resolver may answer every
 	// name with a fake address, and pgx would dial what it answers.
 	cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
-	// pgx's CancelRequest dials through the same hook; the relay refuses
-	// it (PROTOCOL), since its first bytes are not an SSLRequest. The pool
-	// cancels by deadline, which closes the connection instead.
-	cfg.DialFunc = r.dial
+	// A connection dials once, for its login. pgx dials again through the
+	// same config to send a CancelRequest when it closes a connection that
+	// broke (asyncClose), and that config holds the grant the connection
+	// opened with, which a renewal has replaced and which may have run out:
+	// the relay refuses it GRANT_EXPIRED, and the refusal reads as a grant
+	// the engine must renew. The relay carries no cancel (the connection's
+	// close ends the statement), so the second dial opens no socket.
+	cfg.DialFunc = oneDial(r.dial)
 	// Past READY the relay could still stall the SSLRequest, the
 	// handshake or the login; pgx bounds none of them unless the string
 	// sets connect_timeout, and a stalled connect would hold one of the
@@ -181,6 +186,24 @@ func (r *Relay) relayConfig(cfg *pgconn.Config, set *trustprofile.Set) error {
 		}
 	}
 	return nil
+}
+
+// errRelaySecondDial is the dial pgx makes through a connection's config
+// after its login (a CancelRequest): the relay path opens no second socket
+// for one connection.
+var errRelaySecondDial = errors.New("pgdial: the database relay opens one socket for a connection; a cancel request is not sent through it")
+
+// oneDial is dial for one connection's login: the first call dials, every
+// later call fails with errRelaySecondDial, with no socket and nothing told
+// to Observe.
+func oneDial(dial pgconn.DialFunc) pgconn.DialFunc {
+	var used atomic.Bool
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if used.Swap(true) {
+			return nil, errRelaySecondDial
+		}
+		return dial(ctx, network, addr)
+	}
 }
 
 // relayPorts are the ports the relay carries for protocol POSTGRES.

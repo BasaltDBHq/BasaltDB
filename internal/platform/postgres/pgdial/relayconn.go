@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -62,8 +63,10 @@ type relayConn struct {
 	// grant the connection opened with: the relay closes the connection
 	// then, and the pool retires it a little before (retiring).
 	opened, expires time.Time
-	ctx             context.Context
-	cancel          context.CancelFunc
+	// active is the last time bytes crossed the socket, Unix nanoseconds.
+	active atomic.Int64
+	ctx    context.Context
+	cancel context.CancelFunc
 
 	// in carries the chunks the socket brought; it is closed, after err is
 	// set, when the socket ends.
@@ -91,6 +94,7 @@ func newRelayConn(ws *websocket.Conn, host string, observe func(error), expires 
 		ws: ws, host: host, observe: observe, opened: time.Now(), expires: expires,
 		ctx: ctx, cancel: cancel, in: make(chan []byte, relayBacklog), readWake: make(chan struct{}),
 	}
+	c.active.Store(c.opened.UnixNano())
 	go c.pump()
 	return c
 }
@@ -121,6 +125,7 @@ func (c *relayConn) readAll() error {
 			b := make([]byte, relayChunk)
 			n, err := r.Read(b)
 			if n > 0 {
+				c.active.Store(time.Now().UnixNano())
 				select {
 				case c.in <- b[:n]:
 				case <-c.ctx.Done():

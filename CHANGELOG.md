@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- After a renewal is refused (access revoked, account deleted, plan limit), the engine no longer dials the database relay for that agent: its connections fail at once with `RELAY_GRANT_REVOKED` or `RELAY_PLAN_LIMIT`, and `status` keeps the problem and its next steps until the person sets the agent up again. Before, it kept dialing with the expired grant, with backoff, for hours.
 - On the database relay path the engine opens one socket per connection. A connection that broke used to dial the relay once more to cancel its statement, with the grant it had opened with: after a renewal that grant could be expired, the relay refused it `GRANT_EXPIRED`, and the engine renewed its grant again for nothing. A connection that sat idle through the last minute before its grant's exp was closed by the relay at the exp; the pool now retires it before.
 
 ## [0.2.0-alpha] - 2026-12-01

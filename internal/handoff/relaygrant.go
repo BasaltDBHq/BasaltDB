@@ -496,6 +496,23 @@ func (g *RelayGrants) wait(now time.Time) time.Duration {
 	return grantRecheck
 }
 
+// Refusal is the renewal refusal that ended this agent's grant, with the
+// status problem it stands for (ProblemRelayGrantRevoked or
+// ProblemRelayPlanLimit); nil when none is final. The engine dials the
+// relay no more with such a grant: no new one will come until the person
+// sets the agent up again (Adopt).
+func (g *RelayGrants) Refusal() (problem string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case g.refused == nil:
+		return "", nil
+	case errors.Is(g.refused, ErrGrantPlan):
+		return ProblemRelayPlanLimit, g.refused
+	}
+	return ProblemRelayGrantRevoked, g.refused
+}
+
 // Observe records how a dial through the relay ended, for status.
 // A dial the relay refused GRANT_EXPIRED means the grant ran out by the
 // relay's clock, whatever this machine's clock says: it is renewed at once.

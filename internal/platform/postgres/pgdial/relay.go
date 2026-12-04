@@ -61,6 +61,10 @@ type Relay struct {
 	// connections log in one at a time until one succeeds, and a password
 	// the database refused is not sent again (LoginGate).
 	Logins *LoginGate
+	// Refused, when set, is why the grant is final: every dial fails with
+	// it at once and no byte reaches the relay (a renewal the connect
+	// service refused: no new grant will come).
+	Refused error
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
 	url string
@@ -257,6 +261,9 @@ const (
 // returned conn carries the connection's raw bytes; pgx's own network and
 // address are not used.
 func (r *Relay) dial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if r.Refused != nil {
+		return nil, r.Refused
+	}
 	c, err := r.dialOnce(ctx, network, addr)
 	if r.Observe != nil {
 		r.Observe(err)

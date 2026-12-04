@@ -60,6 +60,9 @@ func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserv
 		}
 		r := pgdial.NewRelay(token, keys, url)
 		r.Reserve, r.Logins, r.Expires = reserve, logins, expires
+		if problem, err := g.Refusal(); err != nil {
+			r.Refused = fmt.Errorf("%s: the database relay grant is not renewed, so the engine does not dial the relay: %w", problem, err)
+		}
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}

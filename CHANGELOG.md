@@ -19,7 +19,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - On the database relay path the engine opens one socket per connection. A connection that broke used to dial the relay once more to cancel its statement, with the grant it had opened with: after a renewal that grant could be expired, the relay refused it `GRANT_EXPIRED`, and the engine renewed its grant again for nothing. A connection that sat idle through the last minute before its grant's exp was closed by the relay at the exp; the pool now retires it before.
-- A second `basalt engine` on the config of a running engine now stops at once, before it starts watching its binary, with `another engine already runs on this config` and the running engine's pid, and leaves the running engine untouched. The engine takes its lock once and holds it across its own reloads. The engine's calls to the connect service also ping a connection that has gone silent for 5 seconds and drop it if the ping goes unanswered, so a poll never waits out its 20-second timeout on a dead connection call after call.
+- A second `basalt engine` on the config of a running engine now stops at once, before it starts watching its binary, with `another engine already runs on this config` and the running engine's pid, and leaves the running engine untouched. The engine takes its lock once and holds it across its own reloads. The engine's calls to the connect service also ping a connection that has gone silent for 15 seconds and drop it if the ping goes unanswered within 15 seconds, so a poll never waits out its 20-second timeout on a dead connection call after call.
 
 ## [0.2.0-alpha] - 2026-12-01
 

@@ -95,6 +95,29 @@ func TestEveryRelayDialPresentsTheRenewedGrant(t *testing.T) {
 	}
 }
 
+// The sweep ends with its context, which the engine cancels when it closes
+// the agent's pool, so a rebuilt agent leaves no sweep behind.
+func TestSweepEndsWhenItsContextIsCancelled(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	url, _ := fakeRelay(t, f.keys, honestOpening, nil)
+	pool := f.gatedPool(t, relayDSN(relayPooler, 6543, "sslmode=verify-full"), f.relay(t, relayPooler, 6543, url))
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { RetireRelayIdle(ctx, pool); close(done) }()
+	select {
+	case <-done:
+		t.Fatal("the sweep ended before its context")
+	case <-time.After(50 * time.Millisecond):
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the sweep outlived its context")
+	}
+}
+
 // A connection that sat idle on the relay path is retired by the sweep: the
 // pool looks at a connection only when it hands it out or takes it back,
 // so without the sweep one idle through the last minute before its grant's

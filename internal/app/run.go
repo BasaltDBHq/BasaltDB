@@ -688,7 +688,13 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	// On the relay path the finisher also keeps a refused .pending
 	// credential in the state directory, so no restart sends it again.
 	var refusals handoff.PendingRefusals
+	stopSweep := func() {}
 	if pgdial.OnRelayPath(ctx, pool.Config().ConnConfig, dbRelay) {
+		// The sweep that retires idle relay connections lives as long as
+		// this runtime's pool: its close stops it, so a rebuild leaves none.
+		var sweepCtx context.Context
+		sweepCtx, stopSweep = context.WithCancel(ctx)
+		go pgdial.RetireRelayIdle(sweepCtx, pool)
 		limits.StatementTimeout = min(limits.StatementTimeout, pgdial.RelayMaxStatementTimeout)
 		refusals = handofffiles.PendingRefusals{File: handofffiles.RefusedLoginFile{Dir: env.stateDir, Agent: a.Name}}
 	}
@@ -792,6 +798,7 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		},
 		close: func() {
 			stopGuardLog()
+			stopSweep()
 			pool.Close()
 			files.Close()
 		},

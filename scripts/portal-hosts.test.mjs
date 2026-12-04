@@ -3,12 +3,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { embedded } from "./web-sri.mjs";
-import { PRODUCTION, checkHosts, parse, retarget, retargetEdge } from "./portal-hosts.mjs";
+import { PRODUCTION, checkHosts, parse, retarget, retargetEdge, setClientId } from "./portal-hosts.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const web = join(repo, "web");
@@ -182,4 +182,66 @@ test("--connect and --relay need --edge", () => {
   }
   parse(["d", "--portal", STAGING.portal]);
   parse(["d", "--connect", STAGING.connect, "--edge", "e.js"]);
+});
+
+const CLIENT = "602419220782-ionbc3g4nbie48l0fsukob488ll7mnms.apps.googleusercontent.com";
+
+function run(dir, ...args) {
+  return spawnSync("node", [join(repo, "scripts", "portal-hosts.mjs"), dir, ...args], { encoding: "utf8" });
+}
+
+test("the Google client id is set and the integrity hashes still match", (t) => {
+  const prod = tree(build(t));
+  const dir = build(t);
+  const r = run(dir, "--google-client-id", CLIENT);
+  assert.equal(r.status, 0, r.stderr);
+  const files = tree(dir);
+  const connect = files.get("lib/connect.js").toString("utf8");
+  assert.ok(connect.includes(`export const GOOGLE_CLIENT_ID = "${CLIENT}";`));
+  assert.equal(connect, prod.get("lib/connect.js").toString("utf8").replace('GOOGLE_CLIENT_ID = ""', `GOOGLE_CLIENT_ID = "${CLIENT}"`));
+  let n = 0;
+  for (const [f, b] of files) {
+    if (!/^[^/]+\/index\.html$/.test(f)) continue;
+    for (const m of b.toString("utf8").matchAll(/(?:src|href)="([^"]+)" integrity="(sha384-[^"]+)"/g)) {
+      const want = "sha384-" + createHash("sha384").update(files.get(join(dirname(f), m[1]).split(sep).join("/"))).digest("base64");
+      assert.equal(m[2], want, `${f}: ${m[1]}`);
+      n++;
+    }
+  }
+  assert.ok(n > 0);
+  assert.ok(!files.get("connect/index.html").equals(prod.get("connect/index.html")));
+  assert.ok(readFileSync(join(web, "lib", "connect.js"), "utf8").includes('GOOGLE_CLIENT_ID = "";'), "web/ was written");
+});
+
+test("the client id combines with hosts", (t) => {
+  const dir = build(t, STAGING);
+  const r = run(dir, "--google-client-id", CLIENT);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(tree(dir).get("lib/connect.js").toString("utf8").includes(CLIENT));
+});
+
+test("a bad client id is refused", (t) => {
+  for (const id of ["", "x", "602419220782.apps.googleusercontent.com", "1-A.apps.googleusercontent.com", `${CLIENT}.evil.test`, `"${CLIENT}`, `${CLIENT}\n`, "1-a.apps.googleusercontent.com/x"]) {
+    assert.throws(() => parse(["d", "--google-client-id", id]), /not a Google client id/, JSON.stringify(id));
+  }
+  assert.throws(() => parse(["d", "--google-client-id", CLIENT, "--google-client-id", CLIENT]), /repeated/);
+  assert.equal(parse(["d", "--google-client-id", CLIENT]).googleClientId, CLIENT);
+  const dir = build(t);
+  const r = run(dir, "--google-client-id", "nope");
+  assert.notEqual(r.status, 0);
+  assert.match(r.stderr, /not a Google client id/);
+  assert.ok(tree(dir).get("lib/connect.js").toString("utf8").includes('GOOGLE_CLIENT_ID = "";'));
+});
+
+test("a missing or repeated client id line is refused", (t) => {
+  const dir = build(t);
+  assert.equal(run(dir, "--google-client-id", CLIENT).status, 0);
+  const again = run(dir, "--google-client-id", CLIENT);
+  assert.notEqual(again.status, 0);
+  assert.match(again.stderr, /lib\/connect\.js: names .* 0 times, want 1/);
+  const twice = build(t);
+  const p = join(twice, "lib", "connect.js");
+  const text = readFileSync(p, "utf8");
+  writeFileSync(p, text + '\nexport const GOOGLE_CLIENT_ID = "";\n');
+  assert.throws(() => setClientId(twice, embedded(web), CLIENT), /names .* 2 times, want 1/);
 });

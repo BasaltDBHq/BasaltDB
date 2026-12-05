@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { embedded } from "./web-sri.mjs";
-import { PRODUCTION, checkHosts, parse, retarget, retargetEdge, setClientId } from "./portal-hosts.mjs";
+import { CLIENT_ID_LINE, PRODUCTION, checkHosts, parse, retarget, retargetEdge, setClientId } from "./portal-hosts.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const web = join(repo, "web");
@@ -198,7 +198,7 @@ test("the Google client id is set and the integrity hashes still match", (t) => 
   const files = tree(dir);
   const connect = files.get("lib/connect.js").toString("utf8");
   assert.ok(connect.includes(`export const GOOGLE_CLIENT_ID = "${CLIENT}";`));
-  assert.equal(connect, prod.get("lib/connect.js").toString("utf8").replace('GOOGLE_CLIENT_ID = ""', `GOOGLE_CLIENT_ID = "${CLIENT}"`));
+  assert.equal(connect, prod.get("lib/connect.js").toString("utf8").replace(CLIENT_ID_LINE, `export const GOOGLE_CLIENT_ID = "${CLIENT}";`));
   let n = 0;
   for (const [f, b] of files) {
     if (!/^[^/]+\/index\.html$/.test(f)) continue;
@@ -210,7 +210,7 @@ test("the Google client id is set and the integrity hashes still match", (t) => 
   }
   assert.ok(n > 0);
   assert.ok(!files.get("connect/index.html").equals(prod.get("connect/index.html")));
-  assert.ok(readFileSync(join(web, "lib", "connect.js"), "utf8").includes('GOOGLE_CLIENT_ID = "";'), "web/ was written");
+  assert.ok(readFileSync(join(web, "lib", "connect.js"), "utf8").includes(CLIENT_ID_LINE), "web/ was written");
 });
 
 test("the client id combines with hosts", (t) => {
@@ -230,7 +230,7 @@ test("a bad client id is refused", (t) => {
   const r = run(dir, "--google-client-id", "nope");
   assert.notEqual(r.status, 0);
   assert.match(r.stderr, /not a Google client id/);
-  assert.ok(tree(dir).get("lib/connect.js").toString("utf8").includes('GOOGLE_CLIENT_ID = "";'));
+  assert.ok(tree(dir).get("lib/connect.js").toString("utf8").includes(CLIENT_ID_LINE));
 });
 
 test("a missing or repeated client id line is refused", (t) => {
@@ -242,6 +242,6 @@ test("a missing or repeated client id line is refused", (t) => {
   const twice = build(t);
   const p = join(twice, "lib", "connect.js");
   const text = readFileSync(p, "utf8");
-  writeFileSync(p, text + '\nexport const GOOGLE_CLIENT_ID = "";\n');
+  writeFileSync(p, text + "\n" + CLIENT_ID_LINE + "\n");
   assert.throws(() => setClientId(twice, embedded(web), CLIENT), /names .* 2 times, want 1/);
 });

@@ -394,9 +394,11 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 		return g.wait(now)
 	}
 	g.mu.Lock()
-	token, old := g.token, g.grant
+	// The 7 days run from the grant's expiry by this machine's clock
+	// (received plus its life), never from its signed exp.
+	token, old, expired := g.token, g.grant, g.localExpiry()
 	g.mu.Unlock()
-	if now.After(old.ExpiresAt.Add(grantRenewWindow)) {
+	if now.After(expired.Add(grantRenewWindow)) {
 		g.refuse(ErrGrantTooOld)
 		return grantRecheck
 	}

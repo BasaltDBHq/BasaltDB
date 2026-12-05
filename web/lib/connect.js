@@ -38,9 +38,9 @@ export const PAGE_HOST = "portal.basaltvault.app";
 export const WAITLIST = "https://basaltvault.app/#waitlist";
 // The sign-in of a web-only code (CONTRACT.md, Accounts on the connect
 // service): BasaltVault's Google client id, and where Google sends the
-// person back. Empty until the production client exists: the page then
-// says signing in is not available, and sends nothing.
-export const GOOGLE_CLIENT_ID = "";
+// person back. This is the production client; a staging build swaps it
+// (scripts/portal-hosts.mjs --google-client-id).
+export const GOOGLE_CLIENT_ID = "898018732372-smggnvcispp4d72piht3s32ut96sl4jq.apps.googleusercontent.com";
 export const SIGNIN_REDIRECT = `${PORTAL}/connect/`;
 
 const TRY_AGAIN_LINE = "Try again later, or ask your bot for a new link.";

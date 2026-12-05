@@ -26,6 +26,9 @@ export const PRODUCTION = Object.freeze({
   connect: "connect.basaltvault.app",
   relay: "relay.basaltvault.app",
 });
+// The production Google OAuth client id the connect page ships with (not a
+// secret). --google-client-id replaces it in a staging build.
+export const PRODUCTION_CLIENT_ID = "898018732372-smggnvcispp4d72piht3s32ut96sl4jq.apps.googleusercontent.com";
 export const COUNTS = Object.freeze({
   portal: { "lib/codec.js": 1, "lib/connect.js": 1, "connect/index.html": 1, _headers: 1 },
   connect: { "lib/connect.js": 1, "connect/index.html": 1 },
@@ -60,7 +63,7 @@ function replaceCounted(text, from, to, want, where) {
 // retarget replaces the hosts of from with those of to (each keyed portal,
 // connect, relay) in the served files under dir, then recomputes the pages'
 // integrity hashes there. files is the embedded file list (web/embed.go).
-export const CLIENT_ID_LINE = 'export const GOOGLE_CLIENT_ID = "";';
+export const CLIENT_ID_LINE = `export const GOOGLE_CLIENT_ID = "${PRODUCTION_CLIENT_ID}";`;
 const CLIENT_ID = /^[0-9]+-[a-z0-9]+\.apps\.googleusercontent\.com$/;
 
 export function checkClientId(id) {

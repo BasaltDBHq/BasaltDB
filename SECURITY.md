@@ -14,7 +14,7 @@ If you cannot use GitHub, write to [ask@basaltvault.app](mailto:ask@basaltvault.
 
 Include what you can:
 
-- what is affected (engine, guard, CLI, a portal page, or the vault channel protocol) and the commit or version;
+- what is affected (engine, guard, CLI, a portal page, or the page relay channel protocol) and the commit or version;
 - steps or a proof of concept that reproduce it;
 - what an attacker gains (for example: approving or reverting without the person's passkey, reading or altering a session, writing around the guard);
 - any fix you have in mind.

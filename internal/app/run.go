@@ -133,13 +133,11 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	}
 	// The engine lock: the caller holds it for the whole process when it runs
 	// the engine (runEngineOn), else it is taken here for this run only.
-	if restart.Lock == nil {
-		lock, err := takeEngineLock(cfg, log)
-		if err != nil {
-			return err
-		}
-		defer lock.Release()
+	release, err := runLock(cfg, restart.Lock, log)
+	if err != nil {
+		return err
 	}
+	defer release()
 	var closers []func()
 	defer func() {
 		for _, c := range closers {
@@ -886,6 +884,34 @@ func (env agentEnv) updateNotice() func() *updatecheck.Notice {
 	return env.update.Cached
 }
 
+// runLock makes the engine's own folders for one run and, unless the
+// caller holds the engine lock (held), takes it for that run: release gives
+// back what it took. The folders are made on every run, a reload included,
+// since a computer's update may have dropped them while the engine ran.
+func runLock(cfg config.Config, held *pidlock.Lock, log *slog.Logger) (release func(), err error) {
+	if held == nil {
+		lock, err := takeEngineLock(cfg, log)
+		if err != nil {
+			return nil, err
+		}
+		return lock.Release, nil
+	}
+	if err := ensureOwnDirs(cfg); err != nil {
+		return nil, err
+	}
+	return func() {}, nil
+}
+
+// ensureOwnDirs makes and tightens the engine's own folders
+// (engine.EnsureOwnDirs).
+func ensureOwnDirs(cfg config.Config) error {
+	agentUIDs, err := engine.AgentOSUIDs(cfg.Agents, lookupUID)
+	if err != nil {
+		return err
+	}
+	return engine.EnsureOwnDirs(engineos.OS{}, cfg, agentUIDs, os.Geteuid())
+}
+
 // takeEngineLock makes the engine's own folders and takes its lock, the one
 // file that keeps a second engine off this config. The folders come first:
 // an update of the computer drops empty ones and resets the rest to 0755,
@@ -893,11 +919,7 @@ func (env agentEnv) updateNotice() func() *updatecheck.Notice {
 // for the person and nothing of the running engine is touched. The pid is
 // written for basalt status.
 func takeEngineLock(cfg config.Config, log *slog.Logger) (*pidlock.Lock, error) {
-	agentUIDs, err := engine.AgentOSUIDs(cfg.Agents, lookupUID)
-	if err != nil {
-		return nil, err
-	}
-	if err := engine.EnsureOwnDirs(engineos.OS{}, cfg, agentUIDs, os.Geteuid()); err != nil {
+	if err := ensureOwnDirs(cfg); err != nil {
 		return nil, err
 	}
 	lock, err := pidlock.AcquireLock(engine.LockPath(cfg.SocketDir))

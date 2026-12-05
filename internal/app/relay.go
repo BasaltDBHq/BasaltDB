@@ -19,10 +19,10 @@ import (
 // openRelayGrants reads each agent's database relay grant from the
 // engine's state directory, one per agent of cfg. nil when the engine's
 // key file is refused or the engine runs as root (it collects nothing
-// then). The grants are renewed by Run; this build has no renewal call
-// yet, so a grant runs out after its day and status says why. Each agent's
-// connections use only its own grant (agentRelay).
-func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, asRoot bool, log *slog.Logger) *handoff.RelayGrantSet {
+// then). The grants are renewed by Run with the connect service's
+// RenewRelayGrant through renewer (handoff.Client; nil renews nothing).
+// Each agent's connections use only its own grant (agentRelay).
+func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, asRoot bool, renewer handoff.GrantRenewer, log *slog.Logger) *handoff.RelayGrantSet {
 	if keys == nil || asRoot {
 		return nil
 	}
@@ -33,7 +33,7 @@ func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, as
 	}
 	return handoff.NewRelayGrantSet(agents, func(agent string) *handoff.RelayGrants {
 		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
-			File: handofffiles.GrantFile{Dir: stateDir, Agent: agent}, EngineID: engineID, Agent: agent,
+			File: handofffiles.GrantFile{Dir: stateDir, Agent: agent}, Renewer: renewer, EngineID: engineID, Agent: agent,
 			Now: time.Now, Log: log.With("component", "db-relay", "agent", agent),
 		})
 	})
@@ -54,12 +54,15 @@ func (env agentEnv) agentRelay(agent string) pgdial.RelaySource {
 // relaySource is the relay of g's agent for a new connection.
 func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserve *pgdial.Reserve, logins *pgdial.LoginGate) pgdial.RelaySource {
 	return func(ctx context.Context) *pgdial.Relay {
-		token := g.Token(ctx)
+		token, expires := g.TokenAndExpiry(ctx)
 		if token == "" {
 			return nil
 		}
 		r := pgdial.NewRelay(token, keys, url)
-		r.Reserve, r.Logins = reserve, logins
+		r.Reserve, r.Logins, r.Expires = reserve, logins, expires
+		if problem, err := g.Refusal(); err != nil {
+			r.Refused = fmt.Errorf("%s: the database relay grant is not renewed, so the engine does not dial the relay: %w", problem, err)
+		}
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}

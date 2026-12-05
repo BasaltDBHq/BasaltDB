@@ -221,7 +221,7 @@ func TestApplyRefusals(t *testing.T) {
 	prep, as := prepareSigned(t, a, p, revert.ScopeRun, in.RunID)
 
 	t.Run("the agent signs with its own key", func(t *testing.T) {
-		forger, err := passkeytest.New(passkey.Production)
+		forger, err := passkeytest.New(passkey.Portal)
 		require.NoError(t, err)
 		forger.ID = p.ID
 		forged, err := forger.Sign(passkeytest.Challenge(prep.BindingText), passkeytest.FlagsUPUV, nil)

@@ -471,7 +471,7 @@ func TestRelayedRevertRefusesSignaturesThePersonDidNotMakeForIt(t *testing.T) {
 	requireRevertInvalid(t, err)
 
 	// A signature by a passkey that was revoked since.
-	spare, err := passkeytest.New(passkey.Production)
+	spare, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(ctx, env.d.Admin, spare.Credential(), "spare"))
 	bySpare := signBinding(t, spare, bindingA)

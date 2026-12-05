@@ -323,7 +323,7 @@ func TestBindingLimits(t *testing.T) {
 func TestVerify(t *testing.T) {
 	t.Parallel()
 	binding := bindingText(previewLines())
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 
 	as, err := person.Sign(passkeytest.Challenge(binding), passkeytest.FlagsUPUV, nil)
@@ -349,7 +349,7 @@ func TestVerify(t *testing.T) {
 		require.ErrorContains(t, err, "binding for")
 	})
 	t.Run("an agent's own key", func(t *testing.T) {
-		agent, err := passkeytest.New(passkey.Production)
+		agent, err := passkeytest.New(passkey.Portal)
 		require.NoError(t, err)
 		agent.ID = person.ID
 		forged, err := agent.Sign(passkeytest.Challenge(binding), passkeytest.FlagsUPUV, nil)

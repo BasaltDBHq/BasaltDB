@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/lib/atomicfile"
 	"github.com/basaltdbhq/basaltdb/internal/lib/httpsec"
 	"github.com/basaltdbhq/basaltdb/web"
@@ -103,10 +104,10 @@ const connectPageFile = "connect/index.html"
 // portal verify uses the same.
 func PortalcheckOptions(fetch PageFetcher) PortalverifyOptions {
 	o := PortalverifyOptions{
-		Fetch: fetch, Files: web.Files, Headers: textproto.MIMEHeader(httpsec.ExpectedPortal()),
+		Fetch: fetch, Files: web.Files, Headers: textproto.MIMEHeader(httpsec.ExpectedPortal(controlplane.PortalCSP)),
 		// The connect page reaches the connect service (CONTRACT.md, The
 		// connect page): its own policy, never stored.
-		FileHeaders: map[string]textproto.MIMEHeader{connectPageFile: textproto.MIMEHeader(httpsec.ExpectedConnectPage())},
+		FileHeaders: map[string]textproto.MIMEHeader{connectPageFile: textproto.MIMEHeader(httpsec.ExpectedConnectPage(controlplane.ConnectPageCSP))},
 	}
 	for _, r := range web.PortalPages() {
 		o.Routes = append(o.Routes, Route{Path: r.Path, ID: r.ID, File: r.File})

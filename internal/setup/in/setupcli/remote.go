@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
@@ -183,7 +184,7 @@ func PrintRemoteResult(c *cli.IO, res setup.RemoteInitResult) error {
 	if err == nil && res.PasteAtPortal {
 		// The link is over the budget: no link is printed, the code is
 		// pasted at the connect page instead.
-		_, err = fmt.Fprintf(c.Stdout, "\nTo use BasaltVault, a hosted service, paste the setup code at %s.\n", strings.TrimPrefix(links.Portal+links.ConnectPath, "https://"))
+		_, err = fmt.Fprintf(c.Stdout, "\nTo use BasaltVault, a hosted service, paste the setup code at %s.\n", controlplane.PortalHost+links.ConnectPath)
 	}
 	if err != nil {
 		return err

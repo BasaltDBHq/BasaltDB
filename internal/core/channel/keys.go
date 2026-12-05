@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 )
 
 // SigningContext is the line every input the engine's signing key signs
@@ -39,14 +41,19 @@ const (
 	// itself from the bot's machine after a removal on the connect page
 	// (CONTRACT.md, Connect, The removal hand-off).
 	ContextConnectRemoved SigningContext = "basalt-connect-removed.1\n"
+	// ContextConnectRenew signs the engine's request to renew its database
+	// relay grant (CONTRACT.md, Accounts on the connect service, Renewing a
+	// relay grant).
+	ContextConnectRenew SigningContext = "basalt-connect-renew.1\n"
 	// ContextDBRelayAuth signs the engine's answer to the database relay's
 	// challenge (CONTRACT.md, Database relay, The socket).
 	ContextDBRelayAuth SigningContext = "basalt-db-relay-auth.1\n"
 )
 
 // ConnectAudience is the connect service's host, the audience every
-// basalt-connect-collect.1 and basalt-connect-reach.1 signature names.
-const ConnectAudience = "connect.basaltvault.app"
+// basalt-connect-collect.1, basalt-connect-reach.1, basalt-connect-removed.1
+// and basalt-connect-renew.1 signature names: the control plane's.
+const ConnectAudience = controlplane.ConnectAudience
 
 // ConnectCollectBody is what follows the basalt-connect-collect.1 line:
 // the audience, the setupId, the setup fingerprint as printed and the time
@@ -74,6 +81,13 @@ func ConnectRemovedBody(setupID, fingerprint, at, result, reason string) []byte 
 	return []byte(string(ConnectCollectBody(setupID, fingerprint, at)) + "\n" + result + "\n" + reason)
 }
 
+// ConnectRenewBody is what follows the basalt-connect-renew.1 line: the
+// audience, the grant's jti and the time (RFC 3339 UTC, whole seconds), one
+// per line, with nothing after the time.
+func ConnectRenewBody(jti, at string) []byte {
+	return []byte(ConnectAudience + "\n" + jti + "\n" + at)
+}
+
 // DBRelayAuthBody is what follows the basalt-db-relay-auth.1 line: the
 // challenge as the relay sent it (base64url), the grant's jti and the
 // relay host the engine dialed, one per line, with nothing after the host.
@@ -84,7 +98,7 @@ func DBRelayAuthBody(challenge, jti, relayHost string) []byte {
 func (c SigningContext) valid() bool {
 	switch c {
 	case ContextVaultAuth, ContextSession, ContextReceipt, ContextBoxKey, ContextRotate, ContextConnectCollect, ContextConnectReach, ContextConnectRemoved,
-		ContextDBRelayAuth:
+		ContextConnectRenew, ContextDBRelayAuth:
 		return true
 	default:
 		return false

@@ -152,7 +152,7 @@ func TestRelayChannelCannotSignWithoutThePerson(t *testing.T) {
 	require.Contains(t, r.Body, `"code":"APPROVAL_INVALID"`)
 
 	// A key that is not the person's passkey, with the person's credential id.
-	forger, err := passkeytest.New(passkey.Production)
+	forger, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	forger.ID = e.person.ID
 	r = post(pb, "/api/v1/approvals/"+b.id+"/approve", b.secret, approveBody(t, forger, b.id, reqB.Binding))

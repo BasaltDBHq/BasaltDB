@@ -7,11 +7,14 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/connecthandoff"
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 )
 
-// ServiceURL is the connect service the engine collects from.
-const ServiceURL = "https://" + channel.ConnectAudience
+// ServiceURL is the connect service the engine collects from: the control
+// plane's.
+const ServiceURL = controlplane.ConnectURL
 
 // collectTimeout bounds one CollectAddress or ReportReach call.
 const collectTimeout = 20 * time.Second
@@ -25,6 +28,10 @@ var (
 	// ErrClockSkew is CLOCK_SKEW: the engine's clock is more than 5 minutes
 	// off the service's.
 	ErrClockSkew = connecthandoff.ErrClockSkew
+	// ErrUnavailable is the code unavailable: the connect service or its
+	// account service did not answer (ACCOUNT_SERVICE_UNAVAILABLE). Never a
+	// refusal: the engine keeps polling, or keeps its grant.
+	ErrUnavailable = connecthandoff.ErrUnavailable
 )
 
 // RateLimitedError is RATE_LIMITED: wait After before the next call.
@@ -141,5 +148,30 @@ func (c *Client) Report(ctx context.Context, setupID, fingerprint string, a setu
 	return c.rpc.ReportReach(ctx, connecthandoff.ReachReport{
 		SetupID: setupID, EnginePublicKey: b64.EncodeToString(c.signer.PublicKeySPKI()), Time: at,
 		Address: canon, Result: result, Reason: r.Reason, Signature: b64.EncodeToString(sig),
+	})
+}
+
+// Renew asks the connect service for a new relay grant for token, the
+// agent's grant now (CONTRACT.md, Accounts on the connect service, Renewing
+// a relay grant). It signs the grant's jti and the time and names no
+// database: the access is the grant's accessId, which the connect service
+// signed. Its errors are the renewal refusals
+// (ErrGrantRevoked and the rest), ErrUnavailable, ErrClockSkew, a
+// *RateLimitedError, or another error for a service that did not answer.
+func (c *Client) Renew(ctx context.Context, token string) (string, error) {
+	gr, err := relaygrant.Parse(token)
+	if err != nil {
+		return "", ErrGrantNotOurs
+	}
+	at := c.at()
+	sig, err := c.signer.Sign(channel.ContextConnectRenew, channel.ConnectRenewBody(gr.GrantID, at))
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, collectTimeout)
+	defer cancel()
+	return c.rpc.RenewRelayGrant(ctx, connecthandoff.RenewRequest{
+		RelayGrant:      token,
+		EnginePublicKey: b64.EncodeToString(c.signer.PublicKeySPKI()), Time: at, Signature: b64.EncodeToString(sig),
 	})
 }

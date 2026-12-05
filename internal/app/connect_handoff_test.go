@@ -10,6 +10,7 @@ package app
 // real password before the person's YES, and none at all after a NO.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,9 +24,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/platform/cli"
 	"github.com/basaltdbhq/basaltdb/internal/platform/keyfile"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver/mcptest"
 	"github.com/basaltdbhq/basaltdb/internal/setup"
@@ -104,7 +107,7 @@ func newHandoffFixture(t *testing.T) handoffFixture {
 		}
 		return p.Connect(ctx, pasted)
 	}})
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	return handoffFixture{
 		t: t, d: d, cfg: cfg, install: install, password: secretOf(t, cfg), role: install.payload.Role(),
@@ -386,6 +389,29 @@ func TestConnectOnlySetupEndToEnd(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, recorded)
 	require.Equal(t, 1, f.carried(), "the recorder sees a real login once one is made")
+}
+
+// A second basalt engine on the config of a running connect-only engine
+// refuses at once and leaves it alone: the first still collects the address,
+// probes it and asks the person to confirm.
+func TestConnectOnlySecondEngineLeavesFirstAlone(t *testing.T) {
+	t.Parallel()
+	f := newHandoffFixture(t)
+	e := startHandoffEngine(t, f.cfg, f.engineOptions(publicDB))
+
+	var out, errb bytes.Buffer
+	code := runEngineOn(context.Background(), []string{"--config", f.cfg}, cli.Stdio{In: strings.NewReader(""), Out: &out, Err: &errb}, osHost{})
+	require.NotEqual(t, cli.ExitOK, code)
+	require.Contains(t, errb.String(), "another engine already runs on this config")
+
+	st, isErr := e.call(t, "status", map[string]any{})
+	require.False(t, isErr)
+	require.Equal(t, "PENDING", setupOf(t, st)["state"])
+
+	f.runOnPage(pastedFor(t, f.d, dbHost))
+	st = e.waitForState(t, "CONFIRM_DATABASE")
+	require.Equal(t, dbHost, setupOf(t, st)["database"].(map[string]any)["host"])
+	require.Zero(t, f.carried(), "no login before the person's answer carried the real password")
 }
 
 func TestConnectOnlySetupRefused(t *testing.T) {

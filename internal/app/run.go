@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 
 	agentsvc "github.com/basaltdbhq/basaltdb/internal/agent"
 
@@ -99,7 +100,7 @@ const adminInstructions = "Never ask the person for, or accept, their database a
 // docsInstructions is the one sentence that points an agent to the public
 // docs (CONTRACT.md, What the agent is told). The .md form of each page is
 // written for agents.
-const docsInstructions = "For error codes and troubleshooting, read https://docs.basaltvault.app/llms.txt (each page is also Markdown at its path with .md in place of the trailing slash, e.g. https://docs.basaltvault.app/reference/errors.md)."
+const docsInstructions = "For error codes and troubleshooting, read " + toolresult.DocsBase + "/llms.txt (each page is also Markdown at its path with .md in place of the trailing slash, e.g. " + toolresult.DocsBase + "/reference/errors.md)."
 
 // linkInstructions is the sentence CONTRACT.md (Showing links, What the agent
 // is told) puts in the initialize instructions, unchanged.
@@ -130,19 +131,14 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if err != nil {
 		return err
 	}
-	// Folders first: an update of the computer drops empty ones and resets
-	// the rest to 0755, and the lock below makes the socket directory.
-	if err := engine.EnsureOwnDirs(engineos.OS{}, cfg, agentUIDs, os.Geteuid()); err != nil {
-		return err
-	}
-	lock, err := pidlock.AcquireLock(engine.LockPath(cfg.SocketDir))
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	if err := lock.WritePID(os.Getpid()); err != nil {
-		// basalt status then shows the engine running without its pid.
-		log.Warn("could not write the engine's pid to its lock file", "err", err)
+	// The engine lock: the caller holds it for the whole process when it runs
+	// the engine (runEngineOn), else it is taken here for this run only.
+	if restart.Lock == nil {
+		lock, err := takeEngineLock(cfg, log)
+		if err != nil {
+			return err
+		}
+		defer lock.Release()
 	}
 	var closers []func()
 	defer func() {
@@ -259,9 +255,9 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if ev.Keys != nil {
 		env.keys = ev.Keys
 	}
-	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, log)
-	env.reserves = &reserveSet{dir: env.stateDir}
 	env.handoff = wireHandoff(restart.Handoff)
+	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), log)
+	env.reserves = &reserveSet{dir: env.stateDir}
 	env.reload = askReload
 	if restart.Removal != nil {
 		// A removal on the connect page stops the engine: Serve returns,
@@ -687,7 +683,13 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	// On the relay path the finisher also keeps a refused .pending
 	// credential in the state directory, so no restart sends it again.
 	var refusals handoff.PendingRefusals
+	stopSweep := func() {}
 	if pgdial.OnRelayPath(ctx, pool.Config().ConnConfig, dbRelay) {
+		// The sweep that retires idle relay connections lives as long as
+		// this runtime's pool: its close stops it, so a rebuild leaves none.
+		var sweepCtx context.Context
+		sweepCtx, stopSweep = context.WithCancel(ctx)
+		go pgdial.RetireRelayIdle(sweepCtx, pool)
 		limits.StatementTimeout = min(limits.StatementTimeout, pgdial.RelayMaxStatementTimeout)
 		refusals = handofffiles.PendingRefusals{File: handofffiles.RefusedLoginFile{Dir: env.stateDir, Agent: a.Name}}
 	}
@@ -791,6 +793,7 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		},
 		close: func() {
 			stopGuardLog()
+			stopSweep()
 			pool.Close()
 			files.Close()
 		},
@@ -881,4 +884,33 @@ func (env agentEnv) updateNotice() func() *updatecheck.Notice {
 		return nil
 	}
 	return env.update.Cached
+}
+
+// takeEngineLock makes the engine's own folders and takes its lock, the one
+// file that keeps a second engine off this config. The folders come first:
+// an update of the computer drops empty ones and resets the rest to 0755,
+// and the lock makes the socket directory. A held lock is refused in words
+// for the person and nothing of the running engine is touched. The pid is
+// written for basalt status.
+func takeEngineLock(cfg config.Config, log *slog.Logger) (*pidlock.Lock, error) {
+	agentUIDs, err := engine.AgentOSUIDs(cfg.Agents, lookupUID)
+	if err != nil {
+		return nil, err
+	}
+	if err := engine.EnsureOwnDirs(engineos.OS{}, cfg, agentUIDs, os.Geteuid()); err != nil {
+		return nil, err
+	}
+	lock, err := pidlock.AcquireLock(engine.LockPath(cfg.SocketDir))
+	var running *pidlock.AlreadyRunningError
+	if errors.As(err, &running) {
+		return nil, fmt.Errorf("another engine already runs on this config (pid %d, lock %s): this one did not start and the running one is untouched", running.PID, running.PIDFile)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := lock.WritePID(os.Getpid()); err != nil {
+		// basalt status then shows the engine running without its pid.
+		log.Warn("could not write the engine's pid to its lock file", "err", err)
+	}
+	return lock, nil
 }

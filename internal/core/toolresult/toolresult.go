@@ -32,9 +32,13 @@ type ToolError struct {
 	DocsURL string `json:"docsUrl,omitempty"`
 }
 
+// DocsBase is the public documentation site: not part of the control plane,
+// since no check trusts it, so it is the same in every build.
+const DocsBase = "https://docs.basaltvault.app"
+
 // docsErrorsPage is the public page that explains every error code, with one
 // anchor per code (CONTRACT.md, Error codes).
-const docsErrorsPage = "https://docs.basaltvault.app/reference/errors/"
+const docsErrorsPage = DocsBase + "/reference/errors/"
 
 // DocsURL is the link to code's section on the docs site: the page plus the
 // lowercase code with underscores as hyphens (STATEMENT_REFUSED is #statement-refused).

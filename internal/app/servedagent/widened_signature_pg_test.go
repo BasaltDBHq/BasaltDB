@@ -109,7 +109,7 @@ func TestWidenedRevertRefusesBadSignatures(t *testing.T) {
 	// could read before the widen.
 	refused(signBinding(t, e.person, ownBinding), "BAD_SIGNATURE")
 
-	stranger, err := passkeytest.New(passkey.Production)
+	stranger, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	// A passkey the database does not know: Postgres alone judges a
 	// widened revert's signature, and calls it bad.

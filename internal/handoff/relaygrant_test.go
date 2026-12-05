@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 )
@@ -43,7 +44,8 @@ func (f *memGrantFile) Save(token string) error {
 
 func (f *memGrantFile) Remove() error { f.mu.Lock(); defer f.mu.Unlock(); f.token = ""; return nil }
 
-// fakeRenewer answers each renewal with next(token).
+// fakeRenewer answers each renewal with next(token), and records the
+// tokens it was sent.
 type fakeRenewer struct {
 	mu    sync.Mutex
 	calls []string
@@ -95,6 +97,9 @@ func newGrantsFixture(t *testing.T, stored string, next func(string) (string, er
 	f.g = NewRelayGrants(RelayGrantOptions{
 		File: f.file, Renewer: f.renewer, EngineID: grantEngine, Agent: "bot", Now: f.clock.now,
 		Log: slog.New(slog.NewTextHandler(f.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		// The renewal lands at exactly half the grant's life, and a
+		// RATE_LIMITED wait gets the full jitter.
+		Jitter: func() float64 { return 1 },
 	})
 	return f
 }
@@ -186,6 +191,78 @@ func TestGrantRenewsAtHalfLife(t *testing.T) {
 	require.Equal(t, 1, f.renewer.count(), "the new grant is not due")
 }
 
+// A 10-minute grant, as the connect service signs it, is renewed every 5
+// minutes, so a new connection always opens with at least half a grant's
+// life left and the engine keeps working across many expiries. Once the
+// access is revoked the renewal is refused, nothing renews the grant again,
+// and the grant it holds runs out within 10 minutes of the revoke: the
+// relay closes its connections then, with no revoke push needed.
+func TestTenMinuteGrantsRenewAcrossExpiriesAndRunOutAfterARevoke(t *testing.T) {
+	t.Parallel()
+	start := time.Unix(1_800_000_000, 0)
+	tenMinutes := func(issued time.Time) string {
+		c := relaygranttest.For(grantEngine, grantHost, grantPort)
+		require.Equal(t, int64(600), c.Exp-c.Iat, "a test grant lives 10 minutes, as the connect service signs it")
+		c.Iat, c.Exp = issued.Unix(), issued.Unix()+600
+		return relaygranttest.Token(t, c)
+	}
+	var f grantsFixture
+	revoked := false
+	f = newGrantsFixture(t, tenMinutes(start), func(string) (string, error) {
+		if revoked {
+			return "", ErrGrantRevoked
+		}
+		return tenMinutes(f.clock.now()), nil
+	})
+	ctx := context.Background()
+	for i := range 6 { // half an hour: three grant lives
+		wait := f.g.Step(ctx)
+		require.LessOrEqual(t, wait, time.Minute)
+		f.clock.add(5 * time.Minute)
+		f.g.Step(ctx)
+		require.Equal(t, i+1, f.renewer.count(), "renewed at half its life")
+		gr, err := relaygrant.Parse(f.g.Token(ctx))
+		require.NoError(t, err)
+		require.Equal(t, f.clock.now().Add(10*time.Minute).Unix(), gr.ExpiresAt.Unix(), "a dial now gets a full grant")
+		ps, st := f.problemsOf(t)
+		require.Empty(t, ps)
+		require.Equal(t, RelayConnected, st.State)
+	}
+
+	revokedAt := f.clock.now()
+	revoked = true
+	f.clock.add(5 * time.Minute)
+	f.g.Step(ctx)
+	ps, _ := f.problemsOf(t)
+	require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps), "the refusal shows at the next renewal")
+	calls := f.renewer.count()
+	f.clock.add(30 * time.Minute)
+	f.g.Step(ctx)
+	require.Equal(t, calls, f.renewer.count(), "a refused renewal is not asked again")
+	gr, err := relaygrant.Parse(f.g.Token(ctx))
+	require.NoError(t, err)
+	require.LessOrEqual(t, gr.ExpiresAt.Sub(revokedAt), 10*time.Minute, "the grant it holds ran out within 10 minutes of the revoke")
+}
+
+// A renewal that comes back for another access id is not stored: a grant
+// never moves to another database access, and the old grant stays.
+func TestRenewalForAnotherAccessIsRefused(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	old := grantToken(t, issued)
+	c := relaygranttest.For(grantEngine, grantHost, grantPort)
+	c.Iat, c.Exp = issued.Add(12*time.Hour).Unix(), issued.Add(36*time.Hour).Unix()
+	c.AccessID = "acc1AAAAAAAAAAAAAAAAAA"
+	next := relaygranttest.Token(t, c)
+	f := newGrantsFixture(t, old, func(string) (string, error) { return next, nil })
+
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	require.Equal(t, 1, f.renewer.count())
+	require.Equal(t, old, f.file.token, "the grant for another access is not stored")
+	require.Equal(t, old, f.g.Token(context.Background()))
+}
+
 // The loop sleeps at most a minute, so a pause (whose timers fire late) is
 // noticed soon after; a new connection after a pause renews first.
 func TestGrantRenewsBeforeDialingAfterAPause(t *testing.T) {
@@ -275,7 +352,9 @@ func TestGrantRefusalsAreProblems(t *testing.T) {
 	}{
 		{ErrGrantRevoked, ProblemRelayGrantRevoked, "turned off"},
 		{ErrAccountDeleted, ProblemRelayGrantRevoked, "account was deleted"},
-		{ErrGrantPlan, ProblemRelayPlanLimit, "plan"},
+		{ErrGrantPlan, ProblemRelayPlanLimit, "alpha limits"},
+		{ErrGrantTooOld, ProblemRelayGrantRevoked, "more than 7 days"},
+		{ErrGrantInvalid, ProblemRelayGrantRevoked, "no longer accepts its grant"},
 	} {
 		f := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return "", tc.err })
 		f.clock.add(12 * time.Hour)
@@ -494,4 +573,38 @@ func TestGrantIsForTheAgentItIsStoredFor(t *testing.T) {
 	f.clock.add(12 * time.Hour)
 	f.g.Step(context.Background())
 	require.Equal(t, old, f.file.token, "a renewal for another agent is not stored")
+}
+
+// A renewal names no database (the access is the grant's accessId): a
+// grant just adopted with its collected address, before any credential is
+// read, renews with only the grant it holds.
+func TestGrantRenewalNamesNoDatabase(t *testing.T) {
+	t.Parallel()
+	f := newGrantsFixture(t, "", nil)
+	adopted := grantToken(t, f.clock.now())
+	next := grantToken(t, f.clock.now().Add(12*time.Hour))
+	f.renewer.next = func(string) (string, error) { return next, nil }
+	require.NoError(t, f.g.Adopt(adopted, grantAddr))
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	require.Equal(t, []string{adopted}, f.renewer.calls, "the renewal sends the grant it holds and nothing else")
+	require.Equal(t, next, f.file.token)
+}
+
+// A renewal the account service could not answer (the code unavailable)
+// keeps the grant and is tried again with backoff: it is never a refusal.
+func TestGrantRenewalWithTheAccountServiceDownKeepsTheGrant(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	old := grantToken(t, issued)
+	f := newGrantsFixture(t, old, func(string) (string, error) { return "", ErrUnavailable })
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	require.Equal(t, old, f.g.Token(context.Background()))
+	ps, st := f.problemsOf(t)
+	require.Empty(t, ps)
+	require.Equal(t, RelayConnected, st.State)
+	f.clock.add(grantBackoffMin)
+	f.g.Step(context.Background())
+	require.Equal(t, 2, f.renewer.count(), "asked again after the backoff")
 }

@@ -100,7 +100,7 @@ func newPortalFixture(t *testing.T, name string, set func(*config.Config)) *port
 	f.store, err = plugin.NewPluginhost(pluginfs.Files{}, state, time.Now)
 	require.NoError(t, err)
 	f.s = plugin.NewKeptPlugins(f.store, f.cfg, configPath, agents, slog.New(slog.DiscardHandler), pluginPorts)
-	f.pk, err = passkeytest.New(passkey.Production)
+	f.pk, err = passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(context.Background(), d.Admin, f.pk.Credential(), "app"))
 	return f
@@ -311,7 +311,7 @@ func TestPluginApprovalThroughThePortal(t *testing.T) {
 	require.Equal(t, http.StatusNotFound, other.Status, other.Body)
 
 	// Another key's signature: Postgres refuses it, and nothing is approved.
-	stranger, err := passkeytest.New(passkey.Production)
+	stranger, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	refused := do(http.MethodPost, "/api/v1/plugins/"+idText+"/approve", pluginSigned(t, stranger, req))
 	require.Equal(t, http.StatusConflict, refused.Status, refused.Body)

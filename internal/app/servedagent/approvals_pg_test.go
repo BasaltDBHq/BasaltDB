@@ -327,7 +327,7 @@ func TestHeldWriteApprovedWithPasskey(t *testing.T) {
 	require.Equal(t, approvalID, approvalOf(t, body)["approvalId"])
 	require.Equal(t, "open", leadStatus(t, d, 21), "nothing applied")
 
-	forger, err := passkeytest.New(passkey.Production)
+	forger, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	forger.ID = person.ID
 	err = relayApproval(e.svc, signLink(t, link, forger))

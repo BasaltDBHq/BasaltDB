@@ -27,7 +27,7 @@ func VerifyRegistrationCode(code string, req passkey.RegistrationRequest, rp pas
 // when no active one is registered. Before the
 // setup ran, a database without the guard has none.
 func PasskeyNeeded(ctx context.Context, b SetuprunBackend, q Querier) (bool, error) {
-	has, err := b.HasPasskeyFor(ctx, q, passkey.Production.Origin)
+	has, err := b.HasPasskeyFor(ctx, q, passkey.Portal.Origin)
 	if b.UndefinedTable(err) {
 		return true, nil
 	}

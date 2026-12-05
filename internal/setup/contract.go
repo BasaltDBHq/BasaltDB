@@ -77,6 +77,7 @@ type ContractDescription struct {
 	EngineFingerprint  string
 	EngineKey          string
 	TrustPin           string
+	Network            string
 	Summary            []string
 }
 
@@ -164,7 +165,7 @@ func ContractPasskeyRequestFor(challenge, userID []byte, userName, displayName, 
 // (basalt-passkey.1....) against the request, and returns the passkey Run
 // registers.
 func (r ContractPasskeyRequest) Verify(code string) (ContractPasskey, error) {
-	cred, err := VerifyRegistrationCode(code, r.Req, passkey.Production)
+	cred, err := VerifyRegistrationCode(code, r.Req, passkey.Portal)
 	if err != nil {
 		return ContractPasskey{}, err
 	}
@@ -246,7 +247,7 @@ func describeContract(s *Setup) ContractDescription {
 		SetupID: p.SetupID, Kind: p.Kind, AgentWord: AgentWord(p), AgentRole: p.Role(), Prefix: p.Prefix,
 		GuardFrom: p.Guard.From, GuardTo: p.Guard.To, ExpiresAt: s.Expires, Fingerprint: p.Fingerprint(),
 		Summary:  setupcode.Summary(p, setupcode.SummaryState{GuardVersion: p.Guard.From}, s.prov),
-		TrustPin: p.TrustPin,
+		TrustPin: p.TrustPin, Network: p.Network,
 	}
 	if t := p.Target; t != nil {
 		d.Target = &ContractTarget{Host: t.Host, Port: t.Port, Database: t.Database, Tenant: t.Tenant}

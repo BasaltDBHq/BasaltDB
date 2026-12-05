@@ -77,9 +77,13 @@ type State struct {
 	// it has none.
 	UnreachableHint string
 	// Problem is CLOCK_SKEW, ADDRESS_INVALID, TRUST_ROOT_MISMATCH,
-	// DATABASE_UNREACHABLE_FROM_BOT or RELAY_DATABASE_UNREACHABLE while
-	// waiting, "" otherwise.
+	// DATABASE_UNREACHABLE_FROM_BOT, RELAY_DATABASE_UNREACHABLE,
+	// RELAY_PLAN_LIMIT or RELAY_GRANT_REVOKED while waiting, "" otherwise.
 	Problem string
+	// Refusal is the account refusal of a web-only setup's collect behind
+	// RELAY_PLAN_LIMIT or RELAY_GRANT_REVOKED (ErrDatabaseLimit and the
+	// rest), nil otherwise.
+	Refusal error
 	// RelayDialed is the database address the relay dialed, for
 	// RELAY_DATABASE_UNREACHABLE, when the relay named one.
 	RelayDialed string
@@ -492,10 +496,32 @@ func (p *Pending) collected(setup config.Setup, err error) bool {
 		p.notBefore = p.o.Now().Add(rl.After)
 		p.mu.Unlock()
 		p.save()
+	case errors.Is(err, ErrDatabaseLimit):
+		// The engine keeps polling: once the person frees a database in
+		// the account, the next collect gets the grant.
+		p.refusedAtCollect(setup, ProblemRelayPlanLimit, err)
+	case errors.Is(err, ErrAccessOtherAccount), errors.Is(err, ErrAccountDeleted), errors.Is(err, ErrGrantRevoked):
+		p.refusedAtCollect(setup, ProblemRelayGrantRevoked, err)
+	case errors.Is(err, ErrUnavailable):
+		// Never a refusal of the account: the state stays, and the next
+		// poll asks again.
+		p.o.Log.Warn("the connect service or its account service did not answer; the engine collects again", "setupId", setup.SetupID)
 	default:
 		p.o.Log.Warn("collect the database's address", "setupId", setup.SetupID, "err", err)
 	}
 	return false
+}
+
+// refusedAtCollect records a web-only setup's collect that the account
+// refused: problem with its refusal, and the setup keeps waiting.
+func (p *Pending) refusedAtCollect(setup config.Setup, problem string, refusal error) {
+	p.o.Log.Warn("the connect service refused the database relay for this setup; the engine collects again", "setupId", setup.SetupID, "reason", refusal.Error())
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.st.Phase != PhaseWaiting {
+		return
+	}
+	p.st.Problem, p.st.Database, p.st.RelayDialed, p.st.Refusal = problem, nil, "", refusal
 }
 
 // previewStep is a PREVIEW address (CONTRACT.md, Connect, The reach
@@ -567,7 +593,7 @@ func (p *Pending) waitingFrom(problem string, db *setupcode.Address, dialed stri
 	if p.st.Phase != PhaseWaiting {
 		return
 	}
-	p.st.Problem, p.st.Database, p.st.RelayDialed = problem, db, dialed
+	p.st.Problem, p.st.Database, p.st.RelayDialed, p.st.Refusal = problem, db, dialed, nil
 }
 
 // recheckConfig reads the agent's pending setup in engine.json: when it is

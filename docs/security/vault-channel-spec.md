@@ -67,6 +67,7 @@ Neither reveals `s`, and neither gives the other. The page derives both from the
 | `basalt-connect-collect.1\n` | A request to a separate setup service, not this channel; listed so the full set of contexts is visible |
 | `basalt-connect-reach.1\n` | A report to the same setup service; listed for the same reason |
 | `basalt-connect-removed.1\n` | A report to the same setup service that the engine removed itself; listed for the same reason |
+| `basalt-connect-renew.1\n` | Planned: a request to the same setup service to renew a database relay grant; listed for the same reason |
 | `basalt-db-relay-auth.1\n` | The answer to a separate database relay's challenge, not this channel; listed for the same reason |
 
 Pinned by `signature.json`.
@@ -99,6 +100,7 @@ context-rotate = basalt-engine-rotate.1\n
 context-connect-collect = basalt-connect-collect.1\n
 context-connect-reach = basalt-connect-reach.1\n
 context-connect-removed = basalt-connect-removed.1\n
+context-connect-renew = basalt-connect-renew.1\n
 context-db-relay-auth = basalt-db-relay-auth.1\n
 padding-min = 1024
 padding-max = 32768

@@ -24,8 +24,6 @@ import (
 // libKnowsBasaltBaseline lists the internal/lib string literals that name
 // BasaltDB today, as "<package>: <declaration>".
 var libKnowsBasaltBaseline = []string{
-	"internal/lib/httpsec: ConnectPageCSP",
-	"internal/lib/httpsec: PortalCSP",
 	"internal/lib/logredact: secretForms",
 }
 

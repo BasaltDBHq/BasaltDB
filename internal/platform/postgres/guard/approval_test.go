@@ -28,7 +28,7 @@ import (
 // person registers a software passkey as basalt init would.
 func person(t *testing.T, d *guardtest.DB) *passkeytest.Authenticator {
 	t.Helper()
-	p, err := passkeytest.New(passkey.Production)
+	p, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	require.NoError(t, guard.RegisterPasskey(context.Background(), d.Admin, p.Credential(), "app"))
 	return p
@@ -127,7 +127,7 @@ func TestApprovalFlow(t *testing.T) {
 		requireInvalid(t, applyApproved(context.Background(), a.Conn, in, held.ApprovalID, stmt, params), "not approved yet")
 	})
 	t.Run("the agent signs with its own key", func(t *testing.T) {
-		forger, err := passkeytest.New(passkey.Production)
+		forger, err := passkeytest.New(passkey.Portal)
 		require.NoError(t, err)
 		forger.ID = p.ID
 		_, err = guard.SubmitApproval(context.Background(), a.Conn, held.ApprovalID, sign(t, forger, held, nil))
@@ -138,7 +138,7 @@ func TestApprovalFlow(t *testing.T) {
 		requireNoSuchApproval(t, err)
 	})
 	t.Run("an unregistered passkey", func(t *testing.T) {
-		stranger, err := passkeytest.New(passkey.Production)
+		stranger, err := passkeytest.New(passkey.Portal)
 		require.NoError(t, err)
 		_, err = guard.SubmitApproval(context.Background(), a.Conn, held.ApprovalID, sign(t, stranger, held, nil))
 		requireInvalid(t, err, "unknown passkey")

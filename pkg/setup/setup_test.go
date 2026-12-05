@@ -75,7 +75,7 @@ func request(code string) setup.Request { return setup.Request{Code: code, Now: 
 // package's request and verified by it.
 func personPasskey(t *testing.T) (*passkeytest.Authenticator, func(context.Context) (setup.Passkey, error)) {
 	t.Helper()
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	return person, func(context.Context) (setup.Passkey, error) {
 		c := setup.PasskeyChallenge{Challenge: make([]byte, 32), UserID: make([]byte, 16), UserName: "db · bot", DisplayName: "BasaltDB · db"}
@@ -417,7 +417,7 @@ func roleExists(t *testing.T, d *guardtest.DB, role string) bool {
 // the browser's answer against it; an answer to another challenge fails.
 func TestPasskeyRequestForAChallenge(t *testing.T) {
 	t.Parallel()
-	person, err := passkeytest.New(passkey.Production)
+	person, err := passkeytest.New(passkey.Portal)
 	require.NoError(t, err)
 	issue := func() setup.PasskeyChallenge {
 		c := setup.PasskeyChallenge{Challenge: make([]byte, 32), UserID: make([]byte, 16), UserName: "db", DisplayName: "BasaltDB · db"}

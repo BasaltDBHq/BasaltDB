@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/links"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 )
@@ -32,7 +34,7 @@ const connectOnlyExpiredHold = "Waiting for a setup already started on the conne
 
 // connectPortal is where a connect-only code is pasted when its link does
 // not fit the link budget.
-const connectPortal = "portal.basaltvault.app/connect"
+const connectPortal = controlplane.PortalHost + links.ConnectPath
 
 // connectOnlySteps: the person opens the connect link (the code pasted at
 // the portal when the link does not fit), pastes the database's connection
@@ -250,6 +252,12 @@ func ConnectOnlyProblems(st State, ps *guidance.Problems, now time.Time) guidanc
 		dialed := st.RelayDialed
 		ps.Add(ProblemRelayDatabaseUnreachable, RelayDatabaseMessage(dialed),
 			func(b *guidance.Steps) string { return RelayDatabaseSteps(b, dialed) })
+	case st.Problem == ProblemRelayPlanLimit && st.Refusal != nil:
+		ps.Add(ProblemRelayPlanLimit, "the connect service does not hand over the database relay grant: "+st.Refusal.Error()+"; the engine keeps asking", relayLimitAtCollectSteps)
+	case st.Problem == ProblemRelayGrantRevoked && st.Refusal != nil:
+		why := st.Refusal
+		ps.Add(ProblemRelayGrantRevoked, "the connect service does not hand over the database relay grant: "+why.Error(),
+			func(b *guidance.Steps) string { return relayRevokedAtCollectSteps(b, ps.Cmds, why) })
 	case st.Problem == ProblemUnreachable && st.Database != nil:
 		ps.Add(problemUnreachableFromBot, "this machine cannot reach "+st.DatabaseName,
 			func(b *guidance.Steps) string {

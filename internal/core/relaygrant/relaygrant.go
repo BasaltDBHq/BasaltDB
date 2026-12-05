@@ -1,6 +1,7 @@
 // Package relaygrant reads a database relay grant (CONTRACT.md, Database
 // relay, The grant): the JWT the connect service signs (ES256) so the relay
-// carries one engine's connections to one database. The engine does not
+// carries one database access's connections: one agent of one engine on
+// one database, named by the grant's access id. The engine does not
 // check the connect service's signature; it reads the claims only to
 // compare them with the address it collected and to know the grant's
 // relay, protocol, expiry and limits. Nothing here is specific to one
@@ -19,6 +20,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/lib/strictjson"
 )
@@ -44,14 +46,11 @@ const sigBytes = 64
 // maxPort is the highest TCP port.
 const maxPort = 65535
 
-// RelayHosts are the relay hosts compiled into the engine, one per region.
-// The engine dials a grant's audience only when it is one of them.
-var RelayHosts = []string{"db-relay-us.basaltvault.app", "db-relay-eu.basaltvault.app", "db-relay-sea.basaltvault.app"}
-
 var (
 	engineIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
 	hostPattern      = regexp.MustCompile(`^[a-z0-9.-]{1,253}$`)
 	accountIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	accessIDPattern  = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
 )
 
 // ErrInvalid is a token that is not a grant in the contract's form.
@@ -75,6 +74,7 @@ type claims struct {
 	Iat       *int64  `json:"iat"`
 	Exp       *int64  `json:"exp"`
 	AccountID string  `json:"accountId"`
+	AccessID  string  `json:"accessId"`
 	Agent     string  `json:"agent"`
 	Protocol  string  `json:"protocol"`
 	Host      string  `json:"host"`
@@ -91,8 +91,12 @@ type Grant struct {
 	EngineID string
 	// GrantID is the jti claim.
 	GrantID string
+	// AccessID is the accessId claim (opaque): the database access the
+	// grant is for, one agent on one database. The relay keys revokes,
+	// open connections and usage by it, and a renewal keeps it.
+	AccessID string
 	// Agent is the agent claim: the agent whose database access the grant is
-	// for (the relay counts open connections per engine and agent).
+	// for.
 	Agent     string
 	Protocol  string
 	Host      string
@@ -104,7 +108,8 @@ type Grant struct {
 
 // Parse reads token, a compact JWS, without checking its signature, and
 // refuses a header other than typ basalt-db-relay-grant.v1+jwt and alg
-// ES256, and anything relay-grant.schema.json refuses: an unknown or
+// ES256 (any kid is read past: it names the connect service's key for the
+// relay), and anything relay-grant.schema.json refuses: an unknown or
 // missing claim, an audience not compiled in, a host not in lowercase.
 func Parse(token string) (Grant, error) {
 	p := jwt.NewParser(jwt.WithValidMethods([]string{Algorithm}), jwt.WithStrictDecoding())
@@ -135,12 +140,16 @@ func Parse(token string) (Grant, error) {
 
 func (c claims) grant() (Grant, error) {
 	switch {
-	case !slices.Contains(RelayHosts, c.Aud):
+	// The engine dials a grant's audience only when it is one of the
+	// control plane's relay hosts.
+	case !controlplane.IsRelayHost(c.Aud):
 		return Grant{}, errors.New("aud is not a relay this engine knows")
 	case !engineIDPattern.MatchString(c.Sub):
 		return Grant{}, errors.New("sub is not an engine id")
 	case !accountIDPattern.MatchString(c.AccountID):
 		return Grant{}, errors.New("accountId is missing or malformed")
+	case !accessIDPattern.MatchString(c.AccessID):
+		return Grant{}, errors.New("accessId is missing or malformed")
 	case !guardmodel.ValidAgentName(c.Agent):
 		return Grant{}, errors.New("agent is missing or not an agent name")
 	case !slices.Contains(protocols, c.Protocol):
@@ -158,7 +167,7 @@ func (c claims) grant() (Grant, error) {
 		return Grant{}, errors.New("jti is not a UUID")
 	}
 	return Grant{
-		RelayHost: c.Aud, EngineID: c.Sub, GrantID: c.Jti, Agent: c.Agent, Protocol: c.Protocol, Host: c.Host, Port: c.Port,
+		RelayHost: c.Aud, EngineID: c.Sub, GrantID: c.Jti, AccessID: c.AccessID, Agent: c.Agent, Protocol: c.Protocol, Host: c.Host, Port: c.Port,
 		IssuedAt: time.Unix(*c.Iat, 0).UTC(), ExpiresAt: time.Unix(*c.Exp, 0).UTC(), Limits: *c.Limits,
 	}, nil
 }
@@ -167,4 +176,11 @@ func (c claims) grant() (Grant, error) {
 // canonical form (lowercase, no trailing dot).
 func (g Grant) Matches(host string, port int) bool {
 	return g.Host == strings.TrimSuffix(strings.ToLower(host), ".") && g.Port == port
+}
+
+// Renews reports whether g may replace old at renewal: the same access id,
+// engine, agent, host and port. A renewal never moves a grant to another
+// access.
+func (g Grant) Renews(old Grant) bool {
+	return g.AccessID == old.AccessID && g.EngineID == old.EngineID && g.Agent == old.Agent && g.Matches(old.Host, old.Port)
 }

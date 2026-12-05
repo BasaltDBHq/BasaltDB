@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/connecthandoff"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
@@ -28,31 +30,49 @@ type GrantFile interface {
 }
 
 // GrantRenewer renews a grant with the connect service (CONTRACT.md,
-// Database relay, The grant): it sends the current token, signed afresh
-// with the engine's key, and returns the new token, or one of the renewal
+// Accounts on the connect service, Renewing a relay grant): *Client. It
+// sends the current token, signed afresh with the engine's key, and names
+// no database: the access is the grant's signed accessId. It returns the
+// new token, or one of the renewal
 // refusals (ErrGrantRevoked, ErrGrantPlan, ErrAccountDeleted,
-// ErrGrantTooOld). Any other error is a service that did not answer: the
-// engine keeps its grant and tries again later.
+// ErrGrantTooOld, ErrGrantInvalid). Any other error (ErrUnavailable,
+// ErrClockSkew, RATE_LIMITED, a service that did not answer) leaves the
+// grant: the engine keeps it and tries again later.
 type GrantRenewer interface {
 	Renew(ctx context.Context, token string) (string, error)
 }
 
-// The renewal refusals: the connect service issues no new grant.
+// The renewal refusals: the connect service issues no new grant. The same
+// values are the account refusals of a web-only setup's collect, with
+// ErrDatabaseLimit and ErrAccessOtherAccount.
 var (
-	ErrGrantRevoked   = errors.New("the database relay was turned off for this database in the BasaltVault account")
-	ErrGrantPlan      = errors.New("the BasaltVault plan allows fewer databases through the database relay")
-	ErrAccountDeleted = errors.New("the BasaltVault account was deleted")
+	ErrGrantRevoked   = connecthandoff.ErrRelayRevoked
+	ErrGrantPlan      = connecthandoff.ErrRelayPlan
+	ErrAccountDeleted = connecthandoff.ErrRelayAccountDeleted
 	// ErrGrantTooOld: the grant expired more than grantRenewWindow ago;
 	// the engine does not ask, the person approves again.
-	ErrGrantTooOld = errors.New("the database relay grant ran out more than 7 days ago")
-	// ErrNoRenewal: this build has no way to renew a grant yet.
-	ErrNoRenewal = errors.New("this build cannot renew the database relay grant")
+	ErrGrantTooOld = connecthandoff.ErrRelayGrantTooOld
+	// ErrGrantInvalid: the connect service does not accept the grant.
+	ErrGrantInvalid = connecthandoff.ErrRelayGrantInvalid
+	// ErrDatabaseLimit: at collect, the account uses the relay for as many
+	// databases as its limits allow (RELAY_PLAN_LIMIT).
+	ErrDatabaseLimit = connecthandoff.ErrRelayDatabaseLimit
+	// ErrAccessOtherAccount: at collect, the access is active under another
+	// BasaltVault account (RELAY_GRANT_REVOKED).
+	ErrAccessOtherAccount = connecthandoff.ErrRelayOtherAccount
 )
+
+// renewalRefused reports whether err is a renewal refusal: renewing stops
+// until a new grant is stored.
+func renewalRefused(err error) bool {
+	return errors.Is(err, ErrGrantRevoked) || errors.Is(err, ErrGrantPlan) || errors.Is(err, ErrAccountDeleted) ||
+		errors.Is(err, ErrGrantTooOld) || errors.Is(err, ErrGrantInvalid)
+}
 
 // ErrGrantNotOurs is a grant the engine refuses before it stores it: not a
 // grant in the contract's form, for another engine, or for another host or
-// port than the address it collected (CONTRACT.md, Database relay, The
-// invariant, 5).
+// port than the address it collected, or a renewal for another access id
+// (CONTRACT.md, Database relay, The invariant, 5).
 var ErrGrantNotOurs = errors.New("the database relay grant does not match this engine and the collected address")
 
 // The status problems of the relay path (CONTRACT.md, Database relay,
@@ -63,7 +83,7 @@ const (
 	// the account was deleted, or the grant ran out more than 7 days ago;
 	// the person approves again on a new link.
 	ProblemRelayGrantRevoked = "RELAY_GRANT_REVOKED"
-	// ProblemRelayPlanLimit: the account's plan allows fewer databases.
+	// ProblemRelayPlanLimit: the account's alpha limits allow fewer databases.
 	ProblemRelayPlanLimit = "RELAY_PLAN_LIMIT"
 	// ProblemRelayByteLimit: the account's daily byte cap is reached.
 	ProblemRelayByteLimit = "RELAY_BYTE_LIMIT"
@@ -95,14 +115,27 @@ const (
 	// computer that was paused wakes it late, so it looks again often.
 	grantRecheck = time.Minute
 	// grantBackoffMin and grantBackoffMax bound the wait after a renewal
-	// the connect service did not answer.
+	// the connect service did not answer. A grant lives 10 minutes and is
+	// renewed at 5, so the cap stays well under half its life: a short
+	// outage of the connect service leaves the engine without a grant for
+	// at most about this long after the service is back.
 	grantBackoffMin = time.Minute
-	grantBackoffMax = 30 * time.Minute
+	grantBackoffMax = 2 * time.Minute
 	// grantBackoffDoublings caps the shift, past grantBackoffMax already.
 	grantBackoffDoublings = 10
 	// grantRenewTimeout bounds one renewal call, and the wait a new
 	// connection spends on a renewal before it dials.
 	grantRenewTimeout = 15 * time.Second
+	// grantRenewFrom and grantRenewSpread place a grant's renewal at a
+	// random point from 40% to 50% of its life, so an engine's agents,
+	// whose renewals share one rate per engine key at the connect service,
+	// do not all ask at once.
+	grantRenewFrom   = 0.4
+	grantRenewSpread = 0.1
+	// grantRateJitter is the most added at random to the wait the connect
+	// service asks for after RATE_LIMITED, so agents told the same wait
+	// do not all come back in the same second.
+	grantRateJitter = 10 * time.Second
 )
 
 // RelayOutcome is how one dial through the relay ended, for status: it
@@ -145,6 +178,19 @@ type RelayGrants struct {
 	limitChanged func()
 	token        string
 	grant        relaygrant.Grant
+	// received is when this machine got the grant, by its own clock, and
+	// renewFrac where in the grant's life it renews. The engine never
+	// compares the connect service's iat or exp with its own clock: its
+	// renewal and the grant's expiry are received plus a part of the life
+	// (exp - iat), so an engine clock that is off by minutes still renews
+	// in time.
+	received  time.Time
+	renewFrac float64
+	// renewNow is set when the relay refused a dial GRANT_EXPIRED: the
+	// grant is renewed at once, whatever this machine thinks its age is.
+	renewNow bool
+	// jitter is a random number in [0, 1).
+	jitter func() float64
 	// refused is the renewal refusal that stopped renewing, until a new
 	// grant is stored.
 	refused error
@@ -158,7 +204,7 @@ type RelayGrants struct {
 }
 
 // RelayGrantOptions build RelayGrants. All but Renewer are required; a nil
-// Renewer renews nothing (ErrNoRenewal).
+// Renewer renews nothing, and the grant runs out.
 type RelayGrantOptions struct {
 	File     GrantFile
 	Renewer  GrantRenewer
@@ -168,6 +214,9 @@ type RelayGrantOptions struct {
 	Agent string
 	Now   func() time.Time
 	Log   *slog.Logger
+	// Jitter is a random number in [0, 1), for the renewal's point in the
+	// grant's life and the wait after RATE_LIMITED; nil is math/rand.
+	Jitter func() float64
 }
 
 // NewRelayGrants reads the stored grant. A file that does not hold a grant
@@ -177,7 +226,10 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 	if o.File == nil || o.EngineID == "" || o.Agent == "" || o.Now == nil || o.Log == nil {
 		panic("handoff: relay grants need a file, the engine id, a clock and a logger")
 	}
-	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: o.Now, log: o.Log}
+	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: o.Now, log: o.Log, jitter: o.Jitter}
+	if g.jitter == nil {
+		g.jitter = rand.Float64
+	}
 	token, err := o.File.Load()
 	switch {
 	case err != nil:
@@ -190,8 +242,52 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 			break
 		}
 		g.token, g.grant = token, gr
+		g.stamp(loadedAt(gr, g.now()))
 	}
 	return g
+}
+
+// loadedAt is the receipt time of a grant read from the file at start,
+// when the time it was received is not known: its age by this machine's
+// clock (now - iat), held between none and its whole life. A clock that
+// runs ahead renews early; one that runs behind renews late, and a dial
+// the relay then refuses GRANT_EXPIRED renews at once.
+func loadedAt(gr relaygrant.Grant, now time.Time) time.Time {
+	age := min(max(now.Sub(gr.IssuedAt), 0), gr.ExpiresAt.Sub(gr.IssuedAt))
+	return now.Add(-age)
+}
+
+// stamp records, under mu, that the stored grant was received at, and picks
+// where in its life it renews.
+func (g *RelayGrants) stamp(at time.Time) {
+	g.received = at
+	g.renewFrac = grantRenewFrom + grantRenewSpread*g.jitter()
+	g.renewNow = false
+}
+
+// life is the grant's own life, exp - iat: the connect service's two
+// times, never compared with this machine's clock.
+func life(gr relaygrant.Grant) time.Duration { return gr.ExpiresAt.Sub(gr.IssuedAt) }
+
+// localExpiry is when the stored grant runs out by this machine's clock.
+func (g *RelayGrants) localExpiry() time.Time { return g.received.Add(life(g.grant)) }
+
+// renewAt is when the stored grant is due for renewal by this machine's
+// clock.
+func (g *RelayGrants) renewAt() time.Time {
+	return g.received.Add(time.Duration(float64(life(g.grant)) * g.renewFrac))
+}
+
+// Expires is when the stored grant runs out by this machine's clock (its
+// receipt time plus its life), zero when there is none. The relay closes
+// every connection at its grant's exp; the pool retires them before this.
+func (g *RelayGrants) Expires() time.Time {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.token == "" {
+		return time.Time{}
+	}
+	return g.localExpiry()
 }
 
 // Adopt stores token, the grant that came with the collected address a,
@@ -210,6 +306,7 @@ func (g *RelayGrants) Adopt(token string, a setupcode.Address) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.token, g.grant, g.refused, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, 0, time.Time{}, RelayOutcome{}, time.Time{}
+	g.stamp(g.now())
 	return nil
 }
 
@@ -242,6 +339,15 @@ func (g *RelayGrants) Matches(host string, port int) bool {
 // renewed first, waiting at most grantRenewTimeout; a renewal that fails
 // leaves the current grant.
 func (g *RelayGrants) Token(ctx context.Context) string {
+	token, _ := g.TokenAndExpiry(ctx)
+	return token
+}
+
+// TokenAndExpiry is Token with that grant's expiry by this machine's clock
+// (Expires), read together under one lock, so a renewal between two reads
+// never pairs one grant's token with another's expiry. Zero expiry with
+// no token.
+func (g *RelayGrants) TokenAndExpiry(ctx context.Context) (string, time.Time) {
 	if g.due(g.now()) {
 		ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
 		g.Step(ctx)
@@ -249,7 +355,10 @@ func (g *RelayGrants) Token(ctx context.Context) string {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.token
+	if g.token == "" {
+		return "", time.Time{}
+	}
+	return g.token, g.localExpiry()
 }
 
 // Run renews the grant at half its life until ctx ends.
@@ -281,21 +390,30 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 		g.refuse(ErrGrantTooOld)
 		return grantRecheck
 	}
-	renewer := g.renewer
-	if renewer == nil {
-		renewer = noRenewal{}
+	if g.renewer == nil {
+		return grantRecheck
 	}
 	ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
-	defer cancel()
-	next, err := renewer.Renew(ctx, token)
+	next, err := g.renewer.Renew(ctx, token)
+	cancel()
 	if err == nil {
 		err = g.renewed(next, old)
 	}
+	var rl *RateLimitedError
 	switch {
 	case err == nil:
 		g.log.Info("renewed the database relay grant")
-	case errors.Is(err, ErrGrantRevoked), errors.Is(err, ErrGrantPlan), errors.Is(err, ErrAccountDeleted), errors.Is(err, ErrGrantTooOld):
+	case renewalRefused(err):
 		g.refuse(err)
+	case errors.As(err, &rl):
+		// The engine's agents share one renewal rate at the connect
+		// service: come back when it says, plus a little at random so the
+		// agents told the same wait spread out. Not a failure: no backoff.
+		wait := rl.After + time.Duration(float64(grantRateJitter)*g.jitter())
+		g.mu.Lock()
+		g.retryAt = now.Add(wait)
+		g.mu.Unlock()
+		g.log.Info("the connect service asks to wait before renewing the database relay grant", "retryIn", wait.String())
 	default:
 		g.mu.Lock()
 		g.failures++
@@ -308,10 +426,12 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 }
 
 // renewed stores next, the grant renewal returned for old, once it is a
-// grant for the same engine, host and port.
+// grant for the same access id, engine, agent, host and port: a renewed
+// grant for another access id is refused (ErrGrantNotOurs) and the old one
+// kept.
 func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 	gr, err := relaygrant.Parse(next)
-	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Matches(old.Host, old.Port) {
+	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Renews(old) {
 		return ErrGrantNotOurs
 	}
 	if err := g.file.Save(next); err != nil {
@@ -323,6 +443,7 @@ func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 		changed = nil
 	}
 	g.token, g.grant, g.failures, g.retryAt = next, gr, 0, time.Time{}
+	g.stamp(g.now())
 	g.mu.Unlock()
 	if changed != nil {
 		go changed()
@@ -348,22 +469,24 @@ func (g *RelayGrants) refuse(err error) {
 	g.log.Warn("the database relay grant is not renewed", "reason", err.Error())
 }
 
-// due reports whether a renewal should run at now: a grant past half its
-// life, not refused, outside a backoff.
+// due reports whether a renewal should run at now: a grant past its
+// renewal point (40 to 50% of its life since it was received), or one the
+// relay refused as expired, not refused by the connect service, outside a
+// backoff.
 func (g *RelayGrants) due(now time.Time) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.token == "" || g.refused != nil || now.Before(g.retryAt) {
 		return false
 	}
-	return !now.Before(halfLife(g.grant))
+	return g.renewNow || !now.Before(g.renewAt())
 }
 
 // wait is how long the loop sleeps from now.
 func (g *RelayGrants) wait(now time.Time) time.Duration {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	next := halfLife(g.grant)
+	next := g.renewAt()
 	if g.retryAt.After(next) {
 		next = g.retryAt
 	}
@@ -373,15 +496,33 @@ func (g *RelayGrants) wait(now time.Time) time.Duration {
 	return grantRecheck
 }
 
-func halfLife(gr relaygrant.Grant) time.Time {
-	return gr.IssuedAt.Add(gr.ExpiresAt.Sub(gr.IssuedAt) / 2)
+// Refusal is the renewal refusal that ended this agent's grant, with the
+// status problem it stands for (ProblemRelayGrantRevoked or
+// ProblemRelayPlanLimit); nil when none is final. The engine dials the
+// relay no more with such a grant: no new one will come until the person
+// sets the agent up again (Adopt).
+func (g *RelayGrants) Refusal() (problem string, err error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	switch {
+	case g.refused == nil:
+		return "", nil
+	case errors.Is(g.refused, ErrGrantPlan):
+		return ProblemRelayPlanLimit, g.refused
+	}
+	return ProblemRelayGrantRevoked, g.refused
 }
 
 // Observe records how a dial through the relay ended, for status.
+// A dial the relay refused GRANT_EXPIRED means the grant ran out by the
+// relay's clock, whatever this machine's clock says: it is renewed at once.
 func (g *RelayGrants) Observe(o RelayOutcome) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.last, g.lastAt = o, g.now()
+	if !o.Connected && o.Close == RelayCloseGrantExpired {
+		g.renewNow = true
+	}
 }
 
 // For is the status of the relay for an agent whose database is host and
@@ -403,7 +544,9 @@ type RelayReport struct {
 
 // relayView is what status reads of the grants, at one time.
 type relayView struct {
-	grant   relaygrant.Grant
+	grant relaygrant.Grant
+	// expires is when the grant runs out by this machine's clock.
+	expires time.Time
 	refused error
 	last    RelayOutcome
 	lastAt  time.Time
@@ -417,7 +560,7 @@ func (r *RelayReport) view() (relayView, bool) {
 	if g.token == "" || !g.grant.Matches(r.host, r.port) {
 		return relayView{}, false
 	}
-	return relayView{grant: g.grant, refused: g.refused, last: g.last, lastAt: g.lastAt, now: g.now()}, true
+	return relayView{grant: g.grant, expires: g.localExpiry(), refused: g.refused, last: g.last, lastAt: g.lastAt, now: g.now()}, true
 }
 
 // Status is status.relay, nil when the agent's database is not reached
@@ -439,15 +582,15 @@ func (v relayView) problem() string {
 	switch {
 	case errors.Is(v.refused, ErrGrantPlan):
 		return ProblemRelayPlanLimit
-	case v.refused != nil && !errors.Is(v.refused, ErrNoRenewal):
+	case v.refused != nil:
 		return ProblemRelayGrantRevoked
 	case v.last.Close == RelayCloseByteLimit && v.now.Before(nextUTCDay(v.lastAt)):
 		return ProblemRelayByteLimit
-	case v.now.Before(v.grant.ExpiresAt) && v.last.Reach == ReasonAddressRefused:
+	case v.now.Before(v.expires) && v.last.Reach == ReasonAddressRefused:
 		return ProblemAddressInvalid
-	case v.now.Before(v.grant.ExpiresAt) && v.last.Close == RelayCloseUnreachable:
+	case v.now.Before(v.expires) && v.last.Close == RelayCloseUnreachable:
 		return ProblemRelayDatabaseUnreachable
-	case !v.now.Before(v.grant.ExpiresAt), !v.lastAt.IsZero() && !v.last.Connected && v.last.Close != RelayCloseByteLimit:
+	case !v.now.Before(v.expires), !v.lastAt.IsZero() && !v.last.Connected && v.last.Close != RelayCloseByteLimit:
 		return ProblemDatabaseUnreachable
 	}
 	return ""
@@ -494,7 +637,7 @@ func (r *RelayReport) AddProblem(ps *guidance.Problems) bool {
 // unreachable says why the relay does not carry the agent's connections.
 func (v relayView) unreachable() string {
 	switch {
-	case !v.now.Before(v.grant.ExpiresAt) || v.last.Close == RelayCloseGrantExpired:
+	case !v.now.Before(v.expires) || v.last.Close == RelayCloseGrantExpired:
 		return "the database relay grant ran out and the connect service could not renew it; the engine keeps trying"
 	case v.last.Close == RelayCloseRateLimited:
 		return "the database relay refuses new connections for a while after too many attempts; the engine retries"
@@ -532,22 +675,49 @@ func atAddress(dialed string) string {
 func relayRevokedSteps(b *guidance.Steps, cmds guidance.Commands, why error) string {
 	b.AgentRunCommand(cmds.Init(), "Run this once, then show the person the new link it prints and follow its steps.")
 	b.EndTurn("End your turn: the person approves the new link next.")
-	reason := "the database relay was turned off for this database in your BasaltVault account"
-	switch {
-	case errors.Is(why, ErrAccountDeleted):
-		reason = "your BasaltVault account was deleted"
-	case errors.Is(why, ErrGrantTooOld):
-		reason = "the agent's machine was off for more than 7 days"
-	}
-	return "The agent's connection to your database goes through BasaltVault's database relay, and it stops because " + reason +
+	return "The agent's connection to your database goes through BasaltVault's database relay, and it stops because " + revokedReason(why) +
 		". To keep using it, approve the new link the agent gives you."
 }
 
+// relayLimitAtCollectSteps are RELAY_PLAN_LIMIT's steps for a web-only
+// setup whose collect the account's limits refused: the engine keeps
+// polling, so freeing a database is enough.
+func relayLimitAtCollectSteps(b *guidance.Steps) string {
+	b.AskPerson("Tell the person their BasaltVault account already uses the database relay for as many databases as its limits allow, so this access cannot connect yet.")
+	b.EndTurn("End your turn: the person removes another database from the relay in their account; the engine then picks the connection up by itself.")
+	return "Your BasaltVault account already uses the database relay for as many databases as its limits allow, so the agent cannot connect to this database yet. " +
+		"Remove another database from the relay in your account: the agent picks this one up by itself while its setup link is still open, then tell the agent."
+}
+
+// relayRevokedAtCollectSteps are RELAY_GRANT_REVOKED's steps for a web-only
+// setup whose collect the account refused: a new link, approved again.
+func relayRevokedAtCollectSteps(b *guidance.Steps, cmds guidance.Commands, why error) string {
+	b.AgentRunCommand(cmds.Init(), "Run this once, then show the person the new link it prints and follow its steps.")
+	b.EndTurn("End your turn: the person approves the new link next.")
+	return "The agent's connection to your database goes through BasaltVault's database relay, and BasaltVault did not allow it because " + revokedReason(why) +
+		". To set the agent up, approve the new link the agent gives you."
+}
+
+// revokedReason is why RELAY_GRANT_REVOKED, as the person reads it.
+func revokedReason(why error) string {
+	switch {
+	case errors.Is(why, ErrAccountDeleted):
+		return "your BasaltVault account was deleted"
+	case errors.Is(why, ErrGrantTooOld):
+		return "the agent's machine was off for more than 7 days"
+	case errors.Is(why, ErrGrantInvalid):
+		return "BasaltVault no longer accepts its grant"
+	case errors.Is(why, ErrAccessOtherAccount):
+		return "this database access belongs to another BasaltVault account; sign in with the account this bot was set up with, or revoke the access there first"
+	}
+	return "the database relay was turned off for this database in your BasaltVault account"
+}
+
 func relayPlanSteps(b *guidance.Steps) string {
-	b.AskPerson("Tell the person their BasaltVault plan allows fewer databases through the database relay than they use.")
-	b.EndTurn("End your turn: the person changes their plan or removes another database first.")
-	return "Your BasaltVault plan allows fewer databases through the database relay than you use, so the agent's connection stops. " +
-		"Change the plan, or remove another database from the relay in your account, then tell the agent."
+	b.AskPerson("Tell the person their BasaltVault account's alpha limits allow fewer databases through the database relay than they use.")
+	b.EndTurn("End your turn: the person revokes another database in their account first.")
+	return "Your BasaltVault account's alpha limits allow fewer databases through the database relay than you use, so the agent's connection stops. " +
+		"Revoke another database in your account's console, then tell the agent."
 }
 
 func relayByteSteps(b *guidance.Steps, daily int64, reset time.Time) string {
@@ -625,8 +795,3 @@ func (s *RelayGrantSet) Run(ctx context.Context) {
 	}
 	wg.Wait()
 }
-
-// noRenewal is the renewer of a build with no renewal call.
-type noRenewal struct{}
-
-func (noRenewal) Renew(context.Context, string) (string, error) { return "", ErrNoRenewal }

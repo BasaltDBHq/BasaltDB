@@ -42,8 +42,12 @@ func useSetup() {
 	_, _ = setup.RunRemoveCode(ctx, nil, setup.Request{})
 	_ = setup.ConnectRemovedBody("", "", "", "", "")
 	_ = setup.VerifyConnectRemoved(nil, nil, "", "", "", "", "")
+	_ = setup.ConnectRenewBody("", "")
+	_ = setup.VerifyConnectRenew(nil, nil, "", "")
 	d, _ := setup.Describe(setup.Request{})
 	_ = d.AcceptsTrustRoot()
+	_ = setup.Canonical("")
+	_ = setup.Display("")
 	_ = setup.ConnDatabase(nil)
 	_, _ = setup.Check(ctx, nil, setup.Request{})
 	_, _ = setup.Run(ctx, nil, setup.Request{}, setup.RunInput{})
@@ -53,6 +57,7 @@ func useSetup() {
 	_ = e.Error()
 	_ = (&setup.Error{}).Unwrap()
 	useSetupConnect(ctx)
+	useSetupRelay()
 }
 
 // useSetupConnect calls the connect side of pkg/setup: the address policy,
@@ -70,6 +75,14 @@ func useSetupConnect(ctx context.Context) {
 	_ = setup.VerifyConnectReach(nil, nil, "", "", "", t, "", "")
 	_ = setup.CheckCode(nil, nil)
 	_ = setup.Tenant("", "")
+}
+
+// useSetupRelay calls what the connect service needs to sign a database
+// relay grant.
+func useSetupRelay() {
+	_ = setup.EngineID(nil)
+	_ = setup.RelayHosts()
+	_ = setup.CurrentControlPlane()
 }
 
 func useTrustpin() {

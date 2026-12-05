@@ -12,6 +12,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 )
 
@@ -22,7 +23,14 @@ const freeConnections = 3
 const freeBytes = 1 << 30
 
 // lifetime is a grant's life.
-const lifetime = 24 * time.Hour
+const lifetime = 10 * time.Minute
+
+// AccessID is the access id of every grant For makes: a renewal of it
+// keeps it.
+const AccessID = "acc0AAAAAAAAAAAAAAAAAA"
+
+// KeyID names the connect service's signing key in a test grant's header.
+const KeyID = "connect-test-1"
 
 // Claims are a grant's claims, every one the schema names.
 type Claims struct {
@@ -32,6 +40,7 @@ type Claims struct {
 	Iat       int64             `json:"iat"`
 	Exp       int64             `json:"exp"`
 	AccountID string            `json:"accountId"`
+	AccessID  string            `json:"accessId"`
 	Agent     string            `json:"agent"`
 	Protocol  string            `json:"protocol"`
 	Host      string            `json:"host"`
@@ -44,8 +53,8 @@ type Claims struct {
 func For(engineID, host string, port int) Claims {
 	now := time.Now().Truncate(time.Second)
 	return Claims{
-		Aud: relaygrant.RelayHosts[0], Sub: engineID, Jti: "0193a1f7-8c52-7b8a-9c3a-9f0000000001",
-		Iat: now.Unix(), Exp: now.Add(lifetime).Unix(), AccountID: "acct_test", Agent: "bot", Protocol: relaygrant.ProtocolPostgres,
+		Aud: controlplane.RelayHosts()[0], Sub: engineID, Jti: "0193a1f7-8c52-7b8a-9c3a-9f0000000001",
+		Iat: now.Unix(), Exp: now.Add(lifetime).Unix(), AccountID: "acct_test", AccessID: AccessID, Agent: "bot", Protocol: relaygrant.ProtocolPostgres,
 		Host: host, Port: port, Limits: relaygrant.Limits{OpenConnections: freeConnections, DailyBytes: freeBytes},
 	}
 }
@@ -53,7 +62,7 @@ func For(engineID, host string, port int) Claims {
 // Token is c as a grant token.
 func Token(t testing.TB, c Claims) string {
 	t.Helper()
-	return Signed(t, map[string]any{"typ": relaygrant.TokenType}, toMap(t, c))
+	return Signed(t, map[string]any{"typ": relaygrant.TokenType, "kid": KeyID}, toMap(t, c))
 }
 
 // Signed is a compact JWS of claims with header's fields added to alg
@@ -81,7 +90,7 @@ func Map(t testing.TB, c Claims) jwt.MapClaims { return toMap(t, c) }
 func toMap(t testing.TB, c Claims) jwt.MapClaims {
 	t.Helper()
 	return jwt.MapClaims{
-		"aud": c.Aud, "sub": c.Sub, "jti": c.Jti, "iat": c.Iat, "exp": c.Exp, "accountId": c.AccountID, "agent": c.Agent,
+		"aud": c.Aud, "sub": c.Sub, "jti": c.Jti, "iat": c.Iat, "exp": c.Exp, "accountId": c.AccountID, "accessId": c.AccessID, "agent": c.Agent,
 		"protocol": c.Protocol, "host": c.Host, "port": c.Port,
 		"limits": map[string]any{"openConnections": c.Limits.OpenConnections, "dailyBytes": c.Limits.DailyBytes},
 	}

@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -101,6 +102,8 @@ type seen struct {
 	pingError error
 	pinged    bool
 	password  bool
+	// grants are the grant tokens the sockets presented, in order.
+	grants []string
 }
 
 func (s *seen) set(f func(*seen)) {
@@ -112,7 +115,7 @@ func (s *seen) set(f func(*seen)) {
 func (s *seen) get() seen {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return seen{sockets: s.sockets, authOK: s.authOK, sni: s.sni, tlsDone: s.tlsDone, startup: s.startup, afterNo: s.afterNo, pingError: s.pingError, pinged: s.pinged, password: s.password}
+	return seen{sockets: s.sockets, authOK: s.authOK, sni: s.sni, tlsDone: s.tlsDone, startup: s.startup, afterNo: s.afterNo, pingError: s.pingError, pinged: s.pinged, password: s.password, grants: slices.Clone(s.grants)}
 }
 
 // opening is the relay's side of the exchange before READY; it returns
@@ -164,6 +167,7 @@ func honestOpening(ctx context.Context, ws *websocket.Conn, s *seen, spki []byte
 	if err != nil {
 		return false
 	}
+	s.set(func(s *seen) { s.grants = append(s.grants, g.Grant) })
 	challenge := make([]byte, challengeBytes)
 	_, _ = rand.Read(challenge)
 	ch := base64.RawURLEncoding.EncodeToString(challenge)
@@ -846,6 +850,8 @@ func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
 		require.Equal(t, 25*time.Minute, cfg.MaxConnLifetime)
 		require.Less(t, cfg.MaxConnLifetime+cfg.MaxConnLifetimeJitter, 30*time.Minute)
 		require.Equal(t, 5*time.Minute, cfg.MaxConnIdleTime)
+		require.NotNil(t, cfg.PrepareConn, "and before the grant's exp (retiring)")
+		require.NotNil(t, cfg.AfterRelease)
 	})
 	t.Run("a direct pool keeps its settings", func(t *testing.T) {
 		base := pool(t, dsn)
@@ -861,6 +867,8 @@ func TestApplyRelayPoolFitsOnlyAPoolOnTheRelayPath(t *testing.T) {
 			require.Equal(t, base.MaxConnLifetime, cfg.MaxConnLifetime, name)
 			require.Equal(t, base.MaxConnLifetimeJitter, cfg.MaxConnLifetimeJitter, name)
 			require.Equal(t, base.MaxConnIdleTime, cfg.MaxConnIdleTime, name)
+			require.Nil(t, cfg.PrepareConn, name)
+			require.Nil(t, cfg.AfterRelease, name)
 		}
 	})
 }

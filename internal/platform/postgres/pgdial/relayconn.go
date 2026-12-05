@@ -85,13 +85,19 @@ type relayConn struct {
 	closeOnce sync.Once
 }
 
+// wallNow is the time the relay's grant decisions compare (retiring,
+// expiryClose, the idle sweep): wall time only. Go's monotonic reading
+// stops while the computer sleeps or its VM is paused, and a pause must
+// count against a grant's life.
+func wallNow() time.Time { return time.Now().Round(0) }
+
 func newRelayConn(ws *websocket.Conn, host string, observe func(error), expires time.Time) *relayConn {
 	// The socket outlives the dial's context: it is the pool's connection
 	// until Close.
 	ctx, cancel := context.WithCancel(context.Background())
 	ws.SetReadLimit(-1)
 	c := &relayConn{
-		ws: ws, host: host, observe: observe, opened: time.Now(), expires: expires,
+		ws: ws, host: host, observe: observe, opened: wallNow(), expires: expires.Round(0),
 		ctx: ctx, cancel: cancel, in: make(chan []byte, relayBacklog), readWake: make(chan struct{}),
 	}
 	c.active.Store(c.opened.UnixNano())
@@ -102,7 +108,7 @@ func newRelayConn(ws *websocket.Conn, host string, observe func(error), expires 
 func (c *relayConn) pump() {
 	c.err = c.readAll()
 	var closed *RelayClosedError
-	if c.observe != nil && errors.As(c.err, &closed) && closed.Name() != "" && !c.expiryClose(closed, time.Now()) {
+	if c.observe != nil && errors.As(c.err, &closed) && closed.Name() != "" && !c.expiryClose(closed, wallNow()) {
 		c.observe(c.err)
 	}
 	close(c.in)

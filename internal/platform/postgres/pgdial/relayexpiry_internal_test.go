@@ -200,3 +200,16 @@ func TestAGrantExpiredCloseOfALiveConnectionReachesTheStatement(t *testing.T) {
 	require.Greater(t, s.get().sockets, before, "the next connection opens a new socket")
 	require.Greater(t, sourced.Load(), sourcedBefore, "with the grant the source holds then")
 }
+
+// The pool's retirement compares wall times: a connection opened before
+// the computer slept 20 minutes, on a 10-minute grant, is retiring on
+// waking. With the monotonic reading time.Now carries, which stops during
+// a pause, it would not be.
+func TestRelayRetirementCountsAPause(t *testing.T) {
+	t.Parallel()
+	opened := wallNow()
+	require.NotContains(t, opened.String(), "m=", "the relay's clock is wall time only")
+	rc := &relayConn{opened: opened, expires: opened.Add(10 * time.Minute)}
+	require.False(t, retiring(rc, wallNow()), "fresh")
+	require.True(t, retiring(rc, opened.Add(20*time.Minute)), "after the pause")
+}

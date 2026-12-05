@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - `basalt mcp` no longer crashes when a client sends `request_plugin` with a source and no `_meta`.
-- After a bot's computer pauses and the page relay connection goes quiet, the engine reconnects as soon as a held write's approval link gets no answer, so the next link (or `list_pending` with `reissueLink`) can be signed again. Before, links stayed review-only for up to two minutes, or until the engine restarted.
+- After a bot's computer pauses and the page relay connection goes quiet, a held write's approval link can be signed again: the engine reconnects as soon as a link registration gets no answer and registers the link on the new connection. Before, links stayed review-only for up to two minutes, or until the engine restarted.
 
 ## [0.2.0-alpha] - 2026-12-05
 

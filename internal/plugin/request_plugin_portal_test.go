@@ -32,6 +32,8 @@ func (r *pluginRelay) Register(context.Context, channel.LinkToken, time.Time) er
 	return r.err
 }
 
+func (r *pluginRelay) WaitConnected(context.Context) bool { return r.connected }
+
 // portalPluginService is an agent-operated engine on the bot's computer
 // (same-user, the portal's pages, no local pages) with the fake
 // engine-kept plugins and a Vault relay.

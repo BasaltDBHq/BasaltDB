@@ -215,6 +215,9 @@ type Client struct {
 	// waitingSince is when the engine last started waiting for READY: the
 	// start of Run, or the end of a READY socket.
 	waitingSince time.Time
+	// ready is closed while there is a READY socket, and replaced by an
+	// open one when that socket ends: WaitConnected waits on it.
+	ready chan struct{}
 }
 
 // New returns a Client for opts. It panics without Keys, and returns an
@@ -228,7 +231,7 @@ func New(opts Options) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{opts: opts, target: t, waitingSince: opts.Now(), tally: newTally()}, nil
+	return &Client{opts: opts, target: t, waitingSince: opts.Now(), tally: newTally(), ready: make(chan struct{})}, nil
 }
 
 // Status is the connection's state now, with the engine's identity.
@@ -250,10 +253,47 @@ func (c *Client) Status() Status {
 func (c *Client) setConn(cn *conn) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.cur != nil && cn == nil {
+	c.setConnLocked(cn)
+}
+
+// dropConn records that cn is no longer READY, when it still is the
+// current socket: from then on Connected is false and Register does not
+// use it, while its read loop ends.
+func (c *Client) dropConn(cn *conn) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.cur == cn {
+		c.setConnLocked(nil)
+	}
+}
+
+func (c *Client) setConnLocked(cn *conn) {
+	switch {
+	case c.cur == nil && cn != nil:
+		close(c.ready)
+	case c.cur != nil && cn == nil:
 		c.waitingSince = c.opts.Now()
+		c.ready = make(chan struct{})
 	}
 	c.cur = cn
+}
+
+// WaitConnected waits until a socket is READY, and reports whether one is:
+// false when ctx ends first.
+func (c *Client) WaitConnected(ctx context.Context) bool {
+	for {
+		c.mu.Lock()
+		cur, ready := c.cur, c.ready
+		c.mu.Unlock()
+		if cur != nil {
+			return true
+		}
+		select {
+		case <-ready:
+		case <-ctx.Done():
+			return false
+		}
+	}
 }
 
 // Run keeps the socket until ctx is done, dialing again after every loss

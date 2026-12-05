@@ -229,10 +229,21 @@ func TestAnUnansweredRegistrationDialsAgain(t *testing.T) {
 
 	err := c.Register(context.Background(), newToken(t), time.Now().Add(time.Hour))
 	require.ErrorIs(t, err, vault.ErrNoAnswer)
+	require.False(t, c.Connected(), "the silent socket is dropped at once")
 
-	require.Eventually(t, func() bool { return challenges.Load() >= 2 && c.Connected() }, waitFor, tick,
-		"the silent socket is dropped and dialed again")
+	ctx, cancel := context.WithTimeout(context.Background(), waitFor)
+	defer cancel()
+	require.True(t, c.WaitConnected(ctx), "and dialed again")
+	require.GreaterOrEqual(t, challenges.Load(), int64(2))
 	tok := newToken(t)
 	require.NoError(t, c.Register(context.Background(), tok, time.Now().Add(time.Hour)))
 	require.Equal(t, keys.EngineID(), owner(v, tok))
+}
+
+func TestWaitConnectedEndsWithItsContext(t *testing.T) {
+	t.Parallel()
+	c := newClient(t, fastOptions("ws://127.0.0.1:1", newKeys(t)))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	require.False(t, c.WaitConnected(ctx))
 }

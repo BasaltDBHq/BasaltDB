@@ -96,10 +96,11 @@ func (c *Client) current() *conn {
 // error. Anything but nil means the link must not be handed over.
 //
 // A socket that leaves a registration unanswered is taken for dead and
-// dropped, so Run dials again at once: one that went silent (the engine's
-// computer paused, and the network dropped it without a close) would
-// otherwise look connected until the pings give up, up to PingInterval
-// plus PongTimeout, and every link meanwhile would be the long one.
+// dropped at once (Connected turns false), so Run dials again: one that
+// went silent (the engine's computer paused, and the network dropped it
+// without a close) would otherwise look connected until the pings give up,
+// up to PingInterval plus PongTimeout, and every link meanwhile would be
+// the long one. WaitConnected then waits for the next READY socket.
 func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresAt time.Time) error {
 	cn := c.current()
 	if cn == nil {
@@ -135,10 +136,11 @@ func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresA
 	}
 }
 
-// unanswered drops a socket that left a registration unanswered: its read
-// loop ends, the socket stops being READY, and Run dials again.
+// unanswered drops a socket that left a registration unanswered: it stops
+// being READY now, its read loop ends, and Run dials again.
 func (cn *conn) unanswered() {
 	cn.c.opts.Log.Warn("page relay socket: no answer to a link registration; dialing again")
+	cn.c.dropConn(cn)
 	_ = cn.ws.CloseNow()
 }
 

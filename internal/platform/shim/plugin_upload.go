@@ -31,6 +31,9 @@ type PluginUploader func(ctx context.Context, source string) (mcpserver.PluginUp
 func (r *relay) prepare(ctx context.Context, eng *agentlinkv1.HelloResponse, name string, args json.RawMessage, meta mcp.Meta) (msg *agentlinkv1.CallToolRequest, answered *mcp.CallToolResult) {
 	msg = &agentlinkv1.CallToolRequest{Name: name, ArgumentsJson: args}
 	m := maps.Clone(meta)
+	if m == nil {
+		m = mcp.Meta{} // a client may send no _meta; the upload is added below
+	}
 	if name == toolRequestPlugin {
 		delete(m, mcpserver.MetaPluginUpload)
 		var a struct {

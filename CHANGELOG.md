@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `basalt mcp` no longer crashes when a client sends `request_plugin` with a source and no `_meta`.
+
 ## [0.2.0-alpha] - 2026-12-05
 
 ### Added

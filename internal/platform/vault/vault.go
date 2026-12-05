@@ -332,8 +332,9 @@ func (c *Client) Run(ctx context.Context) error {
 		// READY resets the backoff, except when a newer socket for this
 		// engine id replaced this one (two engines sharing a key would
 		// otherwise replace each other as fast as they can dial), or the
-		// engine dropped it for silence, which connect reports as not
-		// ready: a Vault that keeps failing is not redialed in a storm.
+		// engine dropped it for silence before it ever answered, which
+		// connect reports as not ready: a Vault that keeps failing is not
+		// redialed in a storm.
 		if ready && websocket.CloseStatus(err) != websocket.StatusCode(channel.ErrReplaced) {
 			attempt = 0
 		}

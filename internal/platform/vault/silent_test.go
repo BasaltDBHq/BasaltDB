@@ -12,6 +12,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/platform/vault"
 	"github.com/basaltdbhq/basaltdb/internal/platform/vault/vaulttest"
 )
@@ -36,6 +37,9 @@ func newSilentVault(t *testing.T, keys vault.Keys) *silentVault {
 	sv := &silentVault{engineID: keys.EngineID()}
 	sv.v = vaulttest.New(vaulttest.Options{
 		OnRegister: func(string, vaulttest.RegisterLink) vaulttest.Verdict {
+			return vaulttest.Verdict{Drop: sv.silent.Load()}
+		},
+		OnUnregister: func(string, vaulttest.UnregisterLink) vaulttest.Verdict {
 			return vaulttest.Verdict{Drop: sv.silent.Load()}
 		},
 		Challenge: func() [vaulttest.ChallengeLen]byte {
@@ -83,6 +87,9 @@ func silentOptions(sv *silentVault, keys vault.Keys) vault.Options {
 	opts := fastOptions(sv.v.URL(), keys)
 	opts.RegisterTimeout = 100 * time.Millisecond
 	opts.SilentCheckTimeout = 50 * time.Millisecond
+	// A socket that lived BackoffMax resets the backoff: longer than these
+	// sockets live.
+	opts.BackoffMax = 10 * time.Second
 	return opts
 }
 
@@ -168,13 +175,92 @@ func TestASecondRegistrationOnADroppedSocketIsRetryable(t *testing.T) {
 	c := connected(t, opts)
 
 	sv.quiet(true)
+	one, two := newToken(t), newToken(t)
 	first := make(chan error, 1)
-	go func() { first <- c.Register(context.Background(), newToken(t), time.Now().Add(time.Hour)) }()
+	go func() { first <- c.Register(context.Background(), one, time.Now().Add(time.Hour)) }()
 	time.Sleep(150 * time.Millisecond)
-	err := c.Register(context.Background(), newToken(t), time.Now().Add(time.Hour))
+	err := c.Register(context.Background(), two, time.Now().Add(time.Hour))
 	require.ErrorIs(t, <-first, vault.ErrSilent)
 	require.ErrorIs(t, err, vault.ErrNotConnected)
 	require.True(t, vault.Retryable(err))
+
+	// Both may have landed: both are unregistered after the next READY.
+	sv.quiet(false)
+	for _, tok := range []channel.LinkToken{one, two} {
+		require.Eventually(t, func() bool { return sv.count(`"UNREGISTER_LINK"`, tok.Wire()) == 1 }, waitFor, tick)
+	}
+}
+
+// A socket that answered something proved alive: when a later pause drops
+// it for silence, the backoff starts again from the bottom. Otherwise a
+// computer that pauses now and then would see the backoff grow from pause
+// to pause until the redial missed the link's wait.
+func TestAHeardSocketResetsTheBackoff(t *testing.T) {
+	t.Parallel()
+	keys := newKeys(t)
+	sv := newSilentVault(t, keys)
+	var j jitterLog
+	opts := silentOptions(sv, keys)
+	opts.Jitter = j.jitter
+	c := connected(t, opts)
+
+	sv.quiet(true)
+	require.ErrorIs(t, c.Register(context.Background(), newToken(t), time.Now().Add(time.Hour)), vault.ErrSilent)
+	sv.quiet(false)
+	waitConnected(t, c)
+	require.NoError(t, c.Register(context.Background(), newToken(t), time.Now().Add(time.Hour)), "a healthy socket")
+	sv.quiet(true)
+	require.ErrorIs(t, c.Register(context.Background(), newToken(t), time.Now().Add(time.Hour)), vault.ErrSilent)
+	sv.quiet(false)
+	waitConnected(t, c)
+	require.Equal(t, []time.Duration{opts.BackoffMin, opts.BackoffMin}, j.get())
+}
+
+// mutableLinks are live links a test changes.
+type mutableLinks struct {
+	mu    sync.Mutex
+	links []vault.Link
+}
+
+func (l *mutableLinks) Live() []vault.Link {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]vault.Link(nil), l.links...)
+}
+
+func (l *mutableLinks) Conflict(channel.LinkToken) {}
+
+func (l *mutableLinks) set(links ...vault.Link) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.links = links
+}
+
+// An abandoned token that is live again is registered again, not
+// unregistered, and kept: once it is revoked, a later READY unregisters it.
+func TestALiveAbandonedTokenIsUnregisteredOnceRevoked(t *testing.T) {
+	t.Parallel()
+	keys := newKeys(t)
+	sv := newSilentVault(t, keys)
+	tok := newToken(t)
+	live := &mutableLinks{}
+	live.set(vault.Link{Token: tok, ExpiresAt: time.Now().Add(time.Hour)})
+	opts := silentOptions(sv, keys)
+	opts.Links = live
+	c := connected(t, opts)
+	require.Eventually(t, func() bool { return owner(sv.v, tok) == keys.EngineID() }, waitFor, tick)
+
+	sv.quiet(true)
+	require.ErrorIs(t, c.Register(context.Background(), tok, time.Now().Add(time.Hour)), vault.ErrSilent)
+	sv.quiet(false)
+	waitConnected(t, c)
+	require.Never(t, func() bool { return sv.count(`"UNREGISTER_LINK"`, tok.Wire()) > 0 }, 100*time.Millisecond, tick,
+		"a live link is not unregistered")
+
+	live.set()
+	sv.v.DisconnectEngine(keys.EngineID(), vaulttest.CloseNormal)
+	require.Eventually(t, func() bool { return sv.count(`"UNREGISTER_LINK"`, tok.Wire()) == 1 }, waitFor, tick,
+		"once revoked, the next READY unregisters it")
 }
 
 // A socket dropped for silence does not reset the backoff, as REPLACED

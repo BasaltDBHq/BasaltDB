@@ -116,7 +116,8 @@ func (c *Client) current() *conn {
 // A registration left unanswered is followed by a ping (SilentCheckTimeout):
 // a socket that answers it is slow, and stays (ErrNoAnswer). One that does
 // not is taken for dead and dropped at once (ErrSilent): Connected turns
-// false and Run dials again, without resetting its backoff. A socket that
+// false and Run dials again (without resetting its backoff when the socket
+// never answered anything). A socket that
 // went silent (the engine's computer paused, and the network dropped it
 // without a close) would otherwise look connected until the pings give up,
 // up to PingInterval plus PongTimeout. The token is unregistered on the
@@ -137,6 +138,8 @@ func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresA
 			cn.dropSilent(token)
 			return ErrSilent
 		}
+		// The socket broke as the request went: it may have landed.
+		c.abandon(token)
 		return err
 	}
 	select {
@@ -146,6 +149,9 @@ func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresA
 		}
 		return nil
 	case <-cn.done:
+		// The socket ended (another registration found it silent) while
+		// this one waited: it may have landed.
+		c.abandon(token)
 		return ErrNotConnected
 	case <-rctx.Done():
 		cn.forget(ref)
@@ -167,13 +173,16 @@ func (cn *conn) alive(ctx context.Context) bool {
 	pctx, cancel := context.WithTimeout(ctx, cn.c.opts.SilentCheckTimeout)
 	defer cancel()
 	err := cn.ws.Ping(pctx)
+	if err == nil {
+		cn.heard.Store(true)
+	}
 	return err == nil || ctx.Err() != nil
 }
 
 // dropSilent drops a socket that answered neither a registration nor a
-// ping: it stops being READY now, its read loop ends, and Run dials again
-// without resetting its backoff. token, which the Vault may have bound, is
-// unregistered on the next READY socket.
+// ping: it stops being READY now, its read loop ends, and Run dials again.
+// token, which the Vault may have bound, is unregistered on the next READY
+// socket.
 func (cn *conn) dropSilent(token channel.LinkToken) {
 	cn.c.opts.Log.Warn("page relay socket: no answer to a link registration nor to a ping; dialing again")
 	cn.silent.Store(true)
@@ -255,6 +264,7 @@ func (cn *conn) forget(ref int64) {
 // request waiting (a forged or late one) is ignored: it cannot make the
 // engine hand over a link it did not register.
 func (cn *conn) answered(ref *int64, a answer) {
+	cn.heard.Store(true)
 	if ref == nil {
 		cn.c.opts.Log.Warn("page relay socket: an ERROR to no request", "code", a.code)
 		return
@@ -299,9 +309,10 @@ func (cn *conn) registerAll(ctx context.Context) {
 }
 
 // unregisterAbandoned sends UNREGISTER_LINK for each token a dropped socket
-// left unanswered, unless it is live again: the registration may have landed
-// before the socket went silent. Tokens not sent wait for the next READY
-// socket.
+// left unanswered: the registration may have landed before the socket went
+// silent. A token still live is kept for a later READY (registerAll
+// registers it again meanwhile), so it is unregistered once revoked; so are
+// tokens not sent.
 func (cn *conn) unregisterAbandoned(ctx context.Context, live []Link) {
 	held := make(map[channel.LinkToken]bool, len(live))
 	for _, l := range live {
@@ -311,6 +322,7 @@ func (cn *conn) unregisterAbandoned(ctx context.Context, live []Link) {
 	tokens := cn.c.takeAbandoned()
 	for i, token := range tokens {
 		if held[token] {
+			cn.c.abandon(token)
 			continue
 		}
 		err := cn.sendNoWait(ctx, func(ref int64) any {

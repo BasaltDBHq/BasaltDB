@@ -215,3 +215,47 @@ func TestTheRenewalSpreadStartsAt40Percent(t *testing.T) {
 	f.g.Step(context.Background())
 	require.Equal(t, 1, f.renewer.count(), "renewed at 40% of its life")
 }
+
+// The grant's renewal and expiry are wall times. Go's monotonic reading
+// stops while the computer sleeps or its VM is paused; were the receipt
+// time to keep it, a grant received before a 20-minute pause would still
+// look fresh on waking, and the first dial would present an expired grant.
+// So every time the grants keep is stripped of the monotonic reading, even
+// from a clock that carries one (time.Now), and once the wall clock passes
+// the renewal point the grant is due.
+func TestGrantTimesAreWallTimeSoAPauseCounts(t *testing.T) {
+	t.Parallel()
+	start := time.Now()
+	require.Contains(t, start.String(), "m=", "time.Now carries a monotonic reading")
+	var mu sync.Mutex
+	now := start
+	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
+	renewer := &fakeRenewer{next: func(old string) (string, error) {
+		return tenMinuteGrant(t, "bot", clock()), nil
+	}}
+	g := NewRelayGrants(RelayGrantOptions{
+		File: &memGrantFile{token: tenMinuteGrant(t, "bot", start)}, Renewer: renewer, EngineID: grantEngine, Agent: "bot",
+		Now: clock, Log: slog.New(slog.DiscardHandler), Jitter: func() float64 { return 1 },
+	})
+
+	g.mu.Lock()
+	received, renewAt, expires := g.received, g.renewAt(), g.localExpiry()
+	g.mu.Unlock()
+	for name, at := range map[string]time.Time{"received": received, "renewal": renewAt, "expiry": expires, "Expires": g.Expires()} {
+		require.NotContains(t, at.String(), "m=", "the grant's %s is a wall time", name)
+	}
+	require.False(t, g.due(start.Round(0)), "fresh at receipt")
+
+	// The computer wakes after 20 minutes: the wall clock moved on, with no
+	// monotonic reading that could say otherwise.
+	wake := expires.Add(10 * time.Minute)
+	require.True(t, g.due(wake), "past its renewal point by the wall clock")
+	mu.Lock()
+	now = wake
+	mu.Unlock()
+	token, exp := g.TokenAndExpiry(context.Background())
+	require.Equal(t, 1, renewer.count(), "the dial renews first")
+	require.NotEmpty(t, token)
+	require.NotContains(t, exp.String(), "m=")
+	require.True(t, exp.After(wake), "the dial presents a grant that is still alive")
+}

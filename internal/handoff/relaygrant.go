@@ -226,7 +226,14 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 	if o.File == nil || o.EngineID == "" || o.Agent == "" || o.Now == nil || o.Log == nil {
 		panic("handoff: relay grants need a file, the engine id, a clock and a logger")
 	}
-	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: o.Now, log: o.Log, jitter: o.Jitter}
+	// The clock is read as wall time only: Go's monotonic reading stops
+	// while the computer sleeps or its VM is paused, so a grant received
+	// before a 20-minute pause would still look fresh after it, and the
+	// next dial would present an expired grant. Every renewal and expiry
+	// decision reads this clock.
+	clock := o.Now
+	now := func() time.Time { return clock().Round(0) }
+	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: now, log: o.Log, jitter: o.Jitter}
 	if g.jitter == nil {
 		g.jitter = rand.Float64
 	}

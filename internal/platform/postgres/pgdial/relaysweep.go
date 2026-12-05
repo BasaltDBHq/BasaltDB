@@ -40,7 +40,7 @@ func RetireRelayIdle(ctx context.Context, pool *pgxpool.Pool) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			sweepRelayIdle(ctx, pool, time.Now())
+			sweepRelayIdle(ctx, pool, wallNow())
 		}
 	}
 }

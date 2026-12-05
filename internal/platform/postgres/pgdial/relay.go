@@ -549,7 +549,7 @@ func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource)
 	cfg.MaxConnIdleTime = RelayConnIdleTime
 	prepare, release := cfg.PrepareConn, cfg.AfterRelease
 	cfg.PrepareConn = func(ctx context.Context, c *pgx.Conn) (bool, error) {
-		if retiring(c.PgConn().Conn(), time.Now()) {
+		if retiring(c.PgConn().Conn(), wallNow()) {
 			return false, nil
 		}
 		if prepare != nil {
@@ -558,7 +558,7 @@ func ApplyRelayPool(ctx context.Context, cfg *pgxpool.Config, relay RelaySource)
 		return true, nil
 	}
 	cfg.AfterRelease = func(c *pgx.Conn) bool {
-		if retiring(c.PgConn().Conn(), time.Now()) {
+		if retiring(c.PgConn().Conn(), wallNow()) {
 			return false
 		}
 		if release != nil {

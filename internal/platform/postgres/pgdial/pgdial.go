@@ -224,6 +224,15 @@ func ConnectPending(ctx context.Context, dsn string, relay RelaySource) (*pgx.Co
 // connectEngine is ConnectEngine with set's profiles and relay's relay;
 // record says whether the gate records the login's refusal.
 func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay RelaySource, record bool) (*pgx.Conn, error) {
+	cfg, err := engineConfig(ctx, dsn, set, relay, record)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.ConnectConfig(ctx, cfg)
+}
+
+// engineConfig is connectEngine's config, before it connects.
+func engineConfig(ctx context.Context, dsn string, set *trustprofile.Set, relay RelaySource, record bool) (*pgx.ConnConfig, error) {
 	cfg, err := pgx.ParseConfig(dsn)
 	if err != nil {
 		return nil, err
@@ -237,9 +246,12 @@ func connectEngine(ctx context.Context, dsn string, set *trustprofile.Set, relay
 		rl.Logins.install(&cfg.Config, record)
 	}
 	if rl != nil && rl.Reserve != nil {
-		cfg.DialFunc = rl.Reserve.wrap(cfg.DialFunc)
+		// oneDial outermost: the CancelRequest pgx dials when a broken
+		// connection closes fails at once, never waiting for the slot the
+		// dying connection itself still holds.
+		cfg.DialFunc = oneDial(rl.Reserve.wrap(cfg.DialFunc))
 	}
-	return pgx.ConnectConfig(ctx, cfg)
+	return cfg, nil
 }
 
 // TrustOfConfig is what verifies the certificate of cfg's first host, a

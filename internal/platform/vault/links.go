@@ -94,6 +94,12 @@ func (c *Client) current() *conn {
 // until expiresAt, and waits for its answer: nil for OK, ErrNotConnected,
 // ErrNoAnswer after RegisterTimeout, a *RefusedError for ERROR, or ctx's
 // error. Anything but nil means the link must not be handed over.
+//
+// A socket that leaves a registration unanswered is taken for dead and
+// dropped, so Run dials again at once: one that went silent (the engine's
+// computer paused, and the network dropped it without a close) would
+// otherwise look connected until the pings give up, up to PingInterval
+// plus PongTimeout, and every link meanwhile would be the long one.
 func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresAt time.Time) error {
 	cn := c.current()
 	if cn == nil {
@@ -106,6 +112,7 @@ func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresA
 		func(a answer) { got <- a })
 	if err != nil {
 		if ctx.Err() == nil && rctx.Err() != nil {
+			cn.unanswered()
 			return ErrNoAnswer
 		}
 		return err
@@ -123,8 +130,16 @@ func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresA
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		cn.unanswered()
 		return ErrNoAnswer
 	}
+}
+
+// unanswered drops a socket that left a registration unanswered: its read
+// loop ends, the socket stops being READY, and Run dials again.
+func (cn *conn) unanswered() {
+	cn.c.opts.Log.Warn("page relay socket: no answer to a link registration; dialing again")
+	_ = cn.ws.CloseNow()
 }
 
 // Unregister tells the Vault to stop routing token, without waiting for the

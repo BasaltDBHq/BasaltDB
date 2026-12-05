@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -194,5 +195,44 @@ func TestAnAnswerToNoRequestIsIgnored(t *testing.T) {
 	require.NoError(t, v.InjectControl(keys.EngineID(), vaulttest.Error{Type: vaulttest.TypeError, Ref: 78, Code: vaulttest.ErrLinkConflict}))
 	tok := newToken(t)
 	require.NoError(t, c.Register(context.Background(), tok, time.Now().Add(time.Hour)), "the socket is still up")
+	require.Equal(t, keys.EngineID(), owner(v, tok))
+}
+
+// A socket that went silent (the engine's computer paused and the network
+// dropped the socket without a close) looks connected until the pings give
+// up: up to 30 seconds to the next ping and 90 more without a pong, while a
+// registration waits 5. An unanswered registration drops that socket, so
+// the engine dials again at once and the next link registers on a socket
+// that answers, instead of every link staying long until the pings notice
+// or the engine restarts.
+func TestAnUnansweredRegistrationDialsAgain(t *testing.T) {
+	t.Parallel()
+	var challenges atomic.Int64
+	opts := vaulttest.Options{
+		// Only the first socket is silent: it swallows the registration.
+		OnRegister: func(string, vaulttest.RegisterLink) vaulttest.Verdict {
+			return vaulttest.Verdict{Drop: challenges.Load() == 1}
+		},
+		Challenge: func() [vaulttest.ChallengeLen]byte {
+			challenges.Add(1)
+			var c [vaulttest.ChallengeLen]byte
+			_, _ = rand.Read(c[:])
+			return c
+		},
+	}
+	v := vaulttest.New(opts)
+	t.Cleanup(v.Close)
+	keys := newKeys(t)
+	copts := fastOptions(v.URL(), keys) // pings an hour apart: they notice nothing here
+	copts.RegisterTimeout = 100 * time.Millisecond
+	c := connected(t, copts)
+
+	err := c.Register(context.Background(), newToken(t), time.Now().Add(time.Hour))
+	require.ErrorIs(t, err, vault.ErrNoAnswer)
+
+	require.Eventually(t, func() bool { return challenges.Load() >= 2 && c.Connected() }, waitFor, tick,
+		"the silent socket is dropped and dialed again")
+	tok := newToken(t)
+	require.NoError(t, c.Register(context.Background(), tok, time.Now().Add(time.Hour)))
 	require.Equal(t, keys.EngineID(), owner(v, tok))
 }

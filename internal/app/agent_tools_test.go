@@ -155,6 +155,7 @@ func TestNewServicePanicsWithoutDeps(t *testing.T) {
 		"Revert.AfterAnswer":            func(d *Deps) { d.Revert.AfterAnswer = nil },
 		"Revert.RotateSession":          func(d *Deps) { d.Revert.RotateSession = nil },
 		"Delivery.VaultConflict":        func(d *Deps) { d.Delivery.VaultConflict = nil },
+		"Delivery.VaultRetry":           func(d *Deps) { d.Delivery.VaultRetry = nil },
 		"Delivery.ErrVaultNotConnected": func(d *Deps) { d.Delivery.ErrVaultNotConnected = nil },
 		"Status.Passkeys":               func(d *Deps) { d.Status.Passkeys = nil },
 		"Status.CrashReports":           func(d *Deps) { d.Status.CrashReports = nil },

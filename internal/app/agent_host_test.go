@@ -37,6 +37,7 @@ func testDeps() Deps {
 	d.Revert.AfterAnswer = vault.AfterAnswer
 	d.Revert.RotateSession = vault.RotateSession
 	d.Delivery.VaultConflict = vault.IsConflict
+	d.Delivery.VaultRetry = vault.Retryable
 	d.Delivery.ErrVaultNotConnected = vault.ErrNotConnected
 	d.Status.CrashReports = func(dirs ...string) []statussvc.CrashReport {
 		reports := crash.List(dirs...)
@@ -101,7 +102,7 @@ func TestNewServiceRequiresEveryAdapterPort(t *testing.T) {
 	for _, name := range []string{
 		"Core.ServiceManager", "Core.Errors.InvalidParams", "Core.Errors.InvalidIntent", "Core.Errors.RowTooLarge",
 		"Agent.Record", "Revert.AfterAnswer", "Revert.RotateSession",
-		"Delivery.VaultConflict", "Delivery.ErrVaultNotConnected", "Status.CrashReports", "Status.CrashFile",
+		"Delivery.VaultConflict", "Delivery.VaultRetry", "Delivery.ErrVaultNotConnected", "Status.CrashReports", "Status.CrashFile",
 		"Status.LatestGuardVersion", "Status.UpdateMessage", "Status.StartHoldOffUntil",
 	} {
 		require.Contains(t, missing, name)

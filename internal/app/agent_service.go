@@ -231,6 +231,7 @@ func (d Deps) missing() []string {
 	need("Revert.AfterAnswer", d.Revert.AfterAnswer == nil)
 	need("Revert.RotateSession", d.Revert.RotateSession == nil)
 	need("Delivery.VaultConflict", d.Delivery.VaultConflict == nil)
+	need("Delivery.VaultRetry", d.Delivery.VaultRetry == nil)
 	need("Delivery.ErrVaultNotConnected", d.Delivery.ErrVaultNotConnected == nil)
 	need("Status.Passkeys", d.Status.Passkeys == nil)
 	need("Status.CrashReports", d.Status.CrashReports == nil)

@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -82,6 +83,9 @@ type conn struct {
 	// done is closed when the socket has ended: a request waiting for an
 	// answer on it stops waiting.
 	done chan struct{}
+	// silent is set when the engine dropped the socket for silence
+	// (dropSilent): its READY does not reset the backoff.
+	silent atomic.Bool
 
 	mu sync.Mutex
 	// nextRef is the last ref used; pending holds what to do with the
@@ -91,7 +95,8 @@ type conn struct {
 }
 
 // connect dials, authenticates and serves one socket until it ends. ready
-// reports whether the Vault sent READY on it.
+// reports whether the Vault sent READY on it and the engine did not drop it
+// for silence: whether the backoff may start again from the bottom.
 func (c *Client) connect(ctx context.Context) (bool, error) {
 	ws, err := c.dialAndAuth(ctx)
 	if err != nil {
@@ -108,7 +113,8 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 		close(cn.done)
 	}()
 	c.opts.Log.Info("page relay connected", "engineId", c.opts.Keys.EngineID())
-	return true, cn.serve(ctx)
+	err = cn.serve(ctx)
+	return !cn.silent.Load(), err
 }
 
 // dialAndAuth opens the socket and runs CHALLENGE, AUTH and READY within

@@ -3,6 +3,7 @@ package vault
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -27,6 +28,23 @@ var ErrNotConnected = errors.New("vault: not connected")
 
 // ErrNoAnswer is a registration the Vault did not answer within RegisterTimeout.
 var ErrNoAnswer = errors.New("vault: no answer to the link registration")
+
+// ErrSilent is ErrNoAnswer from a socket that did not answer a ping either:
+// the engine dropped it and dials again, so the next socket may take the
+// link.
+var ErrSilent = fmt.Errorf("%w, nor to a ping: the page relay socket was dropped", ErrNoAnswer)
+
+// SilentCheckTimeout is how long the engine waits for a pong after a
+// registration went unanswered, before it takes the socket for dead.
+const SilentCheckTimeout = 2 * time.Second
+
+// Retryable reports whether a registration failed because its socket is
+// gone (ErrSilent, or ErrNotConnected: none, or it ended meanwhile), so the
+// link may be registered once more on the next READY socket. A Vault that
+// is slow but answers pings gives ErrNoAnswer, which is not retried.
+func Retryable(err error) bool {
+	return errors.Is(err, ErrSilent) || errors.Is(err, ErrNotConnected)
+}
 
 // RefusedError is a registration the Vault answered with ERROR.
 type RefusedError struct{ Code string }
@@ -95,12 +113,14 @@ func (c *Client) current() *conn {
 // ErrNoAnswer after RegisterTimeout, a *RefusedError for ERROR, or ctx's
 // error. Anything but nil means the link must not be handed over.
 //
-// A socket that leaves a registration unanswered is taken for dead and
-// dropped at once (Connected turns false), so Run dials again: one that
+// A registration left unanswered is followed by a ping (SilentCheckTimeout):
+// a socket that answers it is slow, and stays (ErrNoAnswer). One that does
+// not is taken for dead and dropped at once (ErrSilent): Connected turns
+// false and Run dials again, without resetting its backoff. A socket that
 // went silent (the engine's computer paused, and the network dropped it
 // without a close) would otherwise look connected until the pings give up,
-// up to PingInterval plus PongTimeout, and every link meanwhile would be
-// the long one. WaitConnected then waits for the next READY socket.
+// up to PingInterval plus PongTimeout. The token is unregistered on the
+// next READY socket, in case the registration landed.
 func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresAt time.Time) error {
 	cn := c.current()
 	if cn == nil {
@@ -113,8 +133,9 @@ func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresA
 		func(a answer) { got <- a })
 	if err != nil {
 		if ctx.Err() == nil && rctx.Err() != nil {
-			cn.unanswered()
-			return ErrNoAnswer
+			// A write that timed out closed the socket already.
+			cn.dropSilent(token)
+			return ErrSilent
 		}
 		return err
 	}
@@ -131,15 +152,32 @@ func (c *Client) Register(ctx context.Context, token channel.LinkToken, expiresA
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		cn.unanswered()
-		return ErrNoAnswer
+		if cn.alive(ctx) {
+			return ErrNoAnswer
+		}
+		cn.dropSilent(token)
+		return ErrSilent
 	}
 }
 
-// unanswered drops a socket that left a registration unanswered: it stops
-// being READY now, its read loop ends, and Run dials again.
-func (cn *conn) unanswered() {
-	cn.c.opts.Log.Warn("page relay socket: no answer to a link registration; dialing again")
+// alive pings the socket after a registration went unanswered: true when
+// the pong comes within SilentCheckTimeout, or when ctx ends first (the
+// caller gave up, which says nothing of the socket).
+func (cn *conn) alive(ctx context.Context) bool {
+	pctx, cancel := context.WithTimeout(ctx, cn.c.opts.SilentCheckTimeout)
+	defer cancel()
+	err := cn.ws.Ping(pctx)
+	return err == nil || ctx.Err() != nil
+}
+
+// dropSilent drops a socket that answered neither a registration nor a
+// ping: it stops being READY now, its read loop ends, and Run dials again
+// without resetting its backoff. token, which the Vault may have bound, is
+// unregistered on the next READY socket.
+func (cn *conn) dropSilent(token channel.LinkToken) {
+	cn.c.opts.Log.Warn("page relay socket: no answer to a link registration nor to a ping; dialing again")
+	cn.silent.Store(true)
+	cn.c.abandon(token)
 	cn.c.dropConn(cn)
 	_ = cn.ws.CloseNow()
 }
@@ -238,7 +276,9 @@ func (cn *conn) answered(ref *int64, a answer) {
 func (cn *conn) registerAll(ctx context.Context) {
 	links := cn.c.opts.Links
 	log := cn.c.opts.Log
-	for _, l := range links.Live() {
+	live := links.Live()
+	cn.unregisterAbandoned(ctx, live)
+	for _, l := range live {
 		token, item := l.Token, l.Item.String()
 		err := cn.sendNoWait(ctx, func(ref int64) any { return registerMsg(ref, token, l.ExpiresAt) }, func(a answer) {
 			switch a.code {
@@ -256,4 +296,59 @@ func (cn *conn) registerAll(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// unregisterAbandoned sends UNREGISTER_LINK for each token a dropped socket
+// left unanswered, unless it is live again: the registration may have landed
+// before the socket went silent. Tokens not sent wait for the next READY
+// socket.
+func (cn *conn) unregisterAbandoned(ctx context.Context, live []Link) {
+	held := make(map[channel.LinkToken]bool, len(live))
+	for _, l := range live {
+		held[l.Token] = true
+	}
+	log := cn.c.opts.Log
+	tokens := cn.c.takeAbandoned()
+	for i, token := range tokens {
+		if held[token] {
+			continue
+		}
+		err := cn.sendNoWait(ctx, func(ref int64) any {
+			return unregisterLinkMsg{Type: typeUnregisterLink, Ref: ref, LinkToken: token.Wire()}
+		}, func(a answer) {
+			if a.code != "" {
+				log.Warn("vault: unregistering an unanswered link was refused", "code", a.code)
+			}
+		})
+		if err != nil {
+			for _, t := range tokens[i:] {
+				cn.c.abandon(t)
+			}
+			log.Warn("vault: unregistering the unanswered links stopped", "err", err)
+			return
+		}
+	}
+}
+
+// maxAbandoned bounds the tokens kept for unregistering: past it the oldest
+// is forgotten, and the Vault drops it at its expiry.
+const maxAbandoned = 64
+
+// abandon keeps token for unregistering on the next READY socket.
+func (c *Client) abandon(token channel.LinkToken) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.abandoned) >= maxAbandoned {
+		c.abandoned = c.abandoned[1:]
+	}
+	c.abandoned = append(c.abandoned, token)
+}
+
+// takeAbandoned returns and forgets the tokens kept by abandon.
+func (c *Client) takeAbandoned() []channel.LinkToken {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := c.abandoned
+	c.abandoned = nil
+	return out
 }

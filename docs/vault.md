@@ -14,7 +14,7 @@ Built on `master`:
 
 - The engine dials out to the page relay and keeps one connection. It signs in with a key of its own, made on its first start (below).
 - The engine registers the short links it hands out, and answers the page's sessions with the same checks as its local pages.
-- If the page relay does not register a link within 5 seconds, or is not reachable, the engine hands over the long link instead.
+- If the page relay does not register a link within 5 seconds, or is not reachable, the engine hands over the long link instead. When the connection went quiet (for example after the computer paused), the engine reconnects first and tries once more on the new connection, so this takes up to about half a minute.
 - The `vault` setting in `engine.json`. The agent's `status` tool shows the page relay state and the engine id.
 
 Not built yet:

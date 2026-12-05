@@ -134,6 +134,8 @@ type Options struct {
 	HandshakeTimeout time.Duration
 	// RegisterTimeout defaults to RegisterTimeout when zero.
 	RegisterTimeout time.Duration
+	// SilentCheckTimeout defaults to SilentCheckTimeout when zero.
+	SilentCheckTimeout time.Duration
 	// Links are the live links registered again after every READY; none
 	// when nil.
 	Links Links
@@ -169,6 +171,7 @@ func (o *Options) defaults() {
 	setDefault(&o.UnreachableAfter, UnreachableAfter)
 	setDefault(&o.HandshakeTimeout, HandshakeTimeout)
 	setDefault(&o.RegisterTimeout, RegisterTimeout)
+	setDefault(&o.SilentCheckTimeout, SilentCheckTimeout)
 	setDefault(&o.IdleTimeout, IdleTimeout)
 	setDefault(&o.SessionLifetime, SessionLifetime)
 	if o.Links == nil {
@@ -218,6 +221,9 @@ type Client struct {
 	// ready is closed while there is a READY socket, and replaced by an
 	// open one when that socket ends: WaitConnected waits on it.
 	ready chan struct{}
+	// abandoned are tokens whose registration a dropped socket left
+	// unanswered: the next READY socket unregisters them.
+	abandoned []channel.LinkToken
 }
 
 // New returns a Client for opts. It panics without Keys, and returns an
@@ -278,21 +284,30 @@ func (c *Client) setConnLocked(cn *conn) {
 	c.cur = cn
 }
 
-// WaitConnected waits until a socket is READY, and reports whether one is:
-// false when ctx ends first.
+// WaitConnected waits until a socket is READY, and reports whether one is.
+// It is false at once, or as soon as it gets there, while the client is not
+// running or UNREACHABLE (UnreachableAfter without READY), and when ctx ends.
 func (c *Client) WaitConnected(ctx context.Context) bool {
 	for {
 		c.mu.Lock()
-		cur, ready := c.cur, c.ready
+		cur, ready, since := c.cur, c.ready, c.waitingSince
 		c.mu.Unlock()
 		if cur != nil {
 			return true
 		}
-		select {
-		case <-ready:
-		case <-ctx.Done():
+		left := since.Add(c.opts.UnreachableAfter).Sub(c.opts.Now())
+		if !c.running.Load() || left <= 0 {
 			return false
 		}
+		t := time.NewTimer(left)
+		select {
+		case <-ready:
+		case <-t.C:
+		case <-ctx.Done():
+			t.Stop()
+			return false
+		}
+		t.Stop()
 	}
 }
 
@@ -315,8 +330,10 @@ func (c *Client) Run(ctx context.Context) error {
 			return nil
 		}
 		// READY resets the backoff, except when a newer socket for this
-		// engine id replaced this one: two engines sharing a key would
-		// otherwise replace each other as fast as they can dial.
+		// engine id replaced this one (two engines sharing a key would
+		// otherwise replace each other as fast as they can dial), or the
+		// engine dropped it for silence, which connect reports as not
+		// ready: a Vault that keeps failing is not redialed in a storm.
 		if ready && websocket.CloseStatus(err) != websocket.StatusCode(channel.ErrReplaced) {
 			attempt = 0
 		}

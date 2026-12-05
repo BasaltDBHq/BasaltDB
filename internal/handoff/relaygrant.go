@@ -169,8 +169,9 @@ type RelayGrants struct {
 	now      func() time.Time
 	log      *slog.Logger
 
-	// stepMu makes one renewal at a time: the loop's and a dial's.
-	stepMu sync.Mutex
+	// stepTurn makes one renewal at a time: the loop's and a dial's. A
+	// channel, so a dial waiting its turn gives up when its context ends.
+	stepTurn chan struct{}
 
 	mu sync.Mutex
 	// limitChanged is told, on its own goroutine, when a renewal changes
@@ -230,6 +231,7 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 	if g.jitter == nil {
 		g.jitter = rand.Float64
 	}
+	g.stepTurn = make(chan struct{}, 1)
 	token, err := o.File.Load()
 	switch {
 	case err != nil:
@@ -298,8 +300,8 @@ func (g *RelayGrants) Adopt(token string, a setupcode.Address) error {
 	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Matches(a.Host, a.Port) {
 		return ErrGrantNotOurs
 	}
-	g.stepMu.Lock()
-	defer g.stepMu.Unlock()
+	g.stepTurn <- struct{}{}
+	defer func() { <-g.stepTurn }()
 	if err := g.file.Save(token); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
@@ -313,8 +315,8 @@ func (g *RelayGrants) Adopt(token string, a setupcode.Address) error {
 // DropFor forgets the stored grant when it is for a's host and port: the
 // engine reaches that database directly now.
 func (g *RelayGrants) DropFor(a setupcode.Address) error {
-	g.stepMu.Lock()
-	defer g.stepMu.Unlock()
+	g.stepTurn <- struct{}{}
+	defer func() { <-g.stepTurn }()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.token == "" || !g.grant.Matches(a.Host, a.Port) {
@@ -349,9 +351,7 @@ func (g *RelayGrants) Token(ctx context.Context) string {
 // no token.
 func (g *RelayGrants) TokenAndExpiry(ctx context.Context) (string, time.Time) {
 	if g.due(g.now()) {
-		ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
 		g.Step(ctx)
-		cancel()
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -375,10 +375,20 @@ func (g *RelayGrants) Run(ctx context.Context) {
 }
 
 // Step renews the grant when it is due and returns how long to wait
-// before the next look, never more than grantRecheck.
+// before the next look, never more than grantRecheck. Waiting for another
+// renewal and its own renewal take at most grantRenewTimeout together, and
+// end with ctx.
 func (g *RelayGrants) Step(ctx context.Context) time.Duration {
-	g.stepMu.Lock()
-	defer g.stepMu.Unlock()
+	caller := ctx
+	ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
+	defer cancel()
+	select {
+	case g.stepTurn <- struct{}{}:
+	case <-ctx.Done():
+		// Another renewal still runs: it decides, and nothing changes here.
+		return g.wait(g.now())
+	}
+	defer func() { <-g.stepTurn }()
 	now := g.now()
 	if !g.due(now) {
 		return g.wait(now)
@@ -393,9 +403,7 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	if g.renewer == nil {
 		return grantRecheck
 	}
-	ctx, cancel := context.WithTimeout(ctx, grantRenewTimeout)
 	next, err := g.renewer.Renew(ctx, token)
-	cancel()
 	if err == nil {
 		err = g.renewed(next, old)
 	}
@@ -414,6 +422,10 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 		g.retryAt = now.Add(wait)
 		g.mu.Unlock()
 		g.log.Info("the connect service asks to wait before renewing the database relay grant", "retryIn", wait.String())
+	case caller.Err() != nil:
+		// The caller gave up (a dial cancelled, the engine stopping), not
+		// the connect service: no backoff, the next look asks again.
+		g.log.Debug("a renewal of the database relay grant ended with its caller", "err", err)
 	default:
 		g.mu.Lock()
 		g.failures++

@@ -21,6 +21,16 @@ This is an alpha prerelease. Expect breaking changes.
 brew install basaltdbhq/tap/basaltdb
 ```
 
+### Install script
+
+On Linux, or on a Mac without Homebrew:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BasaltDBHq/BasaltDB/master/install.sh | sh
+```
+
+It checks the download against the release's `SHA256SUMS` and installs the latest release (never a release candidate) into `/usr/local/bin`, or `~/.local/bin` when that is not writable. Pin a version with `sh -s v0.2.0-alpha`, or set `PREFIX` to choose the folder.
+
 ### Release archive
 
 Download an archive from [GitHub Releases](https://github.com/BasaltDBHq/BasaltDB/releases), together with `SHA256SUMS`. Check the archive against `SHA256SUMS`, unpack it, and put `basalt` on your `PATH`.

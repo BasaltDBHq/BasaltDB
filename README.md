@@ -19,7 +19,13 @@
 brew install basaltdbhq/tap/basaltdb
 ```
 
-On Linux you can also use the `.deb` or `.rpm` from [Releases](https://github.com/BasaltDBHq/BasaltDB/releases).
+On Linux, or anywhere without Homebrew:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/BasaltDBHq/BasaltDB/master/install.sh | sh
+```
+
+You can also use the `.deb` or `.rpm` from [Releases](https://github.com/BasaltDBHq/BasaltDB/releases).
 
 Then ask your agent to run `basalt init --demo`.
 

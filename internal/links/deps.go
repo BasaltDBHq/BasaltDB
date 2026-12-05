@@ -45,7 +45,11 @@ type Deps struct {
 	// VaultConflict reports whether err is the Vault's answer that another
 	// engine holds a link's token. ErrVaultNotConnected is what a relay
 	// answers when no Vault is connected.
-	VaultConflict        func(err error) bool
+	VaultConflict func(err error) bool
+	// VaultRetry reports whether err is a registration whose socket is
+	// gone (dropped for silence, or ended), so the link may be registered
+	// once more on the next READY socket.
+	VaultRetry           func(err error) bool
 	ErrVaultNotConnected error
 	// Poll is how often a waiting call reads whether the person signed;
 	// the agent service's default (one second) when zero.

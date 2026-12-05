@@ -48,6 +48,7 @@ func AgentHostDeps() Deps {
 	d.Revert.AfterAnswer = vault.AfterAnswer
 	d.Revert.RotateSession = vault.RotateSession
 	d.Delivery.VaultConflict = vault.IsConflict
+	d.Delivery.VaultRetry = vault.Retryable
 	d.Delivery.ErrVaultNotConnected = vault.ErrNotConnected
 	d.Status.CrashReports = agentCrashReports
 	d.Status.CrashFile = crashfile.Find

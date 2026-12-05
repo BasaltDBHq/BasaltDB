@@ -50,6 +50,11 @@ func (r *lateRelay) Register(ctx context.Context, token channel.LinkToken, expir
 	return c.Register(ctx, token, expires)
 }
 
+func (r *lateRelay) WaitConnected(ctx context.Context) bool {
+	c := r.c.Load()
+	return c != nil && c.WaitConnected(ctx)
+}
+
 // A widen inside a Vault session behaves as on loopback: a refused widen
 // gets the same answer, a proven one rotates the revert's link to the
 // page's new secret while the session stays open, the old secret is

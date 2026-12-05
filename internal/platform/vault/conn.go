@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -82,6 +83,12 @@ type conn struct {
 	// done is closed when the socket has ended: a request waiting for an
 	// answer on it stops waiting.
 	done chan struct{}
+	// silent is set when the engine dropped the socket for silence
+	// (dropSilent); heard when the socket proved alive: an OK or ERROR, or
+	// a pong. A silent socket that was never heard, and lived less than
+	// BackoffMax, does not reset the backoff.
+	silent atomic.Bool
+	heard  atomic.Bool
 
 	mu sync.Mutex
 	// nextRef is the last ref used; pending holds what to do with the
@@ -91,7 +98,11 @@ type conn struct {
 }
 
 // connect dials, authenticates and serves one socket until it ends. ready
-// reports whether the Vault sent READY on it.
+// reports whether the backoff may start again from the bottom: the Vault
+// sent READY on it, and the engine did not drop it for silence before it
+// ever answered (or within BackoffMax). A computer that pauses now and then
+// makes every socket end silent; one that worked in between must not let
+// the backoff grow from pause to pause.
 func (c *Client) connect(ctx context.Context) (bool, error) {
 	ws, err := c.dialAndAuth(ctx)
 	if err != nil {
@@ -108,7 +119,9 @@ func (c *Client) connect(ctx context.Context) (bool, error) {
 		close(cn.done)
 	}()
 	c.opts.Log.Info("page relay connected", "engineId", c.opts.Keys.EngineID())
-	return true, cn.serve(ctx)
+	start := time.Now()
+	err = cn.serve(ctx)
+	return !cn.silent.Load() || cn.heard.Load() || time.Since(start) >= c.opts.BackoffMax, err
 }
 
 // dialAndAuth opens the socket and runs CHALLENGE, AUTH and READY within
@@ -255,6 +268,9 @@ func (cn *conn) ping(ctx context.Context) {
 		pctx, cancel := context.WithTimeout(ctx, o.PongTimeout)
 		err := cn.ws.Ping(pctx)
 		cancel()
+		if err == nil {
+			cn.heard.Store(true)
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				o.Log.Warn("page relay socket: no pong; dialing again", "err", err)

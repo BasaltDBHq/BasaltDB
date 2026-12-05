@@ -84,7 +84,7 @@ func newService(t *testing.T, goos, configPath string, opts ...option) *Service 
 	st.delivery = linksvc.Deps{
 		Notifier: linksvc.NoNotifier{}, Links: links.NewSecrets(time.Now, rand.Reader), Poll: time.Second,
 		Relay:         linksvc.NoRelay{NotConnected: vault.ErrNotConnected},
-		VaultConflict: vault.IsConflict, ErrVaultNotConnected: vault.ErrNotConnected,
+		VaultConflict: vault.IsConflict, VaultRetry: vault.Retryable, ErrVaultNotConnected: vault.ErrNotConnected,
 	}
 	for _, opt := range opts {
 		opt(&st)

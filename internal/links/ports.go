@@ -55,6 +55,9 @@ type LinkRelay interface {
 	// Register routes token to this engine until expiresAt; any error
 	// means the link must not be handed over.
 	Register(ctx context.Context, token channel.LinkToken, expiresAt time.Time) error
+	// WaitConnected waits until the socket is READY, and reports whether it
+	// is: false when ctx ends first.
+	WaitConnected(ctx context.Context) bool
 }
 
 // ApprovalReads is the part of the approval group that delivery reads.

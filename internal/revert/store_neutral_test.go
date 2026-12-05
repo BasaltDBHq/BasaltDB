@@ -753,7 +753,7 @@ func newObjHarness(t *testing.T, asPostgres bool) *objHarness {
 		linksvc.Core{Name: objAgent, Log: log, Now: now, Commands: cmds, Errors: errs, PagesBase: links.DefaultLocal, PagesOrigin: links.DefaultLocal},
 		&linksvc.Deps{
 			Notifier: linksvc.NoNotifier{}, Links: links.NewSecrets(now, rand.Reader), Poll: time.Millisecond,
-			Relay: linksvc.NoRelay{NotConnected: errObjNotConnected}, VaultConflict: func(error) bool { return false },
+			Relay: linksvc.NoRelay{NotConnected: errObjNotConnected}, VaultConflict: func(error) bool { return false }, VaultRetry: func(error) bool { return false },
 			ErrVaultNotConnected: errObjNotConnected, Receipts: keys,
 		},
 		noApprovals{},

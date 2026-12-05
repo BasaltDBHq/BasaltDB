@@ -171,7 +171,7 @@ func newHarness(t *testing.T, opts ...func(*memStore)) *harness {
 		linksvc.Core{Name: memAgent, Log: logger, Now: time.Now, Commands: cmds, Errors: errs, PagesBase: links.DefaultLocal, PagesOrigin: links.DefaultLocal},
 		&linksvc.Deps{
 			Notifier: linksvc.NoNotifier{}, Links: links.NewSecrets(time.Now, rand.Reader), Poll: time.Millisecond,
-			Relay: linksvc.NoRelay{NotConnected: errMemNotConnected}, VaultConflict: func(error) bool { return false },
+			Relay: linksvc.NoRelay{NotConnected: errMemNotConnected}, VaultConflict: func(error) bool { return false }, VaultRetry: func(error) bool { return false },
 			ErrVaultNotConnected: errMemNotConnected, Receipts: keys,
 		},
 		approvalReads{store},

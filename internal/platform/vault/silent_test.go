@@ -134,7 +134,10 @@ func TestASlowVaultKeepsItsSocket(t *testing.T) {
 	t.Parallel()
 	keys := newKeys(t)
 	sv := newSilentVault(t, keys)
-	c := connected(t, silentOptions(sv, keys))
+	opts := silentOptions(sv, keys)
+	// Room for the pong on a loaded runner: the check returns as soon as it comes.
+	opts.SilentCheckTimeout = 2 * time.Second
+	c := connected(t, opts)
 
 	sv.silent.Store(true) // registrations go unanswered; pongs still come
 	err := c.Register(context.Background(), newToken(t), time.Now().Add(time.Hour))

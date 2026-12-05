@@ -268,17 +268,20 @@ func TestRelayTimeoutFallsBackToTheLongLink(t *testing.T) {
 	start := time.Now()
 	n := e.notice(t)
 
-	require.GreaterOrEqual(t, time.Since(start), e.timeout, "it waited for the answer")
+	// Each unanswered registration drops its socket; the engine registers a
+	// new link once more on the next socket, which swallows it too.
+	require.GreaterOrEqual(t, time.Since(start), 2*e.timeout, "it waited for both answers")
 	require.Empty(t, n.ShortURL)
 	require.Equal(t, n.LongURL, n.ApprovalURL)
-	require.Empty(t, e.svc.deps.Delivery.Links.Relay(), "the unregistered link is revoked, never handed over")
+	require.Empty(t, e.svc.deps.Delivery.Links.Relay(), "the unregistered links are revoked, never handed over")
+	require.Equal(t, 2, e.frames.count(`"type":"REGISTER_LINK"`), "one retry, no more")
 	secrets := e.rnd.secrets()
-	require.Len(t, secrets, 1)
-	require.False(t, e.svc.deps.Delivery.Links.Check(uuid.MustParse(caseApproval), secrets[0]))
-	_, keys := shortSecret(t, links.WithSecret(links.Portal, secrets[0]))
-	require.Eventually(t, func() bool { return e.frames.count(`"type":"UNREGISTER_LINK"`) == 1 }, relayWait, relayTick,
-		"a registration that may have landed late is taken back")
-	require.Equal(t, 2, e.frames.count(keys.Token.Wire()))
+	require.Len(t, secrets, 2, "the retry has a secret of its own")
+	for _, secret := range secrets {
+		require.False(t, e.svc.deps.Delivery.Links.Check(uuid.MustParse(caseApproval), secret))
+		_, keys := shortSecret(t, links.WithSecret(links.Portal, secret))
+		require.Equal(t, 1, e.frames.count(keys.Token.Wire()), "registered once, on its own socket")
+	}
 }
 
 func TestRelayRefusedFallsBackToTheLongLink(t *testing.T) {

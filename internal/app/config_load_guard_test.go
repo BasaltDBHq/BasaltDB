@@ -74,12 +74,12 @@ var plainConfigLoads = map[string]string{
 	// basalt mcp reads the socket directory and the agents from the config,
 	// as the agent's OS user.
 	"internal/engine/in/enginecli/mcp.go:RunMCPAt:Load": "basalt mcp, as the agent's user",
-	// The hand-off reads a connect-only agent's pending setup from the
-	// engine config, as the engine's own user, refusing a link at it.
-	"internal/handoff/out/handofffiles/setupfiles.go:PendingSetup:LoadNoFollow": "the engine's hand-off, as the engine's user",
-	// The removal watch reads the agent's pending removal; newSelfRemove
-	// never builds one for an engine that runs as root.
-	"internal/handoff/out/handofffiles/setupfiles.go:PendingRemoval:LoadNoFollow": "the engine's removal watch, never as root (newSelfRemove refuses an engine that runs as root)",
+	// The hand-off's one read of the engine config, refusing a link at it:
+	// a connect-only agent's pending setup (as the engine's own user), the
+	// pending removal (newSelfRemove never builds a watch for an engine
+	// that runs as root) and the agents' links (newLinker never builds a
+	// link loop for an engine that runs as root).
+	"internal/handoff/out/handofffiles/setupfiles.go:agentsIn:LoadNoFollow": "the engine's hand-off, removal watch and link loop, as the engine's user, never as root",
 	// A confirmed removal reads engine.json again before it acts; only the
 	// removal watch confirms one, never as root, and the deletion refuses
 	// to run as root too (removeEngineFiles).
@@ -99,7 +99,7 @@ var plainConfigLoads = map[string]string{
 	"internal/setup/out/credfiles/service_install.go:UpsertedVault:UpsertedVault": "the hardened read: root opens the existing config through OpenEngineFile",
 	"internal/setup/service_install.go:agentServiceSpec:UpsertedVault":            "through setup.ServiceHost: the credfiles adapter above",
 	"internal/handoff/out/handofffiles/pathfiles.go:ClearSetup:ClearSetup":        "the engine's hand-off, as the engine's user",
-	"internal/handoff/out/handofffiles/setupfiles.go:change:UpdateConfig":         "never as root: a root engine never collects an address (ErrEngineAsRoot), so the confirm step that writes the config is never reached",
+	"internal/handoff/out/handofffiles/setupfiles.go:updateAgent:UpdateConfig":    "never as root: a root engine never collects an address (ErrEngineAsRoot), so the confirm step that writes the config is never reached, and newLinker never builds the link loop (DropLink) for an engine that runs as root",
 	"internal/setup/local_agentjobs.go:forget:RemoveAgents":                       "a removal, after configuredAgent refused an engine that runs as root",
 	"internal/setup/local_run.go:writeConfig:UpsertAgentVault":                    "an engine with no config writes its first engine.json; WaitsForConfig never waits as root",
 	// The setup page's engine files forward each loader for the callers

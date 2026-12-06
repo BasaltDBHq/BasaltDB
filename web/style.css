@@ -98,6 +98,11 @@ a { color: var(--ui-primary); }
 .logo .col-right { fill: var(--logo-right); }
 .logo .word { fill: var(--logo-word); }
 .logo .suffix { fill: var(--logo-suffix); }
+/* A page shows one name: BasaltDB on localhost, BasaltVault on the portal.
+   Nothing marked for a name shows until the body carries it, so the
+   wrong name never flashes. */
+.for-db, .for-vault { display: none; }
+.db .for-db, .vault .for-vault { display: inline; }
 .sep, .crumb-page, .crumb { color: var(--ui-text-2); }
 .item-id { font-size: 12px; color: var(--ui-text-2); }
 .crumb { font-size: 13px; unicode-bidi: isolate; }

@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - The pages show the BasaltDB lockup in the top bar in place of the small mark and the typed name. Their dark mode uses blue-slate grays, and both lower columns of the logo are white on dark. In light mode the keyboard focus ring is a darker teal (`#067a79`), which is easier to see on white.
-- Every page ends with a line that says how the two names relate: BasaltDB is the open source engine, and BasaltVault is the hosted cloud service from the makers of BasaltDB. The connect page says the same where it asks for a BasaltVault account.
+- The pages show the BasaltVault lockup when they are served from the hosted portal and the BasaltDB lockup on the engine's own pages at localhost. Every page ends with a line that says how the two names relate: BasaltDB is the open source engine, and BasaltVault is the hosted cloud service from the makers of BasaltDB. The portal's front page is titled "BasaltVault signing portal".
 
 ### Fixed
 

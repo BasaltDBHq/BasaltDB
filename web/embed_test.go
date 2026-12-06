@@ -125,11 +125,32 @@ func TestManifestMatchesEmbed(t *testing.T) {
 	require.Equal(t, want, got, "web/portal.sha256 is out of date; run make web-sri")
 }
 
-// Every page names the product with the BasaltDB lockup in its top bar: the
-// lockup's wordmark and suffix paths, with the accessible name "BasaltDB".
-// The name is never typed beside it, and the lockup's colors come from the
-// stylesheet, so a page carries no fill of its own.
+// brandOf says which name a page's markup starts with: the engine's own home
+// page is only served on localhost and is fixed to BasaltDB; the portal's
+// front page and its "no page" page carry no script and are fixed to
+// BasaltVault; every other page starts with no name and its script picks one
+// from the address (showBrand in lib/page.js).
+func brandOf(page string) string {
+	switch page {
+	case "home/index.html":
+		return "db"
+	case "index.html", "404.html":
+		return "vault"
+	}
+	return ""
+}
+
+// Every page names the product with a lockup in its top bar: BasaltDB on the
+// engine's local pages, BasaltVault on the hosted portal. The lockup holds
+// the wordmark once and both suffixes; the stylesheet shows the suffix of the
+// name on the body, and neither until a name is set, so the wrong
+// name never flashes. The name is never typed beside the lockup, and its
+// colors come from the stylesheet.
 func TestEveryPageShowsTheLockup(t *testing.T) {
+	const (
+		dbLogo    = `<svg class="logo" width="126" height="34" viewBox="0 0 357 96" role="img" aria-label="BasaltDB">`
+		vaultLogo = `<svg class="logo" width="141" height="34" viewBox="0 0 398 96" role="img" aria-label="BasaltVault">`
+	)
 	pages := 0
 	require.NoError(t, fs.WalkDir(web.Files, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".html") {
@@ -138,10 +159,23 @@ func TestEveryPageShowsTheLockup(t *testing.T) {
 		pages++
 		b, rerr := web.Files.ReadFile(p)
 		html := string(b)
+		logo := vaultLogo
+		switch brandOf(p) {
+		case "db":
+			logo = dbLogo
+			require.Contains(t, html, `<body class="db">`, p)
+		case "vault":
+			require.Contains(t, html, `<body class="vault">`, p)
+		default:
+			for _, set := range []string{`class="db"`, `class="vault"`, ` db">`, ` vault">`} {
+				require.NotContains(t, html, set, p)
+			}
+		}
 		require.Equal(t, 1, strings.Count(html, `<svg class="logo" `), p)
-		require.Contains(t, html, `viewBox="0 0 357 96" role="img" aria-label="BasaltDB">`, p)
+		require.Contains(t, html, logo, p)
 		require.Equal(t, 1, strings.Count(html, `<path class="word" d="`), p)
-		require.Equal(t, 1, strings.Count(html, `<path class="suffix" d="`), p)
+		require.Equal(t, 1, strings.Count(html, `<path class="suffix for-db" d="`), p)
+		require.Equal(t, 1, strings.Count(html, `<path class="suffix for-vault" d="`), p)
 		require.NotContains(t, html, `class="brand"`, p)
 		require.NotContains(t, html, ` fill="`, p)
 		return rerr
@@ -150,17 +184,24 @@ func TestEveryPageShowsTheLockup(t *testing.T) {
 
 	css, err := web.Files.ReadFile("style.css")
 	require.NoError(t, err)
-	for _, rule := range []string{".logo .word { fill: var(--logo-word); }", ".logo .suffix { fill: var(--logo-suffix); }"} {
+	for _, rule := range []string{
+		".logo .word { fill: var(--logo-word); }",
+		".logo .suffix { fill: var(--logo-suffix); }",
+		".for-db, .for-vault { display: none; }",
+		".db .for-db, .vault .for-vault { display: inline; }",
+	} {
 		require.Contains(t, string(css), rule)
 	}
 }
 
 // Every page ends with one line that says how BasaltDB and BasaltVault
-// relate, so a person who meets the other name knows it is the same makers'
-// hosted service. The line is the last thing in the page's column, and no
-// page says anything about price.
+// relate, written from the name the page shows. The line is the last thing
+// in the page's column, and no page says anything about price.
 func TestEveryPageSaysHowBasaltDBAndBasaltVaultRelate(t *testing.T) {
-	const line = `<footer class="about">BasaltDB is the open source engine. BasaltVault is the hosted cloud service from the makers of BasaltDB.</footer>`
+	const line = `<footer class="about">` +
+		`<span class="for-db">BasaltDB is the open source engine. BasaltVault is the hosted cloud service from the makers of BasaltDB.</span>` +
+		`<span class="for-vault">BasaltVault is the hosted cloud service for BasaltDB, the open source engine.</span>` +
+		`</footer>`
 	pages := 0
 	require.NoError(t, fs.WalkDir(web.Files, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".html") {

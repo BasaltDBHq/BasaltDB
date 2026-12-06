@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 import { CodeError, TruncatedLinkError, parseApprovalRequest, parseRevertRequest } from "./codec.js";
-import { APPROVE_REOPEN, REVERT_REOPEN, WITHDRAWN_TEXT, linkFailure, webauthnError, whenText, withdrawnText } from "./page.js";
+import { APPROVE_REOPEN, REVERT_REOPEN, WITHDRAWN_TEXT, linkFailure, showBrand, webauthnError, whenText, withdrawnText } from "./page.js";
 import { RelayError } from "./local.js";
 
 const approvalFragment = JSON.parse(
@@ -78,4 +78,47 @@ test("a request the agent withdrew reads the engine's line, and only that refusa
   assert.equal(withdrawnText(new RelayError("x", "REVERT_INVALID", 409, { reason: "WITHDRAWN" })), WITHDRAWN_TEXT);
   assert.equal(withdrawnText(new RelayError("used", "APPROVAL_INVALID", 409, { reason: "ALREADY_USED" })), null);
   assert.equal(withdrawnText(new Error("WITHDRAWN")), null);
+});
+
+// fakeBrandDoc is the two things showBrand touches: the body's
+// classes and the lockup's attributes.
+function fakeBrandDoc(...fixed) {
+  const classes = [...fixed];
+  const attrs = { viewBox: "0 0 398 96", width: "141", "aria-label": "BasaltVault" };
+  return {
+    classes,
+    attrs,
+    body: { classList: { add: (c) => classes.push(c), contains: (c) => classes.includes(c) } },
+    querySelector: (sel) => (sel === "svg.logo" ? { setAttribute: (k, v) => { attrs[k] = v; } } : null),
+  };
+}
+
+test("TestShowBrandIsBasaltVaultOnThePortal", () => {
+  const doc = fakeBrandDoc();
+  showBrand(doc, { protocol: "https:", hostname: "portal.basaltvault.app", port: "" });
+  assert.deepEqual(doc.classes, ["vault"]);
+  assert.deepEqual(doc.attrs, { viewBox: "0 0 398 96", width: "141", "aria-label": "BasaltVault" });
+});
+
+test("TestShowBrandIsBasaltDBOnLocalhost", () => {
+  const doc = fakeBrandDoc();
+  showBrand(doc, { protocol: "http:", hostname: "localhost", port: "8787" });
+  assert.deepEqual(doc.classes, ["db"]);
+  assert.deepEqual(doc.attrs, { viewBox: "0 0 357 96", width: "126", "aria-label": "BasaltDB" });
+});
+
+test("TestShowBrandIsBasaltVaultOnAnyOtherHost", () => {
+  const doc = fakeBrandDoc();
+  showBrand(doc, { protocol: "https:", hostname: "localhost.example", port: "" });
+  assert.deepEqual(doc.classes, ["vault"]);
+});
+
+test("TestShowBrandLeavesAPageWhoseMarkupFixesTheName", () => {
+  const doc = fakeBrandDoc("db");
+  showBrand(doc, { protocol: "https:", hostname: "portal.basaltvault.app", port: "" });
+  assert.deepEqual(doc.classes, ["db"]);
+  const portal = fakeBrandDoc("vault");
+  showBrand(portal, { protocol: "http:", hostname: "localhost", port: "8787" });
+  assert.deepEqual(portal.classes, ["vault"]);
+  assert.equal(portal.attrs["aria-label"], "BasaltVault");
 });

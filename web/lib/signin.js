@@ -154,7 +154,7 @@ const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 // the database relay and the account refusals.
 export const ACCOUNT_TEXT = {
   signInTitle: "Sign in to continue",
-  signInLead: (bot) => `${bot}'s computer can only reach the web, so its connection to your database will go through BasaltVault's database relay. The relay needs a BasaltVault account. BasaltVault is the hosted cloud service from the makers of BasaltDB.`,
+  signInLead: (bot) => `${bot}'s computer can only reach the web, so its connection to your database will go through BasaltVault's database relay. The relay needs a BasaltVault account.`,
   signInButton: "Continue with Google",
   signInNote: "We keep your email, your Google account id and the address of the database you connect, in the EU. Never its password or anything in it. Approving and reverting never need an account.",
   signInUnavailable: "Signing in is not available on this page yet. Try again later.",

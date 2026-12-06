@@ -42,5 +42,8 @@ func wireHandoff(o handoffOptions) handoffOptions {
 	if o.Prober.PinRoots == nil {
 		o.Prober.PinRoots = certroots.Store{}
 	}
+	if o.Schedule == nil { // a caller that outlives reloads gives its own
+		o.Schedule = handoff.NewSchedule(handoff.ScheduleGap, o.now())
+	}
 	return o
 }

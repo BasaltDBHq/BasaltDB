@@ -254,7 +254,6 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 		env.keys = ev.Keys
 	}
 	env.handoff = wireHandoff(restart.Handoff)
-	env.schedule = handoff.NewSchedule(handoff.ScheduleGap, env.handoff.now())
 	env.linker = newLinker(env, log)
 	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), log)
 	env.reserves = &reserveSet{dir: env.stateDir}
@@ -600,9 +599,6 @@ type agentEnv struct {
 	// removal takes a removal on the connect page that an agent's collect
 	// loop confirmed, and stops the engine for it; nil turns it off.
 	removal *selfRemoval
-	// schedule is the engine key's shared schedule of its collect and link
-	// calls (CONTRACT.md, Connect, Connect limits).
-	schedule *handoff.Schedule
 	// linker makes the engine's signed links for every agent; nil on an
 	// engine that signs none (person-operated, run as root, or its key
 	// refused).

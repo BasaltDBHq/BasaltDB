@@ -31,6 +31,10 @@ type handoffOptions struct {
 	Prober     handoff.Prober
 	// Now is the clock a waiting connect-only setup uses; nil is time.Now.
 	Now func() time.Time
+	// Schedule is the engine key's shared schedule of its collect and link
+	// calls. The caller makes one per process and keeps it across reloads,
+	// so a RATE_LIMITED wait outlives a reload; nil gives each run its own.
+	Schedule *handoff.Schedule
 }
 
 func (o handoffOptions) serviceURL() string {
@@ -116,7 +120,7 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 // link calls, signed with its key, on the engine key's shared schedule.
 // env.keys is set.
 func (env agentEnv) collectClient() *handoff.Client {
-	return handoff.NewClient(connectrpc.New(env.handoff.HTTP, env.handoff.serviceURL()), env.keys, env.handoff.now()).Paced(env.schedule)
+	return handoff.NewClient(connectrpc.New(env.handoff.HTTP, env.handoff.serviceURL()), env.keys, env.handoff.now()).Paced(env.handoff.Schedule)
 }
 
 // newLinker is the engine's link loop (CONTRACT.md, Accounts on the connect

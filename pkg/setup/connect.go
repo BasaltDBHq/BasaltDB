@@ -63,6 +63,7 @@ const (
 	ConnectCollectContext = string(channel.ContextConnectCollect)
 	ConnectReachContext   = string(channel.ContextConnectReach)
 	ConnectRemovedContext = string(channel.ContextConnectRemoved)
+	ConnectLinkContext    = string(channel.ContextConnectLink)
 )
 
 // ConnectRemovedBody is what follows ConnectRemovedContext in a
@@ -108,6 +109,23 @@ func VerifyConnectCollect(engineKey, signature []byte, setupID, fingerprint, at 
 func VerifyConnectReach(engineKey, signature []byte, setupID, fingerprint, at string, a Target, result, reason string) error {
 	return channel.VerifyKeySignature(engineKey, channel.ContextConnectReach,
 		channel.ConnectReachBody(setupID, fingerprint, at, a.Host, a.Port, a.Database, a.Tenant, result, reason), signature)
+}
+
+// ConnectLinkBody is what follows ConnectLinkContext in a LinkAccess
+// signature: the collect body's lines, then a's host, port, database and
+// tenant, with nothing after the tenant. a is the address the person
+// confirmed; the engine signs a.Canonical(), and the service checks it over
+// its hold's address. An absent tenant is an empty last line.
+func ConnectLinkBody(setupID, fingerprint, at string, a Target) []byte {
+	return channel.ConnectLinkBody(setupID, fingerprint, at, a.Host, a.Port, a.Database, a.Tenant)
+}
+
+// VerifyConnectLink checks a LinkAccess signature as VerifyConnectCollect
+// checks a CollectAddress one, over ConnectLinkBody. It returns nil for a
+// valid signature.
+func VerifyConnectLink(engineKey, signature []byte, setupID, fingerprint, at string, a Target) error {
+	return channel.VerifyKeySignature(engineKey, channel.ContextConnectLink,
+		channel.ConnectLinkBody(setupID, fingerprint, at, a.Host, a.Port, a.Database, a.Tenant), signature)
 }
 
 // PasskeyRegistrationPrefix starts the code the passkey registration page

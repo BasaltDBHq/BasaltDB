@@ -2090,6 +2090,126 @@ func (*ReportReachResponse) Descriptor() ([]byte, []int) {
 	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{23}
 }
 
+type LinkAccessRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// As in CollectAddressRequest.
+	SetupId         string `protobuf:"bytes,1,opt,name=setup_id,json=setupId,proto3" json:"setup_id,omitempty"`
+	EnginePublicKey string `protobuf:"bytes,2,opt,name=engine_public_key,json=enginePublicKey,proto3" json:"engine_public_key,omitempty"`
+	// RFC 3339 UTC, whole seconds: when the engine signed.
+	Time string `protobuf:"bytes,3,opt,name=time,proto3" json:"time,omitempty"`
+	// The address the person confirmed, as the engine collected it, in its
+	// canonical form: lowercase host, port, database, tenant. The service
+	// links only when it is the hold's address.
+	Address *Target `protobuf:"bytes,4,opt,name=address,proto3" json:"address,omitempty"`
+	// ECDSA P-256 over the basalt-connect-link.1 context (CONTRACT.md,
+	// Accounts on the connect service, The engine's signed link), 64 bytes r
+	// and s, base64url.
+	Signature     string `protobuf:"bytes,5,opt,name=signature,proto3" json:"signature,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkAccessRequest) Reset() {
+	*x = LinkAccessRequest{}
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkAccessRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkAccessRequest) ProtoMessage() {}
+
+func (x *LinkAccessRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkAccessRequest.ProtoReflect.Descriptor instead.
+func (*LinkAccessRequest) Descriptor() ([]byte, []int) {
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *LinkAccessRequest) GetSetupId() string {
+	if x != nil {
+		return x.SetupId
+	}
+	return ""
+}
+
+func (x *LinkAccessRequest) GetEnginePublicKey() string {
+	if x != nil {
+		return x.EnginePublicKey
+	}
+	return ""
+}
+
+func (x *LinkAccessRequest) GetTime() string {
+	if x != nil {
+		return x.Time
+	}
+	return ""
+}
+
+func (x *LinkAccessRequest) GetAddress() *Target {
+	if x != nil {
+		return x.Address
+	}
+	return nil
+}
+
+func (x *LinkAccessRequest) GetSignature() string {
+	if x != nil {
+		return x.Signature
+	}
+	return ""
+}
+
+type LinkAccessResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *LinkAccessResponse) Reset() {
+	*x = LinkAccessResponse{}
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *LinkAccessResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*LinkAccessResponse) ProtoMessage() {}
+
+func (x *LinkAccessResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use LinkAccessResponse.ProtoReflect.Descriptor instead.
+func (*LinkAccessResponse) Descriptor() ([]byte, []int) {
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{25}
+}
+
 type HandoffStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Ticket        string                 `protobuf:"bytes,1,opt,name=ticket,proto3" json:"ticket,omitempty"`
@@ -2099,7 +2219,7 @@ type HandoffStatusRequest struct {
 
 func (x *HandoffStatusRequest) Reset() {
 	*x = HandoffStatusRequest{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[24]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2111,7 +2231,7 @@ func (x *HandoffStatusRequest) String() string {
 func (*HandoffStatusRequest) ProtoMessage() {}
 
 func (x *HandoffStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[24]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2124,7 +2244,7 @@ func (x *HandoffStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandoffStatusRequest.ProtoReflect.Descriptor instead.
 func (*HandoffStatusRequest) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{24}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *HandoffStatusRequest) GetTicket() string {
@@ -2166,7 +2286,7 @@ type HandoffStatusResponse struct {
 
 func (x *HandoffStatusResponse) Reset() {
 	*x = HandoffStatusResponse{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[25]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2178,7 +2298,7 @@ func (x *HandoffStatusResponse) String() string {
 func (*HandoffStatusResponse) ProtoMessage() {}
 
 func (x *HandoffStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[25]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2191,7 +2311,7 @@ func (x *HandoffStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HandoffStatusResponse.ProtoReflect.Descriptor instead.
 func (*HandoffStatusResponse) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{25}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *HandoffStatusResponse) GetState() string {
@@ -2260,7 +2380,7 @@ type Removed struct {
 
 func (x *Removed) Reset() {
 	*x = Removed{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[26]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2272,7 +2392,7 @@ func (x *Removed) String() string {
 func (*Removed) ProtoMessage() {}
 
 func (x *Removed) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[26]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2285,7 +2405,7 @@ func (x *Removed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Removed.ProtoReflect.Descriptor instead.
 func (*Removed) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{26}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *Removed) GetResult() string {
@@ -2325,7 +2445,7 @@ type Reach struct {
 
 func (x *Reach) Reset() {
 	*x = Reach{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[27]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2337,7 +2457,7 @@ func (x *Reach) String() string {
 func (*Reach) ProtoMessage() {}
 
 func (x *Reach) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[27]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2350,7 +2470,7 @@ func (x *Reach) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Reach.ProtoReflect.Descriptor instead.
 func (*Reach) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{27}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *Reach) GetResult() string {
@@ -2383,7 +2503,7 @@ type OfferAddressRequest struct {
 
 func (x *OfferAddressRequest) Reset() {
 	*x = OfferAddressRequest{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[28]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2395,7 +2515,7 @@ func (x *OfferAddressRequest) String() string {
 func (*OfferAddressRequest) ProtoMessage() {}
 
 func (x *OfferAddressRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[28]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2408,7 +2528,7 @@ func (x *OfferAddressRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OfferAddressRequest.ProtoReflect.Descriptor instead.
 func (*OfferAddressRequest) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{28}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *OfferAddressRequest) GetTicket() string {
@@ -2428,7 +2548,7 @@ type OfferAddressResponse struct {
 
 func (x *OfferAddressResponse) Reset() {
 	*x = OfferAddressResponse{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[29]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2440,7 +2560,7 @@ func (x *OfferAddressResponse) String() string {
 func (*OfferAddressResponse) ProtoMessage() {}
 
 func (x *OfferAddressResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[29]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2453,7 +2573,7 @@ func (x *OfferAddressResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OfferAddressResponse.ProtoReflect.Descriptor instead.
 func (*OfferAddressResponse) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{29}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *OfferAddressResponse) GetState() string {
@@ -2475,7 +2595,7 @@ type CheckRemoveRequest struct {
 
 func (x *CheckRemoveRequest) Reset() {
 	*x = CheckRemoveRequest{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[30]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2487,7 +2607,7 @@ func (x *CheckRemoveRequest) String() string {
 func (*CheckRemoveRequest) ProtoMessage() {}
 
 func (x *CheckRemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[30]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2500,7 +2620,7 @@ func (x *CheckRemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRemoveRequest.ProtoReflect.Descriptor instead.
 func (*CheckRemoveRequest) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{30}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *CheckRemoveRequest) GetDatabaseUrl() string {
@@ -2541,7 +2661,7 @@ type CheckRemoveResponse struct {
 
 func (x *CheckRemoveResponse) Reset() {
 	*x = CheckRemoveResponse{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[31]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2553,7 +2673,7 @@ func (x *CheckRemoveResponse) String() string {
 func (*CheckRemoveResponse) ProtoMessage() {}
 
 func (x *CheckRemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[31]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2566,7 +2686,7 @@ func (x *CheckRemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckRemoveResponse.ProtoReflect.Descriptor instead.
 func (*CheckRemoveResponse) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{31}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *CheckRemoveResponse) GetDatabase() string {
@@ -2636,7 +2756,7 @@ type RunRemoveRequest struct {
 
 func (x *RunRemoveRequest) Reset() {
 	*x = RunRemoveRequest{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[32]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2648,7 +2768,7 @@ func (x *RunRemoveRequest) String() string {
 func (*RunRemoveRequest) ProtoMessage() {}
 
 func (x *RunRemoveRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[32]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2661,7 +2781,7 @@ func (x *RunRemoveRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunRemoveRequest.ProtoReflect.Descriptor instead.
 func (*RunRemoveRequest) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{32}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *RunRemoveRequest) GetDatabaseUrl() string {
@@ -2712,7 +2832,7 @@ type RunRemoveResponse struct {
 
 func (x *RunRemoveResponse) Reset() {
 	*x = RunRemoveResponse{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[33]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2724,7 +2844,7 @@ func (x *RunRemoveResponse) String() string {
 func (*RunRemoveResponse) ProtoMessage() {}
 
 func (x *RunRemoveResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[33]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2737,7 +2857,7 @@ func (x *RunRemoveResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunRemoveResponse.ProtoReflect.Descriptor instead.
 func (*RunRemoveResponse) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{33}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *RunRemoveResponse) GetDatabase() string {
@@ -2810,7 +2930,7 @@ type ReportRemovedRequest struct {
 
 func (x *ReportRemovedRequest) Reset() {
 	*x = ReportRemovedRequest{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[34]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2822,7 +2942,7 @@ func (x *ReportRemovedRequest) String() string {
 func (*ReportRemovedRequest) ProtoMessage() {}
 
 func (x *ReportRemovedRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[34]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2835,7 +2955,7 @@ func (x *ReportRemovedRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRemovedRequest.ProtoReflect.Descriptor instead.
 func (*ReportRemovedRequest) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{34}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ReportRemovedRequest) GetSetupId() string {
@@ -2888,7 +3008,7 @@ type ReportRemovedResponse struct {
 
 func (x *ReportRemovedResponse) Reset() {
 	*x = ReportRemovedResponse{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[35]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2900,7 +3020,7 @@ func (x *ReportRemovedResponse) String() string {
 func (*ReportRemovedResponse) ProtoMessage() {}
 
 func (x *ReportRemovedResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[35]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2913,7 +3033,7 @@ func (x *ReportRemovedResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReportRemovedResponse.ProtoReflect.Descriptor instead.
 func (*ReportRemovedResponse) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{35}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{37}
 }
 
 // The error detail of every refusal, attached to the ConnectRPC error.
@@ -2943,7 +3063,7 @@ type Refusal struct {
 
 func (x *Refusal) Reset() {
 	*x = Refusal{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[36]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2955,7 +3075,7 @@ func (x *Refusal) String() string {
 func (*Refusal) ProtoMessage() {}
 
 func (x *Refusal) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[36]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2968,7 +3088,7 @@ func (x *Refusal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Refusal.ProtoReflect.Descriptor instead.
 func (*Refusal) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{36}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *Refusal) GetReason() string {
@@ -3024,7 +3144,7 @@ type TrustRoot struct {
 
 func (x *TrustRoot) Reset() {
 	*x = TrustRoot{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[37]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3036,7 +3156,7 @@ func (x *TrustRoot) String() string {
 func (*TrustRoot) ProtoMessage() {}
 
 func (x *TrustRoot) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[37]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3049,7 +3169,7 @@ func (x *TrustRoot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TrustRoot.ProtoReflect.Descriptor instead.
 func (*TrustRoot) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{37}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *TrustRoot) GetSubject() string {
@@ -3089,7 +3209,7 @@ type RevokePasskeyRequest struct {
 
 func (x *RevokePasskeyRequest) Reset() {
 	*x = RevokePasskeyRequest{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[38]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3101,7 +3221,7 @@ func (x *RevokePasskeyRequest) String() string {
 func (*RevokePasskeyRequest) ProtoMessage() {}
 
 func (x *RevokePasskeyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[38]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3114,7 +3234,7 @@ func (x *RevokePasskeyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokePasskeyRequest.ProtoReflect.Descriptor instead.
 func (*RevokePasskeyRequest) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{38}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *RevokePasskeyRequest) GetCode() string {
@@ -3157,7 +3277,7 @@ type RevokePasskeyResponse struct {
 
 func (x *RevokePasskeyResponse) Reset() {
 	*x = RevokePasskeyResponse{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[39]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3169,7 +3289,7 @@ func (x *RevokePasskeyResponse) String() string {
 func (*RevokePasskeyResponse) ProtoMessage() {}
 
 func (x *RevokePasskeyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[39]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3182,7 +3302,7 @@ func (x *RevokePasskeyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokePasskeyResponse.ProtoReflect.Descriptor instead.
 func (*RevokePasskeyResponse) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{39}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *RevokePasskeyResponse) GetRemaining() int32 {
@@ -3211,7 +3331,7 @@ type ExchangeSignInRequest struct {
 
 func (x *ExchangeSignInRequest) Reset() {
 	*x = ExchangeSignInRequest{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[40]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3223,7 +3343,7 @@ func (x *ExchangeSignInRequest) String() string {
 func (*ExchangeSignInRequest) ProtoMessage() {}
 
 func (x *ExchangeSignInRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[40]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3236,7 +3356,7 @@ func (x *ExchangeSignInRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExchangeSignInRequest.ProtoReflect.Descriptor instead.
 func (*ExchangeSignInRequest) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{40}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ExchangeSignInRequest) GetCode() string {
@@ -3266,7 +3386,7 @@ type ExchangeSignInResponse struct {
 
 func (x *ExchangeSignInResponse) Reset() {
 	*x = ExchangeSignInResponse{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[41]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3278,7 +3398,7 @@ func (x *ExchangeSignInResponse) String() string {
 func (*ExchangeSignInResponse) ProtoMessage() {}
 
 func (x *ExchangeSignInResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[41]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3291,7 +3411,7 @@ func (x *ExchangeSignInResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExchangeSignInResponse.ProtoReflect.Descriptor instead.
 func (*ExchangeSignInResponse) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{41}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ExchangeSignInResponse) GetIdToken() string {
@@ -3327,7 +3447,7 @@ type RenewRelayGrantRequest struct {
 
 func (x *RenewRelayGrantRequest) Reset() {
 	*x = RenewRelayGrantRequest{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[42]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3339,7 +3459,7 @@ func (x *RenewRelayGrantRequest) String() string {
 func (*RenewRelayGrantRequest) ProtoMessage() {}
 
 func (x *RenewRelayGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[42]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3352,7 +3472,7 @@ func (x *RenewRelayGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewRelayGrantRequest.ProtoReflect.Descriptor instead.
 func (*RenewRelayGrantRequest) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{42}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *RenewRelayGrantRequest) GetRelayGrant() string {
@@ -3394,7 +3514,7 @@ type RenewRelayGrantResponse struct {
 
 func (x *RenewRelayGrantResponse) Reset() {
 	*x = RenewRelayGrantResponse{}
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[43]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3406,7 +3526,7 @@ func (x *RenewRelayGrantResponse) String() string {
 func (*RenewRelayGrantResponse) ProtoMessage() {}
 
 func (x *RenewRelayGrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_connect_v1_connect_proto_msgTypes[43]
+	mi := &file_basalt_connect_v1_connect_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3419,7 +3539,7 @@ func (x *RenewRelayGrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RenewRelayGrantResponse.ProtoReflect.Descriptor instead.
 func (*RenewRelayGrantResponse) Descriptor() ([]byte, []int) {
-	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{43}
+	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *RenewRelayGrantResponse) GetRelayGrant() string {
@@ -3629,7 +3749,14 @@ const file_basalt_connect_v1_connect_proto_rawDesc = "" +
 	"\x06result\x18\x05 \x01(\tR\x06result\x12\x16\n" +
 	"\x06reason\x18\x06 \x01(\tR\x06reason\x12\x1c\n" +
 	"\tsignature\x18\a \x01(\tR\tsignature\"\x15\n" +
-	"\x13ReportReachResponse\"4\n" +
+	"\x13ReportReachResponse\"\xc7\x01\n" +
+	"\x11LinkAccessRequest\x12\x19\n" +
+	"\bsetup_id\x18\x01 \x01(\tR\asetupId\x12*\n" +
+	"\x11engine_public_key\x18\x02 \x01(\tR\x0fenginePublicKey\x12\x12\n" +
+	"\x04time\x18\x03 \x01(\tR\x04time\x129\n" +
+	"\aaddress\x18\x04 \x01(\v2\x19.basalt.connect.v1.TargetB\x04\x88\xaa\x19\x01R\aaddress\x12\x1c\n" +
+	"\tsignature\x18\x05 \x01(\tR\tsignature\"\x14\n" +
+	"\x12LinkAccessResponse\"4\n" +
 	"\x14HandoffStatusRequest\x12\x1c\n" +
 	"\x06ticket\x18\x01 \x01(\tB\x04\x88\xaa\x19\x01R\x06ticket\"\xaf\x02\n" +
 	"\x15HandoffStatusResponse\x12\x14\n" +
@@ -3722,14 +3849,17 @@ const file_basalt_connect_v1_connect_proto_rawDesc = "" +
 	"\tsignature\x18\x04 \x01(\tR\tsignatureJ\x04\b\x05\x10\x06R\x06target\"@\n" +
 	"\x17RenewRelayGrantResponse\x12%\n" +
 	"\vrelay_grant\x18\x01 \x01(\tB\x04\x88\xaa\x19\x01R\n" +
-	"relayGrant2\xfb\t\n" +
+	"relayGrant2\xd6\n" +
+	"\n" +
 	"\fSetupService\x12b\n" +
 	"\rDescribeSetup\x12'.basalt.connect.v1.DescribeSetupRequest\x1a(.basalt.connect.v1.DescribeSetupResponse\x12Y\n" +
 	"\n" +
 	"CheckSetup\x12$.basalt.connect.v1.CheckSetupRequest\x1a%.basalt.connect.v1.CheckSetupResponse\x12S\n" +
 	"\bRunSetup\x12\".basalt.connect.v1.RunSetupRequest\x1a#.basalt.connect.v1.RunSetupResponse\x12e\n" +
 	"\x0eCollectAddress\x12(.basalt.connect.v1.CollectAddressRequest\x1a).basalt.connect.v1.CollectAddressResponse\x12\\\n" +
-	"\vReportReach\x12%.basalt.connect.v1.ReportReachRequest\x1a&.basalt.connect.v1.ReportReachResponse\x12b\n" +
+	"\vReportReach\x12%.basalt.connect.v1.ReportReachRequest\x1a&.basalt.connect.v1.ReportReachResponse\x12Y\n" +
+	"\n" +
+	"LinkAccess\x12$.basalt.connect.v1.LinkAccessRequest\x1a%.basalt.connect.v1.LinkAccessResponse\x12b\n" +
 	"\rHandoffStatus\x12'.basalt.connect.v1.HandoffStatusRequest\x1a(.basalt.connect.v1.HandoffStatusResponse\x12_\n" +
 	"\fOfferAddress\x12&.basalt.connect.v1.OfferAddressRequest\x1a'.basalt.connect.v1.OfferAddressResponse\x12\\\n" +
 	"\vCheckRemove\x12%.basalt.connect.v1.CheckRemoveRequest\x1a&.basalt.connect.v1.CheckRemoveResponse\x12V\n" +
@@ -3752,7 +3882,7 @@ func file_basalt_connect_v1_connect_proto_rawDescGZIP() []byte {
 	return file_basalt_connect_v1_connect_proto_rawDescData
 }
 
-var file_basalt_connect_v1_connect_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
+var file_basalt_connect_v1_connect_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
 var file_basalt_connect_v1_connect_proto_goTypes = []any{
 	(*DescribeSetupRequest)(nil),      // 0: basalt.connect.v1.DescribeSetupRequest
 	(*DescribeSetupResponse)(nil),     // 1: basalt.connect.v1.DescribeSetupResponse
@@ -3778,27 +3908,29 @@ var file_basalt_connect_v1_connect_proto_goTypes = []any{
 	(*CollectAddressResponse)(nil),    // 21: basalt.connect.v1.CollectAddressResponse
 	(*ReportReachRequest)(nil),        // 22: basalt.connect.v1.ReportReachRequest
 	(*ReportReachResponse)(nil),       // 23: basalt.connect.v1.ReportReachResponse
-	(*HandoffStatusRequest)(nil),      // 24: basalt.connect.v1.HandoffStatusRequest
-	(*HandoffStatusResponse)(nil),     // 25: basalt.connect.v1.HandoffStatusResponse
-	(*Removed)(nil),                   // 26: basalt.connect.v1.Removed
-	(*Reach)(nil),                     // 27: basalt.connect.v1.Reach
-	(*OfferAddressRequest)(nil),       // 28: basalt.connect.v1.OfferAddressRequest
-	(*OfferAddressResponse)(nil),      // 29: basalt.connect.v1.OfferAddressResponse
-	(*CheckRemoveRequest)(nil),        // 30: basalt.connect.v1.CheckRemoveRequest
-	(*CheckRemoveResponse)(nil),       // 31: basalt.connect.v1.CheckRemoveResponse
-	(*RunRemoveRequest)(nil),          // 32: basalt.connect.v1.RunRemoveRequest
-	(*RunRemoveResponse)(nil),         // 33: basalt.connect.v1.RunRemoveResponse
-	(*ReportRemovedRequest)(nil),      // 34: basalt.connect.v1.ReportRemovedRequest
-	(*ReportRemovedResponse)(nil),     // 35: basalt.connect.v1.ReportRemovedResponse
-	(*Refusal)(nil),                   // 36: basalt.connect.v1.Refusal
-	(*TrustRoot)(nil),                 // 37: basalt.connect.v1.TrustRoot
-	(*RevokePasskeyRequest)(nil),      // 38: basalt.connect.v1.RevokePasskeyRequest
-	(*RevokePasskeyResponse)(nil),     // 39: basalt.connect.v1.RevokePasskeyResponse
-	(*ExchangeSignInRequest)(nil),     // 40: basalt.connect.v1.ExchangeSignInRequest
-	(*ExchangeSignInResponse)(nil),    // 41: basalt.connect.v1.ExchangeSignInResponse
-	(*RenewRelayGrantRequest)(nil),    // 42: basalt.connect.v1.RenewRelayGrantRequest
-	(*RenewRelayGrantResponse)(nil),   // 43: basalt.connect.v1.RenewRelayGrantResponse
-	(*descriptorpb.FieldOptions)(nil), // 44: google.protobuf.FieldOptions
+	(*LinkAccessRequest)(nil),         // 24: basalt.connect.v1.LinkAccessRequest
+	(*LinkAccessResponse)(nil),        // 25: basalt.connect.v1.LinkAccessResponse
+	(*HandoffStatusRequest)(nil),      // 26: basalt.connect.v1.HandoffStatusRequest
+	(*HandoffStatusResponse)(nil),     // 27: basalt.connect.v1.HandoffStatusResponse
+	(*Removed)(nil),                   // 28: basalt.connect.v1.Removed
+	(*Reach)(nil),                     // 29: basalt.connect.v1.Reach
+	(*OfferAddressRequest)(nil),       // 30: basalt.connect.v1.OfferAddressRequest
+	(*OfferAddressResponse)(nil),      // 31: basalt.connect.v1.OfferAddressResponse
+	(*CheckRemoveRequest)(nil),        // 32: basalt.connect.v1.CheckRemoveRequest
+	(*CheckRemoveResponse)(nil),       // 33: basalt.connect.v1.CheckRemoveResponse
+	(*RunRemoveRequest)(nil),          // 34: basalt.connect.v1.RunRemoveRequest
+	(*RunRemoveResponse)(nil),         // 35: basalt.connect.v1.RunRemoveResponse
+	(*ReportRemovedRequest)(nil),      // 36: basalt.connect.v1.ReportRemovedRequest
+	(*ReportRemovedResponse)(nil),     // 37: basalt.connect.v1.ReportRemovedResponse
+	(*Refusal)(nil),                   // 38: basalt.connect.v1.Refusal
+	(*TrustRoot)(nil),                 // 39: basalt.connect.v1.TrustRoot
+	(*RevokePasskeyRequest)(nil),      // 40: basalt.connect.v1.RevokePasskeyRequest
+	(*RevokePasskeyResponse)(nil),     // 41: basalt.connect.v1.RevokePasskeyResponse
+	(*ExchangeSignInRequest)(nil),     // 42: basalt.connect.v1.ExchangeSignInRequest
+	(*ExchangeSignInResponse)(nil),    // 43: basalt.connect.v1.ExchangeSignInResponse
+	(*RenewRelayGrantRequest)(nil),    // 44: basalt.connect.v1.RenewRelayGrantRequest
+	(*RenewRelayGrantResponse)(nil),   // 45: basalt.connect.v1.RenewRelayGrantResponse
+	(*descriptorpb.FieldOptions)(nil), // 46: google.protobuf.FieldOptions
 }
 var file_basalt_connect_v1_connect_proto_depIdxs = []int32{
 	2,  // 0: basalt.connect.v1.DescribeSetupResponse.summary:type_name -> basalt.connect.v1.SetupSummary
@@ -3819,43 +3951,46 @@ var file_basalt_connect_v1_connect_proto_depIdxs = []int32{
 	19, // 15: basalt.connect.v1.RunSetupResponse.passkeys:type_name -> basalt.connect.v1.RegisteredPasskey
 	3,  // 16: basalt.connect.v1.CollectAddressResponse.address:type_name -> basalt.connect.v1.Target
 	3,  // 17: basalt.connect.v1.ReportReachRequest.address:type_name -> basalt.connect.v1.Target
-	27, // 18: basalt.connect.v1.HandoffStatusResponse.reach:type_name -> basalt.connect.v1.Reach
-	26, // 19: basalt.connect.v1.HandoffStatusResponse.removed:type_name -> basalt.connect.v1.Removed
-	36, // 20: basalt.connect.v1.HandoffStatusResponse.collect_refusal:type_name -> basalt.connect.v1.Refusal
-	37, // 21: basalt.connect.v1.Refusal.trust_root:type_name -> basalt.connect.v1.TrustRoot
-	3,  // 22: basalt.connect.v1.Refusal.database_in_use:type_name -> basalt.connect.v1.Target
-	44, // 23: basalt.connect.v1.sensitive:extendee -> google.protobuf.FieldOptions
-	0,  // 24: basalt.connect.v1.SetupService.DescribeSetup:input_type -> basalt.connect.v1.DescribeSetupRequest
-	5,  // 25: basalt.connect.v1.SetupService.CheckSetup:input_type -> basalt.connect.v1.CheckSetupRequest
-	16, // 26: basalt.connect.v1.SetupService.RunSetup:input_type -> basalt.connect.v1.RunSetupRequest
-	20, // 27: basalt.connect.v1.SetupService.CollectAddress:input_type -> basalt.connect.v1.CollectAddressRequest
-	22, // 28: basalt.connect.v1.SetupService.ReportReach:input_type -> basalt.connect.v1.ReportReachRequest
-	24, // 29: basalt.connect.v1.SetupService.HandoffStatus:input_type -> basalt.connect.v1.HandoffStatusRequest
-	28, // 30: basalt.connect.v1.SetupService.OfferAddress:input_type -> basalt.connect.v1.OfferAddressRequest
-	30, // 31: basalt.connect.v1.SetupService.CheckRemove:input_type -> basalt.connect.v1.CheckRemoveRequest
-	32, // 32: basalt.connect.v1.SetupService.RunRemove:input_type -> basalt.connect.v1.RunRemoveRequest
-	34, // 33: basalt.connect.v1.SetupService.ReportRemoved:input_type -> basalt.connect.v1.ReportRemovedRequest
-	38, // 34: basalt.connect.v1.SetupService.RevokePasskey:input_type -> basalt.connect.v1.RevokePasskeyRequest
-	40, // 35: basalt.connect.v1.SetupService.ExchangeSignIn:input_type -> basalt.connect.v1.ExchangeSignInRequest
-	42, // 36: basalt.connect.v1.SetupService.RenewRelayGrant:input_type -> basalt.connect.v1.RenewRelayGrantRequest
-	1,  // 37: basalt.connect.v1.SetupService.DescribeSetup:output_type -> basalt.connect.v1.DescribeSetupResponse
-	6,  // 38: basalt.connect.v1.SetupService.CheckSetup:output_type -> basalt.connect.v1.CheckSetupResponse
-	18, // 39: basalt.connect.v1.SetupService.RunSetup:output_type -> basalt.connect.v1.RunSetupResponse
-	21, // 40: basalt.connect.v1.SetupService.CollectAddress:output_type -> basalt.connect.v1.CollectAddressResponse
-	23, // 41: basalt.connect.v1.SetupService.ReportReach:output_type -> basalt.connect.v1.ReportReachResponse
-	25, // 42: basalt.connect.v1.SetupService.HandoffStatus:output_type -> basalt.connect.v1.HandoffStatusResponse
-	29, // 43: basalt.connect.v1.SetupService.OfferAddress:output_type -> basalt.connect.v1.OfferAddressResponse
-	31, // 44: basalt.connect.v1.SetupService.CheckRemove:output_type -> basalt.connect.v1.CheckRemoveResponse
-	33, // 45: basalt.connect.v1.SetupService.RunRemove:output_type -> basalt.connect.v1.RunRemoveResponse
-	35, // 46: basalt.connect.v1.SetupService.ReportRemoved:output_type -> basalt.connect.v1.ReportRemovedResponse
-	39, // 47: basalt.connect.v1.SetupService.RevokePasskey:output_type -> basalt.connect.v1.RevokePasskeyResponse
-	41, // 48: basalt.connect.v1.SetupService.ExchangeSignIn:output_type -> basalt.connect.v1.ExchangeSignInResponse
-	43, // 49: basalt.connect.v1.SetupService.RenewRelayGrant:output_type -> basalt.connect.v1.RenewRelayGrantResponse
-	37, // [37:50] is the sub-list for method output_type
-	24, // [24:37] is the sub-list for method input_type
-	24, // [24:24] is the sub-list for extension type_name
-	23, // [23:24] is the sub-list for extension extendee
-	0,  // [0:23] is the sub-list for field type_name
+	3,  // 18: basalt.connect.v1.LinkAccessRequest.address:type_name -> basalt.connect.v1.Target
+	29, // 19: basalt.connect.v1.HandoffStatusResponse.reach:type_name -> basalt.connect.v1.Reach
+	28, // 20: basalt.connect.v1.HandoffStatusResponse.removed:type_name -> basalt.connect.v1.Removed
+	38, // 21: basalt.connect.v1.HandoffStatusResponse.collect_refusal:type_name -> basalt.connect.v1.Refusal
+	39, // 22: basalt.connect.v1.Refusal.trust_root:type_name -> basalt.connect.v1.TrustRoot
+	3,  // 23: basalt.connect.v1.Refusal.database_in_use:type_name -> basalt.connect.v1.Target
+	46, // 24: basalt.connect.v1.sensitive:extendee -> google.protobuf.FieldOptions
+	0,  // 25: basalt.connect.v1.SetupService.DescribeSetup:input_type -> basalt.connect.v1.DescribeSetupRequest
+	5,  // 26: basalt.connect.v1.SetupService.CheckSetup:input_type -> basalt.connect.v1.CheckSetupRequest
+	16, // 27: basalt.connect.v1.SetupService.RunSetup:input_type -> basalt.connect.v1.RunSetupRequest
+	20, // 28: basalt.connect.v1.SetupService.CollectAddress:input_type -> basalt.connect.v1.CollectAddressRequest
+	22, // 29: basalt.connect.v1.SetupService.ReportReach:input_type -> basalt.connect.v1.ReportReachRequest
+	24, // 30: basalt.connect.v1.SetupService.LinkAccess:input_type -> basalt.connect.v1.LinkAccessRequest
+	26, // 31: basalt.connect.v1.SetupService.HandoffStatus:input_type -> basalt.connect.v1.HandoffStatusRequest
+	30, // 32: basalt.connect.v1.SetupService.OfferAddress:input_type -> basalt.connect.v1.OfferAddressRequest
+	32, // 33: basalt.connect.v1.SetupService.CheckRemove:input_type -> basalt.connect.v1.CheckRemoveRequest
+	34, // 34: basalt.connect.v1.SetupService.RunRemove:input_type -> basalt.connect.v1.RunRemoveRequest
+	36, // 35: basalt.connect.v1.SetupService.ReportRemoved:input_type -> basalt.connect.v1.ReportRemovedRequest
+	40, // 36: basalt.connect.v1.SetupService.RevokePasskey:input_type -> basalt.connect.v1.RevokePasskeyRequest
+	42, // 37: basalt.connect.v1.SetupService.ExchangeSignIn:input_type -> basalt.connect.v1.ExchangeSignInRequest
+	44, // 38: basalt.connect.v1.SetupService.RenewRelayGrant:input_type -> basalt.connect.v1.RenewRelayGrantRequest
+	1,  // 39: basalt.connect.v1.SetupService.DescribeSetup:output_type -> basalt.connect.v1.DescribeSetupResponse
+	6,  // 40: basalt.connect.v1.SetupService.CheckSetup:output_type -> basalt.connect.v1.CheckSetupResponse
+	18, // 41: basalt.connect.v1.SetupService.RunSetup:output_type -> basalt.connect.v1.RunSetupResponse
+	21, // 42: basalt.connect.v1.SetupService.CollectAddress:output_type -> basalt.connect.v1.CollectAddressResponse
+	23, // 43: basalt.connect.v1.SetupService.ReportReach:output_type -> basalt.connect.v1.ReportReachResponse
+	25, // 44: basalt.connect.v1.SetupService.LinkAccess:output_type -> basalt.connect.v1.LinkAccessResponse
+	27, // 45: basalt.connect.v1.SetupService.HandoffStatus:output_type -> basalt.connect.v1.HandoffStatusResponse
+	31, // 46: basalt.connect.v1.SetupService.OfferAddress:output_type -> basalt.connect.v1.OfferAddressResponse
+	33, // 47: basalt.connect.v1.SetupService.CheckRemove:output_type -> basalt.connect.v1.CheckRemoveResponse
+	35, // 48: basalt.connect.v1.SetupService.RunRemove:output_type -> basalt.connect.v1.RunRemoveResponse
+	37, // 49: basalt.connect.v1.SetupService.ReportRemoved:output_type -> basalt.connect.v1.ReportRemovedResponse
+	41, // 50: basalt.connect.v1.SetupService.RevokePasskey:output_type -> basalt.connect.v1.RevokePasskeyResponse
+	43, // 51: basalt.connect.v1.SetupService.ExchangeSignIn:output_type -> basalt.connect.v1.ExchangeSignInResponse
+	45, // 52: basalt.connect.v1.SetupService.RenewRelayGrant:output_type -> basalt.connect.v1.RenewRelayGrantResponse
+	39, // [39:53] is the sub-list for method output_type
+	25, // [25:39] is the sub-list for method input_type
+	25, // [25:25] is the sub-list for extension type_name
+	24, // [24:25] is the sub-list for extension extendee
+	0,  // [0:24] is the sub-list for field type_name
 }
 
 func init() { file_basalt_connect_v1_connect_proto_init() }
@@ -3869,7 +4004,7 @@ func file_basalt_connect_v1_connect_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_basalt_connect_v1_connect_proto_rawDesc), len(file_basalt_connect_v1_connect_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   44,
+			NumMessages:   46,
 			NumExtensions: 1,
 			NumServices:   1,
 		},

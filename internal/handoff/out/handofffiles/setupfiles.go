@@ -51,11 +51,11 @@ func (f SetupFiles) Lock() (func(), error) { return config.LockFile(f.CredFile +
 // PendingSetup is the agent's pending setup in engine.json now; false when
 // none.
 func (f SetupFiles) PendingSetup() (config.Setup, bool, error) {
-	agents, err := agentsIn(f.ConfigPath)
+	c, err := config.LoadNoFollow(f.ConfigPath)
 	if err != nil {
 		return config.Setup{}, false, err
 	}
-	for _, a := range agents {
+	for _, a := range c.Agents {
 		if a.Name == f.Agent && a.Setup != nil {
 			return *a.Setup, true, nil
 		}
@@ -66,11 +66,11 @@ func (f SetupFiles) PendingSetup() (config.Setup, bool, error) {
 // PendingRemoval is the agent's pending removal in engine.json now; false
 // when none.
 func (f SetupFiles) PendingRemoval() (config.Removal, bool, error) {
-	agents, err := agentsIn(f.ConfigPath)
+	c, err := config.LoadNoFollow(f.ConfigPath)
 	if err != nil {
 		return config.Removal{}, false, err
 	}
-	for _, a := range agents {
+	for _, a := range c.Agents {
 		if a.Name == f.Agent && a.Removal != nil {
 			return *a.Removal, true, nil
 		}
@@ -138,37 +138,19 @@ func (f SetupFiles) MarkAddressInvalid(id string) error {
 // change edits the agent's entry while its pending setup is id in
 // engine.json; another setup there is a refusal, and nothing is written.
 func (f SetupFiles) change(id string, edit func(*config.Agent)) error {
-	return updateAgent(f.ConfigPath, f.Agent, func(a *config.Agent) error {
-		if a == nil || a.Setup == nil || a.Setup.SetupID != id {
+	return config.UpdateConfig(f.ConfigPath, config.Change{Apply: func(c *config.Config) error {
+		i := agentIndex(c, f.Agent)
+		if i < 0 || c.Agents[i].Setup == nil || c.Agents[i].Setup.SetupID != id {
 			return fmt.Errorf("engine.json no longer records setup %s for agent %s", id, f.Agent)
 		}
-		edit(a)
+		edit(&c.Agents[i])
 		return nil
-	})
-}
-
-// agentsIn reads the agents of the engine config at path, not following a
-// link. The hand-off's reads all come here; none runs as root.
-func agentsIn(path string) ([]config.Agent, error) {
-	c, err := config.LoadNoFollow(path)
-	if err != nil {
-		return nil, err
-	}
-	return c.Agents, nil
-}
-
-// updateAgent edits agent's entry in the engine config at path under the
-// config's lock (config.UpdateConfig); edit gets nil when there is none,
-// and its error leaves the file as it was. The hand-off's writes all come
-// here; none runs as root.
-func updateAgent(path, agent string, edit func(*config.Agent) error) error {
-	return config.UpdateConfig(path, config.Change{Apply: func(c *config.Config) error {
-		i := slices.IndexFunc(c.Agents, func(a config.Agent) bool { return a.Name == agent })
-		if i < 0 {
-			return edit(nil)
-		}
-		return edit(&c.Agents[i])
 	}})
+}
+
+// agentIndex is agent's place in c.Agents; -1 when it has none.
+func agentIndex(c *config.Config, agent string) int {
+	return slices.IndexFunc(c.Agents, func(a config.Agent) bool { return a.Name == agent })
 }
 
 // WritePin writes the pin of top (the chain's top; caOnly: the chain
@@ -203,15 +185,22 @@ func (f RepinSetupFiles) ReplacePin(host string, top *x509.Certificate, caOnly b
 type EngineLinks struct{ ConfigPath string }
 
 // Agents is the agents engine.json configures now.
-func (e EngineLinks) Agents() ([]config.Agent, error) { return agentsIn(e.ConfigPath) }
+func (e EngineLinks) Agents() ([]config.Agent, error) {
+	c, err := config.LoadNoFollow(e.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	return c.Agents, nil
+}
 
 // DropLink deletes agent's link when it is still the one for setup id; any
 // other link, or none, is left as it is.
 func (e EngineLinks) DropLink(agent, id string) error {
-	return updateAgent(e.ConfigPath, agent, func(a *config.Agent) error {
-		if a != nil && a.Link != nil && a.Link.SetupID == id {
-			a.Link = nil
+	return config.UpdateConfig(e.ConfigPath, config.Change{Apply: func(c *config.Config) error {
+		i := agentIndex(c, agent)
+		if i >= 0 && c.Agents[i].Link != nil && c.Agents[i].Link.SetupID == id {
+			c.Agents[i].Link = nil
 		}
 		return nil
-	})
+	}})
 }

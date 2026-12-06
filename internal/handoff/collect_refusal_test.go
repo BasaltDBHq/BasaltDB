@@ -13,7 +13,7 @@ import (
 )
 
 // A web-only setup's collect that the account refuses (CONTRACT.md,
-// Accounts on the connect service, Sign-in for a web-only setup).
+// Accounts on the connect service, The engine's signed link).
 
 // refusedPending is a web-only connect-only setup whose collects answer
 // err, with its collector and clock.

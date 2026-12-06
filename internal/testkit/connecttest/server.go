@@ -724,7 +724,7 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // ExchangeSignIn is not served: the stand-in has no account service and
 // answers unimplemented. A real connect service with no account service
 // configured refuses it ACCOUNT_SERVICE_UNAVAILABLE instead (CONTRACT.md,
-// Sign-in for a web-only setup).
+// Sign-in for a setup).
 func (s *Server) ExchangeSignIn(context.Context, *connect.Request[connectv1.ExchangeSignInRequest]) (*connect.Response[connectv1.ExchangeSignInResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("the stand-in connect service has no sign-in"))
 }

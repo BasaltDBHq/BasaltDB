@@ -1233,8 +1233,13 @@ export function start(env) {
 
   // checkRefused routes a refusal of CheckSetup or RunSetup: the sign-in,
   // the account, or the paste step with its message.
+  // signInNotHere: the service needs a sign-in this page cannot offer
+  // (no Google client id), so the setup cannot finish here.
+  const signInNotHere = (err) => !flow.wantsSignIn && err instanceof Refusal && (err.reason === "SIGN_IN_REQUIRED" || err.reason === "SIGN_IN_EXPIRED");
+
   const checkRefused = (err, pasteText) => {
     if (flow.step === "signin") showSignIn(refusalText(err));
+    else if (signInNotHere(err)) showPaste(ACCOUNT_TEXT.signInNotHere);
     else if (err instanceof Refusal && (err.reason === "DATABASE_LIMIT" || err.reason === "ACCESS_OTHER_ACCOUNT")) showAccountRefused(err);
     else showPaste(pasteText);
   };
@@ -1884,7 +1889,7 @@ export function start(env) {
       }
       return;
     }
-    if (flow.step === "signin" || (err instanceof Refusal && (err.reason === "DATABASE_LIMIT" || err.reason === "ACCESS_OTHER_ACCOUNT"))) {
+    if (flow.step === "signin" || signInNotHere(err) || (err instanceof Refusal && (err.reason === "DATABASE_LIMIT" || err.reason === "ACCESS_OTHER_ACCOUNT"))) {
       checkRefused(err, "");
       return;
     }

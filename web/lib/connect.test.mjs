@@ -2351,6 +2351,33 @@ async function toTargetApprove(nodes) {
   assert.equal(shown(nodes), "s-approve");
 }
 
+test("TestWithoutAClientIdARequiredSignInSaysTheSetupCannotFinishHere", async () => {
+  const words = "Signing in is not available on this page right now, so this setup cannot finish here. Try again later.";
+  for (const at of ["CheckSetup", "RunSetup"]) {
+    for (const reason of ["SIGN_IN_REQUIRED", "SIGN_IN_EXPIRED"]) {
+      const guard = guardStorage();
+      const nodes = fakeDocument();
+      const svc = codeService(KINDS_OF_CODE.target(), { CheckSetup: () => ({ body: codeCheck({ account: undefined }) }), [at]: () => accountRefusal(401, "unauthenticated", reason) });
+      const { flow } = await toPaste(nodes, webEnv(svc.fetchFn, { googleClientId: "" }));
+      if (at === "CheckSetup") await paste(nodes);
+      else {
+        await toTargetApprove(nodes);
+        await nodes.approve.click();
+      }
+      assert.equal(shown(nodes), "s-paste", `${at} ${reason}`);
+      assert.equal(nodes["paste-error"].textContent, words, `${at} ${reason}`);
+      assert.ok(!everything(nodes).includes("Sign in to continue"), `${at} ${reason}: no sign-in it cannot offer`);
+      assert.ok(!everything(nodes).includes(SERVICE_WORDS));
+      assert.equal(nodes.back.hidden, false, "Back is offered");
+      assert.equal(flow.holdsConnectionString, false);
+      assert.ok(!svc.methods().includes("ExchangeSignIn"));
+      assert.deepEqual(guard.log, []);
+      await nodes.back.click();
+      assert.equal(shown(nodes), "s-passkey");
+    }
+  }
+});
+
 test("TestEveryCodeSignsInBeforeTheConnectionString", async () => {
   const leads = {
     relay: "familite-bot's computer can only reach the web, so its connection to your database will go through BasaltVault's database relay. The relay needs a BasaltVault account.",

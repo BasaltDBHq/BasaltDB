@@ -185,6 +185,8 @@ export const ACCOUNT_TEXT = {
   // signInOff: a page built without a Google client id runs any code but a
   // web-only one without a sign-in.
   signInOff: "Signing in is not available on this page yet, so this setup runs without a BasaltVault account.",
+  // signInNotHere: such a page, when the service needs a sign-in anyway.
+  signInNotHere: "Signing in is not available on this page right now, so this setup cannot finish here. Try again later.",
   signingIn: "Signing in…",
   storageBlocked: "This browser blocked what the sign-in needs to come back to this tab. Allow this site's data, or use another browser.",
   cancelled: "The sign-in did not finish. Continue with Google to try again.",

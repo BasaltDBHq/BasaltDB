@@ -12,6 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- The connect page asks every setup code for a Google sign-in right after the code is read, before the connection string, not only a web-only code. The approval says which BasaltVault account the bot's database access will belong to, and after the approval a code with a target waits for the bot to link that access to the account. A page built without a Google client id still runs every code but a web-only one without a sign-in, and says so.
 - The pages show the BasaltDB lockup in the top bar in place of the small mark and the typed name. Their dark mode uses blue-slate grays, and both lower columns of the logo are white on dark. In light mode the keyboard focus ring is a darker teal (`#067a79`), which is easier to see on white.
 - The pages show the BasaltVault lockup when they are served from the hosted portal and the BasaltDB lockup on the engine's own pages at localhost. Every page ends with a line that says how the two names relate: BasaltDB is the open source engine, and BasaltVault is the hosted cloud service from the makers of BasaltDB. The portal's front page is titled "BasaltVault signing portal".
 

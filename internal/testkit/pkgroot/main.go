@@ -42,6 +42,8 @@ func useSetup() {
 	_, _ = setup.RunRemoveCode(ctx, nil, setup.Request{})
 	_ = setup.ConnectRemovedBody("", "", "", "", "")
 	_ = setup.VerifyConnectRemoved(nil, nil, "", "", "", "", "")
+	_ = setup.ConnectLinkBody("", "", "", setup.Target{})
+	_ = setup.VerifyConnectLink(nil, nil, "", "", "", setup.Target{})
 	_ = setup.ConnectRenewBody("", "")
 	_ = setup.VerifyConnectRenew(nil, nil, "", "")
 	d, _ := setup.Describe(setup.Request{})

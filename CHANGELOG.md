@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- The connect service's protocol has a `LinkAccess` call, which an engine signs with the new `basalt-connect-link.1` context after the person confirmed a connect-only setup's database; the signature covers that address, so it links nothing for any other database. The engine does not call it yet. `pkg/setup` exports `ConnectLinkContext`, `ConnectLinkBody` and `VerifyConnectLink` for the connect service.
+
 ### Changed
 
 - The pages show the BasaltDB lockup in the top bar in place of the small mark and the typed name. Their dark mode uses blue-slate grays, and both lower columns of the logo are white on dark. In light mode the keyboard focus ring is a darker teal (`#067a79`), which is easier to see on white.

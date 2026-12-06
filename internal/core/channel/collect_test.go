@@ -82,6 +82,35 @@ func TestConnectRemovedBody(t *testing.T) {
 	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectRemoved, body, collect), "a collect signature")
 }
 
+// The link body is the contract's example (CONTRACT.md, Accounts on the
+// connect service, The engine's signed link): the collect body's lines, then
+// the confirmed address, nine lines in all, an absent tenant an empty last
+// line. A signature over it verifies only for that setup, that address and
+// its own context.
+func TestConnectLinkBody(t *testing.T) {
+	t.Parallel()
+	const id, fp, at = "01a1f78c-52b8-7c3a-9f00-0000000000e1", "734b aaea 804e 1065 4148", "2026-11-20T06:12:00Z"
+	const host, tenant = "aws-0-eu-central-1.pooler.supabase.com", "abcdefghijklmnopqrst"
+	want := strings.Join([]string{"basalt-connect-link.1", "connect.basaltvault.app", id, fp, at, host, "5432", "postgres", tenant}, "\n")
+	body := ConnectLinkBody(id, fp, at, host, 5432, "postgres", tenant)
+	require.Equal(t, want, string(ContextConnectLink)+string(body))
+	noTenant := ConnectLinkBody(id, fp, at, "db.example.com", 6543, "app", "")
+	require.True(t, strings.HasSuffix(string(noTenant), "\n"+at+"\ndb.example.com\n6543\napp\n"), string(noTenant))
+
+	keys, err := GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	sig, err := keys.Sign(ContextConnectLink, body)
+	require.NoError(t, err)
+	require.NoError(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectLink, body, sig))
+	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectCollect, body, sig), "another context")
+	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectLink, noTenant, sig), "another address")
+	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectLink,
+		ConnectLinkBody("01a1f78c-52b8-7c3a-9f00-0000000000e2", fp, at, host, 5432, "postgres", tenant), sig), "another setupId")
+	collect, err := keys.Sign(ContextConnectCollect, ConnectCollectBody(id, fp, at))
+	require.NoError(t, err)
+	require.Error(t, VerifyKeySignature(keys.PublicKeySPKI(), ContextConnectLink, body, collect), "a collect signature")
+}
+
 // The renewal body is the contract's example (CONTRACT.md, Renewing a relay
 // grant): the context line, the audience, the grant's jti and the time, with
 // nothing after the time; it verifies only under its own context.

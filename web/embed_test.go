@@ -124,3 +124,33 @@ func TestManifestMatchesEmbed(t *testing.T) {
 	require.True(t, sort.StringsAreSorted(order), "manifest is sorted by path")
 	require.Equal(t, want, got, "web/portal.sha256 is out of date; run make web-sri")
 }
+
+// Every page names the product with the BasaltDB lockup in its top bar: the
+// lockup's wordmark and suffix paths, with the accessible name "BasaltDB".
+// The name is never typed beside it, and the lockup's colors come from the
+// stylesheet, so a page carries no fill of its own.
+func TestEveryPageShowsTheLockup(t *testing.T) {
+	pages := 0
+	require.NoError(t, fs.WalkDir(web.Files, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".html") {
+			return err
+		}
+		pages++
+		b, rerr := web.Files.ReadFile(p)
+		html := string(b)
+		require.Equal(t, 1, strings.Count(html, `<svg class="logo" `), p)
+		require.Contains(t, html, `viewBox="0 0 357 96" role="img" aria-label="BasaltDB">`, p)
+		require.Equal(t, 1, strings.Count(html, `<path class="word" d="`), p)
+		require.Equal(t, 1, strings.Count(html, `<path class="suffix" d="`), p)
+		require.NotContains(t, html, `class="brand"`, p)
+		require.NotContains(t, html, ` fill="`, p)
+		return rerr
+	}))
+	require.Positive(t, pages)
+
+	css, err := web.Files.ReadFile("style.css")
+	require.NoError(t, err)
+	for _, rule := range []string{".logo .word { fill: var(--logo-word); }", ".logo .suffix { fill: var(--logo-suffix); }"} {
+		require.Contains(t, string(css), rule)
+	}
+}

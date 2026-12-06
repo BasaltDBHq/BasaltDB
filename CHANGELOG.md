@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- The pages show the BasaltDB lockup in the top bar in place of the small mark and the typed name. Their dark mode uses blue-slate grays, and both lower columns of the logo are white on dark. In light mode the keyboard focus ring is a darker teal (`#067a79`), which is easier to see on white.
+
 ### Fixed
 
 - `basalt mcp` no longer crashes when a client sends `request_plugin` with a source and no `_meta`.

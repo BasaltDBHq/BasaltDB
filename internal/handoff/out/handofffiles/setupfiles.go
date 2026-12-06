@@ -110,7 +110,18 @@ func (f SetupFiles) RemoveSecret() error {
 
 // ConfirmSetup marks the agent's pending setup id confirmed in engine.json.
 func (f SetupFiles) ConfirmSetup(id string) error {
-	return f.change(id, func(s *config.Setup) { s.AwaitingAddress = false })
+	return f.ConfirmSetupLinking(id, nil)
+}
+
+// ConfirmSetupLinking is ConfirmSetup that, in the same write, records link
+// as the agent's link when it is not nil, replacing any link there.
+func (f SetupFiles) ConfirmSetupLinking(id string, link *config.Link) error {
+	return f.changeAgent(id, func(a *config.Agent) {
+		a.Setup.AwaitingAddress = false
+		if link != nil {
+			a.Link = link
+		}
+	})
 }
 
 // RefuseSetup marks the agent's pending setup id refused in engine.json.
@@ -127,12 +138,17 @@ func (f SetupFiles) MarkAddressInvalid(id string) error {
 // change edits the agent's pending setup id in engine.json; another setup
 // there is a refusal, and nothing is written.
 func (f SetupFiles) change(id string, edit func(*config.Setup)) error {
+	return f.changeAgent(id, func(a *config.Agent) { edit(a.Setup) })
+}
+
+// changeAgent is change with the agent's whole entry.
+func (f SetupFiles) changeAgent(id string, edit func(*config.Agent)) error {
 	return config.UpdateConfig(f.ConfigPath, config.Change{Apply: func(c *config.Config) error {
 		i := slices.IndexFunc(c.Agents, func(a config.Agent) bool { return a.Name == f.Agent })
 		if i < 0 || c.Agents[i].Setup == nil || c.Agents[i].Setup.SetupID != id {
 			return fmt.Errorf("engine.json no longer records setup %s for agent %s", id, f.Agent)
 		}
-		edit(c.Agents[i].Setup)
+		edit(&c.Agents[i])
 		return nil
 	}})
 }
@@ -162,4 +178,29 @@ type RepinSetupFiles struct {
 func (f RepinSetupFiles) ReplacePin(host string, top *x509.Certificate, caOnly bool) error {
 	_, err := f.Pins.Repin(f.ConfigPath, host, top, caOnly)
 	return err
+}
+
+// EngineLinks are the links and pending setups of every agent in
+// engine.json, as the engine's link loop reaches them (handoff.LinkFiles).
+type EngineLinks struct{ ConfigPath string }
+
+// Agents is the agents engine.json configures now.
+func (e EngineLinks) Agents() ([]config.Agent, error) {
+	c, err := config.LoadNoFollow(e.ConfigPath)
+	if err != nil {
+		return nil, err
+	}
+	return c.Agents, nil
+}
+
+// DropLink deletes agent's link when it is still the one for setup id; any
+// other link, or none, is left as it is.
+func (e EngineLinks) DropLink(agent, id string) error {
+	return config.UpdateConfig(e.ConfigPath, config.Change{Apply: func(c *config.Config) error {
+		i := slices.IndexFunc(c.Agents, func(a config.Agent) bool { return a.Name == agent })
+		if i >= 0 && c.Agents[i].Link != nil && c.Agents[i].Link.SetupID == id {
+			c.Agents[i].Link = nil
+		}
+		return nil
+	}})
 }

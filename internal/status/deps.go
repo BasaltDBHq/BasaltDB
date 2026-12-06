@@ -61,6 +61,10 @@ type Deps struct {
 	// Relay reports the database relay for status; nil when the agent's
 	// database is reached directly.
 	Relay RelayReporter
+	// Link is the engine's signed link for the agent's setups (CONTRACT.md,
+	// Accounts on the connect service, The engine's signed link); nil on an
+	// engine that signs none.
+	Link LinkReporter
 	// Update gives the newer release the engine knows of, from its daily
 	// check (CONTRACT.md, Update notice); optional, nil or a nil result
 	// when none.

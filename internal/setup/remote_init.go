@@ -680,7 +680,8 @@ func (r *remoteInit) writeConfig(s *config.Setup) error {
 	a := config.Agent{Name: r.f.Agent, OSUser: r.osUser, Store: config.PostgresStore(r.credFile), Setup: s}
 	if r.entry != nil {
 		// A pending removal link stays: a setup run meanwhile does not
-		// cancel it.
+		// cancel it. A link does not: the new code replaces it (CONTRACT.md,
+		// The engine's signed link).
 		a.Removal = r.entry.Removal
 	}
 	var v config.VaultWritten

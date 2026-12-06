@@ -104,6 +104,9 @@ type SetupService interface {
 	CollectAddress(ctx context.Context, req connecthandoff.CollectRequest) (connecthandoff.Collected, error)
 	ReportReach(ctx context.Context, req connecthandoff.ReachReport) error
 	ReportRemoved(ctx context.Context, req connecthandoff.RemovedReport) error
+	// LinkAccess sends the engine's signed link; it answers nothing but its
+	// refusals.
+	LinkAccess(ctx context.Context, req connecthandoff.LinkRequest) error
 	// RenewRelayGrant answers the new grant.
 	RenewRelayGrant(ctx context.Context, req connecthandoff.RenewRequest) (string, error)
 }
@@ -142,8 +145,10 @@ type Files interface {
 	// for host to trust.d, unless that pin is there already; it refuses
 	// when another trust profile covers host by then.
 	WritePin(host string, top *x509.Certificate, caOnly bool) error
-	// ConfirmSetup clears awaitingAddress from pending setup id.
-	ConfirmSetup(id string) error
+	// ConfirmSetupLinking clears awaitingAddress from pending setup id and,
+	// in the same write, records link as the agent's link when it is not
+	// nil.
+	ConfirmSetupLinking(id string, link *config.Link) error
 	// RefuseSetup replaces awaitingAddress with refused in pending setup id.
 	RefuseSetup(id string) error
 	// MarkAddressInvalid sets addressInvalid in pending setup id: the next

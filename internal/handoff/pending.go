@@ -127,6 +127,10 @@ type Options struct {
 	// Providers answer for a collected address's tenant: the login user and
 	// the name the person confirms (setupcode.Providers); nil knows none.
 	Providers setupcode.Providers
+	// Link: the engine signs its links (an agent-operated engine with its
+	// key, not run as root), so the person's Yes keeps the setup as the
+	// agent's link for LinkAccess. False keeps none.
+	Link bool
 }
 
 // Pending is one agent's connect-only setup on the engine: the collect,
@@ -256,7 +260,7 @@ func (p *Pending) State() State {
 // wait for it and returns the state as it is.
 func (p *Pending) StatusCollect(ctx context.Context) State {
 	if p.stepMu.TryLock() {
-		p.step(ctx)
+		p.step(AtOnce(ctx))
 		p.stepMu.Unlock()
 	}
 	return p.State()
@@ -699,7 +703,14 @@ func (p *Pending) confirm(id string, db setupcode.Address) (Answer, error) {
 		go p.done()
 		return Answer{}, err
 	}
-	if err := p.o.Files.ConfirmSetup(id); err != nil {
+	// The same write keeps the link (CONTRACT.md, The engine's signed
+	// link), with the address the person confirmed, so a restart still
+	// sends LinkAccess for it.
+	var link *config.Link
+	if p.o.Link {
+		link = confirmedLink(p.st.Setup, db)
+	}
+	if err := p.o.Files.ConfirmSetupLinking(id, link); err != nil {
 		go p.done()
 		return Answer{}, err
 	}

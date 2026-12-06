@@ -62,6 +62,18 @@ type RenewRequest struct {
 	Signature       string
 }
 
+// LinkRequest is a signed LinkAccess call (CONTRACT.md, Accounts on the
+// connect service, The engine's signed link): Address is the address the
+// person confirmed, in the canonical form that was signed. EnginePublicKey,
+// Time and Signature are as in CollectRequest.
+type LinkRequest struct {
+	SetupID         string
+	EnginePublicKey string
+	Time            string
+	Address         setupcode.Address
+	Signature       string
+}
+
 // The phases of a hold (CONTRACT.md, Connect, The reach check).
 const (
 	// HoldRemoved is RunRemove's hold for a removal link's code: BasaltDB
@@ -115,6 +127,12 @@ var (
 // (ACCOUNT_SERVICE_UNAVAILABLE, or a service that cannot be reached): never
 // a refusal of the account. The engine keeps its grant, or keeps polling.
 var ErrUnavailable = errors.New("the connect service or its account service did not answer; the engine tries again")
+
+// ErrUnimplemented is the ConnectRPC code unimplemented: a connect service
+// that does not serve the call (an older deploy). The engine ends that
+// link (CONTRACT.md, Accounts on the connect service, The engine's signed
+// link).
+var ErrUnimplemented = errors.New("the connect service does not serve this call")
 
 // The account refusals of a web-only setup's collect and of a relay grant's
 // renewal (CONTRACT.md, Connect refusals, and Accounts on the connect

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"time"
@@ -80,8 +81,16 @@ type hold struct {
 	// against, "" for none; CollectAddress returns it.
 	TrustRoot   string     `json:"trustRoot,omitempty"`
 	CollectedAt *time.Time `json:"collectedAt,omitempty"`
-	Reach       *Reach     `json:"-"`
-	Removed     *Reach     `json:"-"`
+	// LinkOnly is the hold of a connect-only code without network
+	// WEB_ONLY: only its LinkAccess, after the person's Yes, links its
+	// access (CONTRACT.md, The engine's signed link).
+	LinkOnly bool `json:"linkOnly,omitempty"`
+	// Linked is set once the engine's signed call that links the access
+	// verified: its LinkAccess for a LinkOnly hold, else its collect of a
+	// SET_UP hold.
+	Linked  bool   `json:"linked,omitempty"`
+	Reach   *Reach `json:"-"`
+	Removed *Reach `json:"-"`
 }
 
 // Reach is the newest report the engine made for a hold's address.
@@ -161,7 +170,10 @@ func (s *Server) Reached(setupID string) (Reach, bool) {
 // again), as a SET_UP hold for 30 minutes from now, replacing any hold, and
 // returns its ticket.
 func (s *Server) holdFor(d setup.Description, at setup.Target, trustRoot string) (string, error) {
-	h := hold{Address: at, EngineKey: d.EngineKey, SetupID: d.SetupID, Fingerprint: d.Fingerprint, Expires: s.Now().Add(HoldLife).UTC().Truncate(time.Second), Phase: PhaseSetUp, TrustRoot: trustRoot}
+	h := hold{
+		Address: at, EngineKey: d.EngineKey, SetupID: d.SetupID, Fingerprint: d.Fingerprint, Expires: s.Now().Add(HoldLife).UTC().Truncate(time.Second), Phase: PhaseSetUp, TrustRoot: trustRoot,
+		LinkOnly: d.Target == nil && d.Network != webOnly,
+	}
 	s.put(h)
 	return s.ticket(h)
 }
@@ -273,9 +285,14 @@ func (s *Server) CollectAddress(_ context.Context, r *connect.Request[connectv1.
 		s.collectsRefused.Add(1)
 		return nil, handoffUnknown()
 	}
-	if h.CollectedAt == nil {
+	if h.CollectedAt == nil || (h.Phase == PhaseSetUp && !h.LinkOnly && !h.Linked) {
 		now := s.Now().UTC().Truncate(time.Second)
-		h.CollectedAt = &now
+		if h.CollectedAt == nil {
+			h.CollectedAt = &now
+		}
+		// A connect-only direct access's collect links nothing; any other
+		// SET_UP hold's signed collect is the call that links.
+		h.Linked = h.Linked || (h.Phase == PhaseSetUp && !h.LinkOnly)
 		s.put(h)
 	}
 	return connect.NewResponse(&connectv1.CollectAddressResponse{Address: target(h.Address), Phase: h.Phase, TrustRoot: h.TrustRoot}), nil
@@ -418,4 +435,103 @@ func (s *Server) OfferAddress(_ context.Context, r *connect.Request[connectv1.Of
 		state = stateCollected
 	}
 	return connect.NewResponse(&connectv1.OfferAddressResponse{State: state}), nil
+}
+
+// webOnly is a code's network on a web-only network.
+const webOnly = "WEB_ONLY"
+
+// LinkAccess is the engine's signed link after the person's Yes, checked
+// in CollectAddress's order (CONTRACT.md, Accounts on the connect service,
+// The engine's signed link): the time, the hold (the SET_UP hold of a
+// connect-only code without WEB_ONLY), its key, the address against the
+// hold's in the canonical form, the signature over the hold's own address,
+// then the stand-in's refusal for tests (RefuseLinks). Accepted, the hold
+// records that the link verified; it answers nothing else. The stand-in
+// has no account service, so it activates nothing.
+func (s *Server) LinkAccess(_ context.Context, r *connect.Request[connectv1.LinkAccessRequest]) (*connect.Response[connectv1.LinkAccessResponse], error) {
+	m := r.Msg
+	s.linkCalls.Add(1)
+	at, err := time.Parse(time.RFC3339, m.GetTime())
+	if err != nil || at.Sub(s.Now()).Abs() > clockSkew {
+		return nil, refusal(connect.CodeInvalidArgument, "CLOCK_SKEW", "The engine's clock is more than 5 minutes off.")
+	}
+	a := m.GetAddress()
+	h, ok := s.live(m.GetSetupId())
+	if !ok || h.Phase != PhaseSetUp || !h.LinkOnly || h.EngineKey != m.GetEnginePublicKey() || a == nil ||
+		canonical(h.Address) != canonical(setup.Target{Host: a.GetHost(), Port: int(a.GetPort()), Database: a.GetDatabase(), Tenant: a.GetTenant()}) {
+		return nil, handoffUnknown()
+	}
+	held := canonical(h.Address)
+	if !verifySigned(h, channel.ContextConnectLink, channel.ConnectLinkBody(h.SetupID, h.Fingerprint, m.GetTime(), held.Host, held.Port, held.Database, held.Tenant), m.GetSignature()) {
+		return nil, handoffUnknown()
+	}
+	if err := s.linkRefusal(); err != nil {
+		return nil, err
+	}
+	s.holds.mu.Lock()
+	defer s.holds.mu.Unlock()
+	if cur, ok := s.holds.m[h.SetupID]; ok && cur.Expires.Equal(h.Expires) {
+		cur.Linked = true
+		s.holds.m[h.SetupID] = cur
+	}
+	return connect.NewResponse(&connectv1.LinkAccessResponse{}), nil
+}
+
+// The stand-in's answers to a LinkAccess whose signature verified, for
+// tests (RefuseLinks).
+const (
+	// LinkRateLimited answers RATE_LIMITED with retryAfterSeconds 1.
+	LinkRateLimited = "RATE_LIMITED"
+	// LinkUnavailable answers the code unavailable, as a service whose
+	// account service does not answer.
+	LinkUnavailable = "UNAVAILABLE"
+	// LinkUnimplemented answers unimplemented, as a service from before
+	// LinkAccess.
+	LinkUnimplemented = "UNIMPLEMENTED"
+)
+
+// RefuseLinks has every LinkAccess whose signature verified answer how
+// (LinkRateLimited, LinkUnavailable or LinkUnimplemented); "" accepts them
+// again.
+func (s *Server) RefuseLinks(how string) {
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
+	s.linkHow = how
+}
+
+func (s *Server) linkRefusal() error {
+	s.linkMu.Lock()
+	how := s.linkHow
+	s.linkMu.Unlock()
+	switch how {
+	case LinkRateLimited:
+		err := connect.NewError(connect.CodeResourceExhausted, errors.New("too many requests"))
+		if d, derr := connect.NewErrorDetail(&connectv1.Refusal{Reason: LinkRateLimited, Message: "Too many requests. Wait, then try again.", RetryAfterSeconds: 1}); derr == nil {
+			err.AddDetail(d)
+		}
+		return err
+	case LinkUnavailable:
+		return connect.NewError(connect.CodeUnavailable, errors.New("the account service did not answer"))
+	case LinkUnimplemented:
+		return connect.NewError(connect.CodeUnimplemented, errors.New("this connect service links no access"))
+	}
+	return nil
+}
+
+// Linked reports whether the engine's signed call that links the access
+// of setupID's hold verified.
+func (s *Server) Linked(setupID string) bool {
+	h, ok := s.live(setupID)
+	return ok && h.Linked
+}
+
+// LinkCalls is how many LinkAccess calls the service got.
+func (s *Server) LinkCalls() int64 { return s.linkCalls.Load() }
+
+// ForgeSetUp puts a SET_UP hold of address for setupID with engineKey and
+// fingerprint, as RunSetup makes it: linkOnly for a connect-only code
+// without WEB_ONLY, whose LinkAccess links it. For tests without a
+// database.
+func (s *Server) ForgeSetUp(setupID, engineKey, fingerprint string, address setup.Target, linkOnly bool) {
+	s.put(hold{Address: address, EngineKey: engineKey, SetupID: setupID, Fingerprint: fingerprint, Expires: s.Now().Add(HoldLife).UTC().Truncate(time.Second), Phase: PhaseSetUp, LinkOnly: linkOnly})
 }

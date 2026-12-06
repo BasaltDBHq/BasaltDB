@@ -2961,18 +2961,27 @@ test("TestALinkRefusedForTwoMinutesStopsAskingAndKeepsItsWords", async () => {
 });
 
 test("TestALinkWaitThatEndsAfterARefusalKeepsTheRefusal", async () => {
-  const guard = guardStorage();
-  let polls = 0;
-  const svc = codeService(KINDS_OF_CODE.target(), {
-    RunSetup: () => ({ body: { ticket: SETUP_TICKET } }),
-    HandoffStatus: () => (polls++ === 0 ? { body: { state: "COLLECTED", phase: "SET_UP", ticket: "t1", collectRefusal: { reason: "REVOKED", message: SERVICE_WORDS } } } : accountRefusal(404, "not_found", "HANDOFF_UNKNOWN")),
-  });
-  const { nodes } = await signedIn(svc, guard);
-  await toTargetApprove(nodes);
-  await nodes.approve.click();
-  assert.equal(nodes["pickup-text"].textContent, "familite-bot isn't linked: its database access was revoked in your BasaltVault account. Ask familite-bot to run its setup again and open the new link.", "not that the bot has not picked it up");
-  assert.equal(nodes["done-pickup"].hidden, true);
+  const ended = {
+    REVOKED: "familite-bot isn't linked: its database access was revoked in your BasaltVault account. Ask familite-bot to run its setup again and open the new link.",
+    // The page stopped asking, so it no longer says it keeps trying.
+    ACCOUNT_SERVICE_UNAVAILABLE: "BasaltVault accounts can't be reached right now, so familite-bot isn't linked. Ask familite-bot to run its setup again and open the new link.",
+  };
+  for (const [reason, words] of Object.entries(ended)) {
+    const guard = guardStorage();
+    let polls = 0;
+    const svc = codeService(KINDS_OF_CODE.target(), {
+      RunSetup: () => ({ body: { ticket: SETUP_TICKET } }),
+      HandoffStatus: () => (polls++ === 0 ? { body: { state: "COLLECTED", phase: "SET_UP", ticket: "t1", collectRefusal: { reason, message: SERVICE_WORDS } } } : accountRefusal(404, "not_found", "HANDOFF_UNKNOWN")),
+    });
+    const { nodes } = await signedIn(svc, guard);
+    await toTargetApprove(nodes);
+    await nodes.approve.click();
+    assert.equal(svc.methods().filter((m) => m === "HandoffStatus").length, 2, `${reason}: the second poll ends the wait`);
+    assert.equal(nodes["pickup-text"].textContent, words, `${reason}: not that the bot has not picked it up`);
+    assert.equal(nodes["done-pickup"].hidden, true, reason);
+  }
 });
+
 
 test("TestAnUnknownRefusalWhileWaitingIsThePagesGenericLine", () => {
   for (const reason of ["SOMETHING_NEW", "constructor", "toString"]) {
@@ -3036,7 +3045,6 @@ test("TestAnExpiredSignInAtRunSetupReturnsADirectAccessToTheSignIn", async () =>
   assert.equal(flow.holdsConnectionString, false);
   assert.equal(flow.step, "signin");
 });
-
 
 test("TestAConnectOnlyDirectAccessSaysItLinksOnTheYesAndShowsALaterRefusal", async () => {
   const guard = guardStorage();

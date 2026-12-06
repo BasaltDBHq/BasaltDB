@@ -1973,7 +1973,8 @@ export function start(env) {
   // the connect page, The link, after the approval).
   const watchLink = async (mine) => {
     let last = "";
-    // refusal is the refusal now shown, null once a poll had none.
+    // refusal is the newest refusal the wait showed, or null when none
+    // came.
     let refusal = null;
     await flow.watch(mine, (state, refused) => {
       last = state;
@@ -1990,9 +1991,11 @@ export function start(env) {
         mark("done-pickup", "hidden", "");
         setText("pickup-text", ACCOUNT_TEXT.link.late(bot()));
       } else {
-        // Gone: after a refusal its words stay; the bot did pick it up.
+        // Gone: after a refusal its words stay (the bot did pick it up),
+        // but the page no longer says it keeps trying.
         mark("done-pickup", "hidden", "");
         if (!refusal) setText("pickup-text", GONE_LINE);
+        else if (refusal.reason === "ACCOUNT_SERVICE_UNAVAILABLE") setText("pickup-text", ACCOUNT_TEXT.link.unavailableEnded(bot()));
       }
     }, "link");
     // The wait ended on a refusal: its words stay, the spinner goes, and

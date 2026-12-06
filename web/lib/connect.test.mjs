@@ -14,6 +14,7 @@ import {
   CONNECT_SERVICE,
   Flow,
   LATE_MS,
+  WATCH_MS,
   Labels,
   MAX_LABELS,
   NOT_POSTGRES,
@@ -38,7 +39,7 @@ import {
   openLinkMessage,
 } from "./connect.js";
 import { REMOVAL_TEXT, RemoveFlow, WAIT_MS, computerLine, relayDone, removalCode, removalItems, removeButtonText } from "./remove.js";
-import { ACCOUNT_TEXT, GOOGLE_AUTHORIZE, SIGNIN_KEY, beginSignIn, canonicalFingerprint, completeSignIn, displayFingerprint, summaryNetwork } from "./signin.js";
+import { ACCOUNT_TEXT, GOOGLE_AUTHORIZE, SIGNIN_KEY, accessOf, beginSignIn, canonicalFingerprint, collectRefusalText, completeSignIn, displayFingerprint, linkRefusalText, summaryNetwork } from "./signin.js";
 
 // A string box checks by itself: fire its input and let the page's timer
 // (0 ms in these tests) and the answer run.
@@ -301,8 +302,9 @@ function credentials() {
 const CRED_ID = b64urlEncode(new Uint8Array([1, 2, 3, 4]));
 
 // guardStorage fails the test if the page touches web storage, with one
-// exception: the session storage key of a web-only code's sign-in
-// (getItem, setItem and removeItem of SIGNIN_KEY). log is every use of it.
+// exception: the session storage key of the sign-in, which every setup code
+// may use (getItem, setItem and removeItem of SIGNIN_KEY). log is every use
+// of it.
 function guardStorage() {
   globalThis.localStorage = new Proxy({}, { get: () => assert.fail("the page used local storage") });
   const kept = new Map();
@@ -347,9 +349,13 @@ function clock() {
   return c;
 }
 
+// env is a page built without a Google client id: a code that is not
+// web-only goes on without a sign-in, as the connect service accepts until
+// it requires one. webEnv (below) is a page with one, where every code
+// signs in first.
 function env(fetchFn, creds = credentials(), hash = `#${CODE}`) {
   const c = clock();
-  return { location: { origin: PORTAL, hash }, fetch: fetchFn, credentials: creds, sleep: c.sleep, now: c.now, clock: c, checkDelayMs: 0 };
+  return { location: { origin: PORTAL, hash }, fetch: fetchFn, credentials: creds, sleep: c.sleep, now: c.now, clock: c, checkDelayMs: 0, googleClientId: "" };
 }
 
 // through takes the page from the link to the paste step.
@@ -2296,54 +2302,124 @@ test("TestTheReturnLeavesNoQueryInTheAddress", async () => {
   assert.deepEqual(svc.calls.find((c) => c.method === "ExchangeSignIn").body, { code: "goog-code", codeVerifier: left.kept.codeVerifier });
 });
 
-test("TestOnlyAWebOnlyCodeShowsTheSignInScreen", async () => {
+// ENGINE_FP is an engine fingerprint: a summary that names an agent and
+// carries one makes a database access.
+const ENGINE_FP = "aa11 bb22 cc33 dd44 ee55";
+// The kinds of code, as DescribeSetup's summary says them: a web-only code
+// (a relay access), an AGENT code with a target and a connect-only code
+// (each a direct access), and an UPGRADE code (no access).
+const KINDS_OF_CODE = {
+  relay: () => webOnly(),
+  target: () => ({ ...summary("AGENT"), engineFingerprint: ENGINE_FP }),
+  connectOnly: () => ({ ...connectOnly(), engineFingerprint: ENGINE_FP }),
+  upgrade: () => ({ ...summary("UPGRADE"), write: [], read: [] }),
+};
+const DIRECT_LEAD = "familite-bot's access to your database will belong to the BasaltVault account you sign in with.";
+const NOTE = "We keep your email, your Google account id and the address of the database you connect, in the EU. Never its password or anything in it.";
+const SERVICE_WORDS = "The service's own words";
+
+// codeCheck is CheckSetup's answer for any code: all good on the Update
+// check, the account it runs under.
+const codeCheck = (extra = {}) => ({
+  questions: [],
+  passkeyNeeded: false,
+  database: { host: "db.example.com", port: 5432, database: "app" },
+  columns: [{ table: "public.leads", column: "id", class: "PUBLIC" }],
+  passkeys: [PORTAL_KEY],
+  account: { email: EMAIL },
+  ...extra,
+});
+
+// codeService is the connect service for any code: s is DescribeSetup's
+// summary; RunSetup answers no ticket unless over says otherwise.
+function codeService(s, over = {}) {
+  return service({
+    DescribeSetup: () => ({ body: { summary: s, challenge: challenge() } }),
+    ExchangeSignIn: () => ({ body: { idToken: TOKEN, email: EMAIL } }),
+    CheckSetup: () => ({ body: codeCheck() }),
+    RunSetup: () => ({ body: {} }),
+    ...over,
+  });
+}
+
+// toTargetApprove takes a signed-in AGENT code with a target from the paste
+// step through the Update check to the approve step.
+async function toTargetApprove(nodes) {
+  await paste(nodes);
+  assert.equal(shown(nodes), "s-doctor");
+  await nodes["doc-go"].click();
+  assert.equal(shown(nodes), "s-approve");
+}
+
+test("TestEveryCodeSignsInBeforeTheConnectionString", async () => {
+  const leads = {
+    relay: "familite-bot's computer can only reach the web, so its connection to your database will go through BasaltVault's database relay. The relay needs a BasaltVault account.",
+    target: DIRECT_LEAD,
+    connectOnly: DIRECT_LEAD,
+    upgrade: "Sign in with your BasaltVault account to run this setup.",
+  };
+  const notes = { relay: NOTE, target: NOTE, connectOnly: NOTE, upgrade: "We keep your email and your Google account id, in the EU." };
+  for (const [kind, summaryOf] of Object.entries(KINDS_OF_CODE)) {
+    const guard = guardStorage();
+    const svc = codeService(summaryOf());
+    const left = await leave(svc, guard);
+    assert.equal(left.nodes["signin-title"].textContent, "Sign in to continue", kind);
+    assert.equal(left.nodes["signin-lead"].textContent, leads[kind], kind);
+    assert.equal(left.nodes["signin-note"].textContent, notes[kind], kind);
+    assert.equal(left.nodes["signin-go"].textContent, "Continue with Google", kind);
+    assert.equal(left.nodes["signin-error"].hidden, true, kind);
+    assert.deepEqual(svc.methods(), ["DescribeSetup"], `${kind}: the sign-in comes right after the code is read`);
+    assert.equal(left.kept.setupCode, WEB_CODE, kind);
+    assert.equal(left.url.searchParams.get("nonce"), NONCE, kind);
+    const back = await comeBack(svc, `?state=${left.kept.state}&code=goog-code`);
+    assert.equal(shown(back.nodes), "s-bot", `${kind}: the code check after the sign-in`);
+    await back.nodes["same-code"].click();
+    await back.nodes["passkey-go"].click();
+    assert.equal(shown(back.nodes), "s-paste", kind);
+    assert.equal(back.nodes["signed-in"].hidden, false, kind);
+    assert.equal(back.nodes["signed-in-email"].textContent, EMAIL, kind);
+    assert.equal(back.nodes["signin-off"].hidden, true, kind);
+    assert.ok(!svc.methods().includes("CheckSetup"), `${kind}: nothing pasted before the sign-in`);
+    await paste(back.nodes);
+    assert.equal(svc.calls.find((c) => c.method === "CheckSetup").body.signIn, TOKEN, kind);
+    assert.deepEqual(guard.log.map((l) => l[0]), ["set", "get", "remove"], `${kind}: the one key, written before Google and deleted on the return`);
+    assert.equal(guard.kept.size, 0, kind);
+  }
+});
+
+test("TestWithoutAClientIdOnlyAWebOnlyCodeWaitsAndAnyOtherCanBeApproved", async () => {
+  // A web-only code: signing in is not available, and nothing is sent.
   const guard = guardStorage();
   const svc = webOnlyService();
-  const nodes = fakeDocument();
-  await start(webEnv(svc.fetchFn)).ready;
-  assert.equal(shown(nodes), "s-signin");
-  assert.equal(nodes["signin-title"].textContent, "Sign in to continue");
-  assert.equal(nodes["signin-lead"].textContent, "familite-bot's computer can only reach the web, so its connection to your database will go through BasaltVault's database relay. The relay needs a BasaltVault account.");
-  assert.equal(nodes["signin-go"].textContent, "Continue with Google");
-  assert.equal(nodes["signin-note"].textContent, "We keep your email, your Google account id and the address of the database you connect, in the EU. Never its password or anything in it. Approving and reverting never need an account.");
-  assert.deepEqual(svc.methods(), ["DescribeSetup"]);
-  assert.deepEqual(guard.log, [], "nothing stored before the person presses Continue with Google");
-
-  // A summary without the network (whatever the code's own payload says),
-  // and a code with a target, go straight to the code check.
-  for (const [summaryOf, code] of [[connectOnly(), CODE], [connectOnly(), WEB_CODE], [{ ...summary("INSTALL"), network: "WEB_ONLY" }, CODE]]) {
-    const n = fakeDocument();
-    const other = service({ DescribeSetup: () => ({ body: { summary: summaryOf, challenge: challenge() } }) });
-    await start(webEnv(other.fetchFn, { location: { origin: PORTAL, hash: `#${code}` } })).ready;
-    assert.equal(shown(n), "s-bot");
-  }
-
-  // Without a client id the page says sign-in is not available and sends
-  // nothing.
   const n = fakeDocument();
   const e = webEnv(svc.fetchFn, { googleClientId: "" });
   await start(e).ready;
+  assert.equal(shown(n), "s-signin");
+  assert.equal(n["signin-error"].hidden, false);
+  assert.equal(n["signin-error"].textContent, ACCOUNT_TEXT.signInUnavailable);
   await n["signin-go"].click();
   assert.equal(n["signin-error"].textContent, ACCOUNT_TEXT.signInUnavailable);
   assert.deepEqual(e.went, []);
-  assert.deepEqual(guard.log, []);
-});
+  assert.deepEqual(svc.methods(), ["DescribeSetup"]);
 
-test("TestOtherCodesNeverTouchStorage", async () => {
-  const guard = guardStorage();
-  const nodes = fakeDocument();
-  const { fetchFn, calls } = service({
-    DescribeSetup: () => ({ body: { summary: connectOnly(), challenge: challenge() } }),
-    CheckSetup: () => ({ body: connectOnlyCheck() }),
-    HandoffStatus: () => ({ body: { state: "HELD", phase: "PREVIEW", ticket: PREVIEW_TICKET, reach: { result: "REACHABLE" } } }),
-    RunSetup: () => ({ body: { passkeys: [{ credentialId: CRED_ID, label: "", checkCode: BASE_POINT_CODE }], ticket: SETUP_TICKET } }),
-  });
-  const e = env(fetchFn);
-  await toPaste(nodes, e);
-  await paste(nodes);
-  assert.equal(shown(nodes), "s-tables");
-  assert.equal(nodes["signed-in"].hidden, true);
-  assert.ok(calls.every((c) => !("signIn" in c.body)), "no sign-in is sent");
+  // Every other code goes on without a sign-in: the page says signing in
+  // is not available, shows no account line, and Approve is on.
+  for (const kind of ["target", "upgrade"]) {
+    const nodes = fakeDocument();
+    const other = codeService(KINDS_OF_CODE[kind](), { CheckSetup: () => ({ body: codeCheck({ account: undefined }) }) });
+    await toPaste(nodes, webEnv(other.fetchFn, { googleClientId: "" }));
+    assert.equal(nodes["signed-in"].hidden, true, kind);
+    assert.equal(nodes["signin-off"].hidden, false, kind);
+    assert.equal(nodes["signin-off"].textContent, "Signing in is not available on this page yet, so this setup runs without a BasaltVault account.", kind);
+    await toTargetApprove(nodes);
+    assert.equal(nodes["ap-account"].hidden, true, kind);
+    assert.equal(nodes["ap-relay"].hidden, true, kind);
+    assert.equal(nodes.approve.disabled, false, kind);
+    await nodes.approve.click();
+    assert.equal(shown(nodes), "s-done", kind);
+    assert.ok(other.calls.every((c) => !("signIn" in c.body)), `${kind}: no sign-in is sent`);
+    assert.ok(!other.methods().includes("ExchangeSignIn"), kind);
+  }
   assert.deepEqual(guard.log, [], "the session storage key was never touched");
 });
 
@@ -2686,4 +2762,201 @@ test("TestRemoveNeverAsksForSignIn", async () => {
   assert.equal(nodes["s-signin"].hidden, true);
   assert.deepEqual(e.went, []);
   assert.deepEqual(guard.log, []);
+});
+
+// ---- Sign-in for every setup code (CONTRACT.md, Accounts on the connect
+// service, Sign-in on the connect page) ----
+
+test("accessOf reads the access a code makes from the summary only", () => {
+  assert.equal(accessOf(KINDS_OF_CODE.relay()), "RELAY");
+  assert.equal(accessOf(KINDS_OF_CODE.target()), "DIRECT");
+  assert.equal(accessOf(KINDS_OF_CODE.connectOnly()), "DIRECT");
+  assert.equal(accessOf(KINDS_OF_CODE.upgrade()), "");
+  assert.equal(accessOf(summary("AGENT")), "", "a code without an engine names no access");
+  assert.equal(accessOf({ ...summary("INSTALL"), network: "WEB_ONLY" }), "", "a code with a target is never a relay access");
+  assert.equal(accessOf({ ...summary("INSTALL"), network: "WEB_ONLY", engineFingerprint: ENGINE_FP }), "DIRECT");
+  assert.equal(accessOf(null), "");
+});
+
+test("TestTheApprovalLineSaysWhoTheAccessWillBelongTo", async () => {
+  // A direct access: the account and whose access it will be.
+  let guard = guardStorage();
+  const direct = codeService(KINDS_OF_CODE.target());
+  const one = await signedIn(direct, guard);
+  await toTargetApprove(one.nodes);
+  assert.equal(one.nodes["ap-relay"].hidden, true);
+  assert.equal(one.nodes["ap-account"].hidden, false);
+  assert.equal(one.nodes["ap-account"].textContent, "Account you@gmail.com · familite-bot's access to this database will belong to this account.");
+  assert.equal(one.nodes.approve.disabled, false);
+  await one.nodes.approve.click();
+  assert.equal(direct.calls.find((c) => c.method === "RunSetup").body.signIn, TOKEN);
+
+  // A code that makes no access: the account alone.
+  guard = guardStorage();
+  const upgrade = codeService(KINDS_OF_CODE.upgrade());
+  const two = await signedIn(upgrade, guard);
+  await toTargetApprove(two.nodes);
+  assert.equal(two.nodes["ap-account"].textContent, "Account you@gmail.com");
+  assert.equal(two.nodes.approve.disabled, false);
+
+  // Signed in, but CheckSetup named no account: Approve stays off.
+  guard = guardStorage();
+  const none = codeService(KINDS_OF_CODE.target(), { CheckSetup: () => ({ body: codeCheck({ account: undefined }) }) });
+  const three = await signedIn(none, guard);
+  await toTargetApprove(three.nodes);
+  assert.equal(three.nodes["ap-account"].textContent, ACCOUNT_TEXT.noAccount);
+  assert.equal(three.nodes.approve.disabled, true);
+});
+
+test("TestTheWordsForEachRefusalOfTheAccountAreThePages", async () => {
+  // At CheckSetup, for a direct access.
+  const want = {
+    SIGN_IN_REQUIRED: { screen: "s-signin", text: "Sign in to continue." },
+    SIGN_IN_EXPIRED: { screen: "s-signin", text: "Your sign-in expired.\nSign in again to continue." },
+    ACCESS_OTHER_ACCOUNT: { screen: "s-approve", text: "This bot's database access belongs to another BasaltVault account." },
+    ACCOUNT_SERVICE_UNAVAILABLE: { screen: "s-paste", text: "BasaltVault accounts can't be reached right now.\nTry again in a minute." },
+  };
+  for (const [reason, { screen, text }] of Object.entries(want)) {
+    const guard = guardStorage();
+    const svc = codeService(KINDS_OF_CODE.target(), { CheckSetup: () => accountRefusal(400, "failed_precondition", reason) });
+    const { nodes, flow } = await signedIn(svc, guard);
+    await paste(nodes);
+    assert.equal(shown(nodes), screen, reason);
+    const id = { "s-signin": "signin-error", "s-approve": "ap-refused-title", "s-paste": "paste-error" }[screen];
+    assert.equal(nodes[id].textContent, text, reason);
+    assert.ok(!everything(nodes).includes(SERVICE_WORDS), `${reason}: not the service's message`);
+    assert.ok(!everything(nodes).includes("other@example.com"), `${reason}: no other account named`);
+    assert.equal(flow.holdsConnectionString, false, reason);
+    if (screen === "s-signin") assert.equal(flow.holdsSignIn, false, `${reason}: the token is dropped`);
+    if (screen === "s-approve") assert.equal(nodes.approve.disabled, true, reason);
+  }
+  // Every reason of an account, in each place it can show, is the page's.
+  const r = (reason) => ({ reason, message: SERVICE_WORDS });
+  for (const reason of ["SIGN_IN_REQUIRED", "SIGN_IN_EXPIRED", "DATABASE_LIMIT", "ACCESS_OTHER_ACCOUNT", "ACCOUNT_DELETED", "REVOKED", "ACCOUNT_SERVICE_UNAVAILABLE"]) {
+    for (const words of [refusalText(new Refusal(reason, SERVICE_WORDS)), collectRefusalText(r(reason)), linkRefusalText(r(reason), "familite-bot")]) {
+      assert.ok(words !== "" && !words.includes(SERVICE_WORDS), `${reason}: ${words}`);
+      assert.doesNotMatch(words, /\bplan\b/i);
+    }
+  }
+});
+
+// linkService answers a signed-in AGENT code with a target whose RunSetup
+// returns a set-up ticket; HandoffStatus answers from answers, the last one
+// again and again.
+function linkService(answers) {
+  let polls = 0;
+  return codeService(KINDS_OF_CODE.target(), {
+    RunSetup: () => ({ body: { ticket: SETUP_TICKET } }),
+    HandoffStatus: () => ({ body: answers[Math.min(polls++, answers.length - 1)] }),
+    OfferAddress: () => ({ body: {} }),
+  });
+}
+
+test("TestACodeWithATargetWaitsForTheLinkAfterTheApproval", async () => {
+  const guard = guardStorage();
+  const svc = linkService([
+    { state: "UNKNOWN", ticket: "t1" },
+    { state: "HELD", phase: "SET_UP", ticket: "t2" },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t3", collectedAt: "2026-11-20T10:01:00Z" },
+  ]);
+  const { nodes } = await signedIn(svc, guard);
+  await toTargetApprove(nodes);
+  await nodes.approve.click();
+  assert.equal(shown(nodes), "s-done");
+  const after = svc.methods().slice(svc.methods().indexOf("RunSetup") + 1);
+  assert.deepEqual(after, ["HandoffStatus", "OfferAddress", "HandoffStatus", "HandoffStatus"], "every 5 seconds, OfferAddress once on UNKNOWN");
+  assert.equal(svc.calls.find((c) => c.method === "OfferAddress").body.ticket, "t1", "with the latest ticket");
+  assert.equal(nodes["pickup-text"].textContent, "✓ familite-bot is linked to your BasaltVault account.");
+  assert.equal(nodes["done-pickup"].hidden, true);
+  assert.equal(nodes["chat-text"].textContent, 'Tell familite-bot "done" so it checks now.', "a code with a target asks no database question");
+});
+
+test("TestTheLinkWaitShowsLinkingThenItsRefusalInThePagesWords", async () => {
+  const guard = guardStorage();
+  const seen = [];
+  let nodesRef = null;
+  let polls = 0;
+  const answers = [
+    { state: "HELD", phase: "SET_UP", ticket: "t1" },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t2", collectRefusal: { reason: "ACCOUNT_SERVICE_UNAVAILABLE", message: SERVICE_WORDS } },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t3", collectRefusal: { reason: "ACCESS_OTHER_ACCOUNT", message: SERVICE_WORDS } },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t4" },
+  ];
+  const svc = codeService(KINDS_OF_CODE.target(), {
+    RunSetup: () => ({ body: { ticket: SETUP_TICKET } }),
+    HandoffStatus: () => {
+      if (polls > 0) seen.push([nodesRef["done-pickup"].hidden ? "" : nodesRef["done-pickup"].textContent, nodesRef["pickup-text"].textContent]);
+      return { body: answers[Math.min(polls++, answers.length - 1)] };
+    },
+  });
+  const { nodes } = await signedIn(svc, guard);
+  nodesRef = nodes;
+  await toTargetApprove(nodes);
+  await nodes.approve.click();
+  assert.deepEqual(seen, [
+    ["Linking familite-bot to your account…", ""],
+    ["Linking familite-bot to your account…", "BasaltVault accounts can't be reached right now. This page keeps trying while it is open."],
+    ["Linking familite-bot to your account…", "familite-bot isn't linked to your account: its database access belongs to another BasaltVault account. Revoke the access in that account, then ask familite-bot to run its setup again and open the new link."],
+  ]);
+  assert.equal(nodes["pickup-text"].textContent, "✓ familite-bot is linked to your BasaltVault account.");
+  assert.ok(!everything(nodes).includes(SERVICE_WORDS));
+});
+
+test("TestNoLinkWithinTwoMinutesSaysToCheckTheStatusAndMayBeAnOlderEngine", async () => {
+  const guard = guardStorage();
+  const svc = linkService([{ state: "HELD", phase: "SET_UP", ticket: "t1" }]);
+  const { nodes, e } = await signedIn(svc, guard);
+  await toTargetApprove(nodes);
+  await nodes.approve.click();
+  assert.equal(nodes["pickup-text"].textContent, "familite-bot hasn't picked it up yet. Tell it to check its status. If familite-bot runs an older BasaltDB, it can't link to your account: update it, then ask it to run its setup again and open the new link.");
+  assert.equal(nodes["done-pickup"].hidden, true);
+  const polls = svc.methods().filter((m) => m === "HandoffStatus").length;
+  assert.equal(polls, LATE_MS / 5000 + 1, "it stops asking after 2 minutes");
+  assert.ok(e.clock.t <= LATE_MS);
+});
+
+test("TestAConnectOnlyDirectAccessSaysItLinksOnTheYesAndShowsALaterRefusal", async () => {
+  const guard = guardStorage();
+  let polls = 0;
+  const answers = [
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t1", collectedAt: "2026-11-20T10:01:00Z" },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t2" },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t3", collectRefusal: { reason: "REVOKED", message: SERVICE_WORDS } },
+  ];
+  let picked = "";
+  let nodesRef = null;
+  const svc = codeService({ ...connectOnly("AGENT"), engineFingerprint: ENGINE_FP }, {
+    CheckSetup: () => ({ body: connectOnlyCheck({ account: { email: EMAIL } }) }),
+    RunSetup: () => ({ body: { ticket: SETUP_TICKET } }),
+    HandoffStatus: () => {
+      if (polls === 1) picked = nodesRef["pickup-text"].textContent;
+      return { body: answers[Math.min(polls++, answers.length - 1)] };
+    },
+  });
+  const { nodes, e } = await signedIn(svc, guard);
+  nodesRef = nodes;
+  await toApprove(nodes);
+  assert.equal(nodes["ap-account"].textContent, "Account you@gmail.com · familite-bot's access to this database will belong to this account.");
+  await nodes.approve.click();
+  assert.equal(picked, "Your bot picked up the address of Supabase project abcdwxyzqrstuvwxyz01, database postgres. It will ask you in the chat to confirm this database. Once you say yes in the chat, familite-bot is linked to your BasaltVault account.");
+  assert.equal(nodes["pickup-text"].textContent, "familite-bot isn't linked: its database access was revoked in your BasaltVault account. Ask familite-bot to run its setup again and open the new link.");
+  assert.ok(e.clock.t >= WATCH_MS, "it keeps asking after the pick-up until the hold ends");
+});
+
+test("TestAnUpgradeCodeSaysLinkingNeedsTheBotsOwnSetupLink", async () => {
+  const guard = guardStorage();
+  const svc = codeService(KINDS_OF_CODE.upgrade(), { RunSetup: () => ({ body: {} }) });
+  const { nodes } = await signedIn(svc, guard);
+  await toTargetApprove(nodes);
+  await nodes.approve.click();
+  assert.equal(shown(nodes), "s-done");
+  assert.equal(nodes["pickup-text"].textContent, "To link your bot to your account, ask it to run its setup again and open the new link.");
+  assert.ok(!svc.methods().includes("HandoffStatus"));
+  // Without a sign-in it says nothing of linking.
+  const n = fakeDocument();
+  const other = codeService(KINDS_OF_CODE.upgrade());
+  await toPaste(n, webEnv(other.fetchFn, { googleClientId: "" }));
+  await toTargetApprove(n);
+  await n.approve.click();
+  assert.equal(n["pickup-text"].textContent, "");
 });

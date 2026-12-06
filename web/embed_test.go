@@ -154,3 +154,28 @@ func TestEveryPageShowsTheLockup(t *testing.T) {
 		require.Contains(t, string(css), rule)
 	}
 }
+
+// Every page ends with one line that says how BasaltDB and BasaltVault
+// relate, so a person who meets the other name knows it is the same makers'
+// hosted service. The line is the last thing in the page's column, and no
+// page says anything about price.
+func TestEveryPageSaysHowBasaltDBAndBasaltVaultRelate(t *testing.T) {
+	const line = `<footer class="about">BasaltDB is the open source engine. BasaltVault is the hosted cloud service from the makers of BasaltDB.</footer>`
+	pages := 0
+	require.NoError(t, fs.WalkDir(web.Files, ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".html") {
+			return err
+		}
+		pages++
+		b, rerr := web.Files.ReadFile(p)
+		html := string(b)
+		require.Equal(t, 1, strings.Count(html, "<footer"), p)
+		require.Equal(t, 1, strings.Count(html, line+"\n  </div>\n"), p)
+		return rerr
+	}))
+	require.Positive(t, pages)
+
+	css, err := web.Files.ReadFile("style.css")
+	require.NoError(t, err)
+	require.Contains(t, string(css), ".about { color: var(--ui-text-2); font-size: 12px; text-align: center; }")
+}

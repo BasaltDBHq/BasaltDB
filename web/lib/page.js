@@ -8,6 +8,26 @@ import { BlockAssembler, HASH_PREFIX, MAX_REQUEST_FILE_BYTES, readRequestFile } 
 
 export const $ = (id) => document.getElementById(id);
 
+// showBrand names the page from its address: BasaltDB on the engine's own
+// pages at localhost, BasaltVault anywhere else (the hosted portal). The
+// markup carries the BasaltVault lockup's size and name and both suffixes;
+// the stylesheet shows the one the body's class names. A page whose markup
+// already fixes the name keeps it.
+export function showBrand(doc, loc) {
+  const named = doc.body.classList;
+  if (named.contains("db") || named.contains("vault")) return;
+  if (loc.hostname !== "localhost") {
+    doc.body.classList.add("vault");
+    return;
+  }
+  doc.body.classList.add("db");
+  const logo = doc.querySelector("svg.logo");
+  logo.setAttribute("viewBox", "0 0 357 96");
+  logo.setAttribute("width", "126");
+  logo.setAttribute("aria-label", "BasaltDB");
+}
+if (typeof document !== "undefined" && typeof location !== "undefined") showBrand(document, location);
+
 // controlsOf lists the buttons and boxes under the elements the ids name, to
 // lock while one of them works. A page with no such elements gives none.
 export const controlsOf = (...ids) => [...(globalThis.document?.querySelectorAll?.(ids.flatMap((id) => [`${id} button`, `${id} input`]).join(", ")) ?? [])];

@@ -2303,7 +2303,7 @@ test("TestOnlyAWebOnlyCodeShowsTheSignInScreen", async () => {
   await start(webEnv(svc.fetchFn)).ready;
   assert.equal(shown(nodes), "s-signin");
   assert.equal(nodes["signin-title"].textContent, "Sign in to continue");
-  assert.equal(nodes["signin-lead"].textContent, "familite-bot's computer can only reach the web, so its connection to your database will go through BasaltVault's database relay. The relay needs a BasaltVault account. BasaltVault is the hosted cloud service from the makers of BasaltDB.");
+  assert.equal(nodes["signin-lead"].textContent, "familite-bot's computer can only reach the web, so its connection to your database will go through BasaltVault's database relay. The relay needs a BasaltVault account.");
   assert.equal(nodes["signin-go"].textContent, "Continue with Google");
   assert.equal(nodes["signin-note"].textContent, "We keep your email, your Google account id and the address of the database you connect, in the EU. Never its password or anything in it. Approving and reverting never need an account.");
   assert.deepEqual(svc.methods(), ["DescribeSetup"]);

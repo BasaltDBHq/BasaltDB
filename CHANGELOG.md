@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- The pages show the BasaltDB lockup in the top bar in place of the small mark and the typed name. Their dark mode uses blue-slate greys, and both lower columns of the logo are white on dark. In light mode the keyboard focus ring is a darker teal (`#067a79`), which is easier to see on white. Because the pages' bytes change, an engine older than the release that carries this reports `PORTAL_MISMATCH` once the portal serves the new pages, until it is updated.
+- The pages show the BasaltDB lockup in the top bar in place of the small mark and the typed name. Their dark mode uses blue-slate greys, and both lower columns of the logo are white on dark. In light mode the keyboard focus ring is a darker teal (`#067a79`), which is easier to see on white.
 
 ### Fixed
 

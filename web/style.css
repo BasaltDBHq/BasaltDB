@@ -115,6 +115,8 @@ h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; line
 h2 { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.4; }
 p { margin: 0; }
 .muted { color: var(--ui-text-2); font-size: 13px; }
+/* The line at the foot of every page: how BasaltDB and BasaltVault relate. */
+.about { color: var(--ui-text-2); font-size: 12px; text-align: center; }
 
 pre, code, textarea, input.text, .col, .table-name, .item-id {
   font-family: var(--font-mono);
@@ -446,7 +448,9 @@ button.widen { display: flex; gap: 12px; align-items: center; width: 100%; min-h
   .act-row button { width: 100%; }
 
   .crumb { display: none; }
-  .revert-grid { display: block; padding-bottom: 9rem; }
+  /* Room for the fixed decision bar, kept under the page's last line so the bar never covers it. */
+  .revert-grid { display: block; }
+  .revert-grid:not([hidden]) + .about { padding-bottom: 9rem; }
   .decision { position: static; }
   .decision-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; border-radius: 0; border-width: 1px 0 0; padding: 10px 16px 14px; gap: 6px; }
   .decision-bar .sum { font-size: 12px; }

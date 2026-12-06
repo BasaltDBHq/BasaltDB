@@ -2915,6 +2915,17 @@ test("TestNoLinkWithinTwoMinutesSaysToCheckTheStatusAndMayBeAnOlderEngine", asyn
   assert.ok(e.clock.t <= LATE_MS);
 });
 
+test("TestALinkRefusedForTwoMinutesStopsAskingAndKeepsItsWords", async () => {
+  const guard = guardStorage();
+  const svc = linkService([{ state: "COLLECTED", phase: "SET_UP", ticket: "t1", collectRefusal: { reason: "ACCESS_OTHER_ACCOUNT", message: SERVICE_WORDS } }]);
+  const { nodes } = await signedIn(svc, guard);
+  await toTargetApprove(nodes);
+  await nodes.approve.click();
+  assert.equal(svc.methods().filter((m) => m === "HandoffStatus").length, LATE_MS / 5000 + 1, "it stops asking after 2 minutes");
+  assert.equal(nodes["pickup-text"].textContent, "familite-bot isn't linked to your account: its database access belongs to another BasaltVault account. Revoke the access in that account, then ask familite-bot to run its setup again and open the new link.");
+  assert.equal(nodes["done-pickup"].hidden, true, "no spinner beside a refusal once the wait ended");
+});
+
 test("TestAConnectOnlyDirectAccessSaysItLinksOnTheYesAndShowsALaterRefusal", async () => {
   const guard = guardStorage();
   let polls = 0;

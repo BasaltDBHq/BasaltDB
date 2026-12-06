@@ -866,7 +866,7 @@ export class Flow {
   // may clear, so the watch goes on. mode says when it ends: "pickup" at
   // the pick-up; "link" (a code with a target that makes a direct access)
   // once collected with no refusal ("collected" then means linked), or
-  // late; "yes" (a connect-only code that makes a direct access) not at
+  // after 2 minutes, "late" only when nothing was collected; "yes" (a connect-only code that makes a direct access) not at
   // the pick-up, whose refusal can only come after the person's yes, but
   // when the hold's 30 minutes are up.
   async watch(loop, onState, mode = "pickup") {
@@ -902,9 +902,9 @@ export class Flow {
       }
       if (refused) onState("refused", refused);
       const elapsed = this.now() - start;
-      if (!late && !collected && elapsed >= LATE_MS) {
+      if (!late && elapsed >= LATE_MS) {
         late = true;
-        onState("late");
+        if (!collected) onState("late");
         if (mode === "link") return;
       }
       if (elapsed >= WATCH_MS) return;
@@ -1962,8 +1962,10 @@ export function start(env) {
   // watchLink waits for the link of a code with a target that makes a
   // direct access: its engine's collect links it (CONTRACT.md, Sign-in on
   // the connect page, The link, after the approval).
-  const watchLink = (mine) =>
-    flow.watch(mine, (state, refused) => {
+  const watchLink = async (mine) => {
+    let last = "";
+    await flow.watch(mine, (state, refused) => {
+      last = state;
       if (state === "waiting") {
         mark("done-pickup", "wait", ACCOUNT_TEXT.link.waiting(bot()));
         setText("pickup-text", "");
@@ -1980,6 +1982,9 @@ export function start(env) {
         setText("pickup-text", GONE_LINE);
       }
     }, "link");
+    // The wait ended on a refusal: its words stay, the spinner goes.
+    if (last === "refused" && !mine.cancelled) mark("done-pickup", "hidden", "");
+  };
 
   // ---- Back ----
   $("back").addEventListener("click", () => {

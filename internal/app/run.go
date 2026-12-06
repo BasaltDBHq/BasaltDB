@@ -254,6 +254,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 		env.keys = ev.Keys
 	}
 	env.handoff = wireHandoff(restart.Handoff)
+	env.linker = newLinker(env, log)
 	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), log)
 	env.reserves = &reserveSet{dir: env.stateDir}
 	env.reload = askReload
@@ -332,6 +333,9 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	}
 	if env.grants != nil {
 		wg.Go(func() { env.grants.Run(ctx) })
+	}
+	if env.linker != nil {
+		wg.Go(func() { env.linker.Run(ctx) })
 	}
 	if env.update != nil {
 		wg.Go(func() {
@@ -595,6 +599,10 @@ type agentEnv struct {
 	// removal takes a removal on the connect page that an agent's collect
 	// loop confirmed, and stops the engine for it; nil turns it off.
 	removal *selfRemoval
+	// linker makes the engine's signed links for every agent; nil on an
+	// engine that signs none (person-operated, run as root, or its key
+	// refused).
+	linker *handoff.Linker
 }
 
 // commands are agent a's next-step commands: a foreground engine's when it
@@ -763,6 +771,9 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	if g := env.grants.Agent(a.Name); g != nil {
 		deps.Status.Relay = g.For(cc.Host, int(cc.Port))
 	}
+	if env.linker != nil {
+		deps.Status.Link = env.linker.For(a.Name)
+	}
 	deps.Status.CrashDirs = status.CrashDirs(env.stateDir)
 	deps.Status.Access = func(ctx context.Context) (status.CatalogAccess, error) { return agentAccess(ctx, pool) }
 	deps.Status.Update, deps.Status.EngineRecord, deps.Status.Trust = agentUpdate(env.updateNotice()), readRecord, trustOf(pool)
@@ -806,7 +817,13 @@ const guardLogTimeout = 15 * time.Second
 // following a link, from the computed credential path only (handofffiles.RootFiles).
 func agentFilesFor(env agentEnv, a config.Agent) (handoff.AgentFiles, error) {
 	if !env.asRoot {
-		return handofffiles.PathFiles{ConfigPath: env.configPath, CredFile: a.Store.CredentialFile}, nil
+		files := handofffiles.PathFiles{ConfigPath: env.configPath, CredFile: a.Store.CredentialFile}
+		if env.linker != nil {
+			// A setup with a target that finishes before its hold was
+			// collected stays as the agent's link.
+			files.Link = handoff.TargetLink
+		}
+		return files, nil
 	}
 	return openRootFiles(env.configPath, a.Name, a.Store.CredentialFile)
 }

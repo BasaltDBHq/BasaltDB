@@ -80,3 +80,51 @@ func TestRootEngineChecksTheOwnersCredential(t *testing.T) {
 		}
 	}
 }
+
+// The root finisher keeps no link: an engine run as root never calls the
+// connect service, so a link it kept would wait for an engine that never
+// sends it. The same finish through PathFiles with a link hook keeps one.
+func TestRootFinisherKeepsNoLink(t *testing.T) {
+	t.Parallel()
+	const id = "0193a4c2-7d1e-7c3a-9f00-0000000000e7"
+	link := &config.Link{
+		SetupID: id, ExpiresAt: "2026-11-13T10:00:00Z", Fingerprint: "a1b2 c3d4 e5f6 0718 293a",
+		Target: &config.LinkAddress{Host: "db.example.com", Port: 5432, Database: "shop"},
+	}
+	pending := func(cfgPath, credFile string) {
+		_, err := config.UpsertAgentVault(cfgPath, config.Settings{}, config.Agent{
+			Name: "bot", OSUser: "bot", Store: config.PostgresStore(credFile),
+			Setup: &config.Setup{
+				SetupID: id, Kind: "INSTALL", GuardVersion: 16, ExpiresAt: link.ExpiresAt,
+				Code: "basalt-setup.1.abc.def", Fingerprint: link.Fingerprint,
+			},
+		})
+		require.NoError(t, err)
+	}
+	agent := func(cfgPath string) config.Agent {
+		c, err := config.Load(cfgPath)
+		require.NoError(t, err)
+		require.Len(t, c.Agents, 1)
+		return c.Agents[0]
+	}
+
+	cfgPath, credFile := rootLayout(t)
+	pending(cfgPath, credFile)
+	r, err := OpenRootFiles(cfgPath, credFile)
+	require.NoError(t, err)
+	defer r.Close()
+	cleared, err := r.ClearSetup("bot", id)
+	require.NoError(t, err)
+	require.True(t, cleared)
+	a := agent(cfgPath)
+	require.Nil(t, a.Setup)
+	require.Nil(t, a.Link, "the root finisher keeps no link")
+
+	cfgPath, credFile = rootLayout(t)
+	pending(cfgPath, credFile)
+	p := PathFiles{ConfigPath: cfgPath, CredFile: credFile, Link: func(config.Setup) *config.Link { return link }}
+	cleared, err = p.ClearSetup("bot", id)
+	require.NoError(t, err)
+	require.True(t, cleared)
+	require.Equal(t, link, agent(cfgPath).Link, "the same finish with a link hook keeps one")
+}

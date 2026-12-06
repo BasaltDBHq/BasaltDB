@@ -142,6 +142,21 @@ func (c *Client) ReportRemoved(ctx context.Context, req connecthandoff.RemovedRe
 	return nil
 }
 
+// LinkAccess sends the engine's signed link for req's setup. The service
+// answers nothing but its refusals.
+func (c *Client) LinkAccess(ctx context.Context, req connecthandoff.LinkRequest) error {
+	a := req.Address
+	_, err := c.rpc.LinkAccess(ctx, connect.NewRequest(&connectv1.LinkAccessRequest{
+		SetupId: req.SetupID, EnginePublicKey: req.EnginePublicKey, Time: req.Time,
+		Address:   &connectv1.Target{Host: a.Host, Port: int32(a.Port), Database: a.Database, Tenant: a.Tenant},
+		Signature: req.Signature,
+	}))
+	if err != nil {
+		return refusal(err)
+	}
+	return nil
+}
+
 // RenewRelayGrant asks for a new relay grant for req.RelayGrant. No grant
 // is ever put in an error.
 func (c *Client) RenewRelayGrant(ctx context.Context, req connecthandoff.RenewRequest) (string, error) {
@@ -169,6 +184,9 @@ func refusal(err error) error {
 	}
 	if ce.Code() == connect.CodeUnavailable {
 		return connecthandoff.ErrUnavailable
+	}
+	if ce.Code() == connect.CodeUnimplemented {
+		return connecthandoff.ErrUnimplemented
 	}
 	for _, d := range ce.Details() {
 		v, derr := d.Value()

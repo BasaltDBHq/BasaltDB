@@ -8,7 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- The connect service's protocol has a `LinkAccess` call, which an engine signs with the new `basalt-connect-link.1` context after the person confirmed a connect-only setup's database; the signature covers that address, so it links nothing for any other database. The engine does not call it yet. `pkg/setup` exports `ConnectLinkContext`, `ConnectLinkBody` and `VerifyConnectLink` for the connect service.
+- The connect service's protocol has a `LinkAccess` call, which an engine signs with the new `basalt-connect-link.1` context after the person confirmed a connect-only setup's database; the signature covers that address, so it links nothing for any other database. `pkg/setup` exports `ConnectLinkContext`, `ConnectLinkBody` and `VerifyConnectLink` for the connect service.
+- An agent-operated engine links each remote setup's database access to the BasaltVault account that ran it. For a setup code with a target it collects that setup's hold, signed with its key, through the collect window; for a connect-only code it calls `LinkAccess` after the person's Yes, signed over the address the person confirmed. `engine.json` keeps the pending link in the agent's entry as `link` (written in the same write as the Yes, so a restart still sends the confirmed address) until the call is accepted or the window ends; a No keeps none, and a later `basalt init --remote` replaces it. A link refused for the clock is the `status` problem `CLOCK_SKEW`; `RATE_LIMITED` and a service that does not answer are retried with no problem, and a service without `LinkAccess` ends the link. A person-operated engine, and an engine run as root, make no call.
+- The engine's collect and link calls for all its agents' setups, links and removals share one schedule: at most one call every 10 seconds, the setups taken in turn, and after `RATE_LIMITED` none until the service's wait passed. A `status` call collects at once unless a `RATE_LIMITED` wait holds it, or that agent's own collect is already waiting for its turn.
 
 ### Changed
 

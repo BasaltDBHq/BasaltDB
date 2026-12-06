@@ -58,7 +58,7 @@ func (p pathFinishFiles) Lock() (func(), error) {
 }
 
 func (p pathFinishFiles) ClearSetup(agent, id string) (bool, error) {
-	return config.ClearSetup(p.configPath, agent, id)
+	return config.ClearSetup(p.configPath, agent, id, nil)
 }
 
 // parseURL reads a postgres:// credential's target and password.

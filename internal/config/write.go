@@ -225,22 +225,26 @@ func UpsertedVault(path string, open func(string) (*os.File, error), s Settings,
 // the engine found it recorded (CONTRACT.md, Setup, On the
 // engine). Only setup id is cleared: when the agent's pending setup is
 // another one (basalt init --remote made a new code meanwhile) or none,
-// the file is left as it is and cleared is false. The file is read without
-// following a link and written atomically with FileMode, under the config's
-// lock (lockConfig), which every upsert takes too, so a change to another
-// agent made meanwhile is never lost. The caller also holds the agent's lock
-// (LockFile), as basalt init --remote does.
-func ClearSetup(path, agent, id string) (cleared bool, err error) {
-	return clearSetupWith(pathFile(path), agent, id)
+// the file is left as it is and cleared is false. In the same write it
+// keeps the setup it clears as the agent's link when link answers one
+// (CONTRACT.md, Accounts on the connect service, The engine's signed link:
+// a code with a target whose hold the engine has not collected yet); nil,
+// or a nil answer, keeps the agent's link as it is. The file is read
+// without following a link and written atomically with FileMode, under the
+// config's lock (lockConfig), which every upsert takes too, so a change to
+// another agent made meanwhile is never lost. The caller also holds the
+// agent's lock (LockFile), as basalt init --remote does.
+func ClearSetup(path, agent, id string, link func(Setup) *Link) (cleared bool, err error) {
+	return clearSetupWith(pathFile(path), agent, id, link)
 }
 
 // ClearSetupAt is ClearSetup for a root process on the config file name in
 // d (see UpsertAgentVaultAt).
 func ClearSetupAt(d Dir, name string, check func(*os.File) error, owner int, agent, id string) (bool, error) {
-	return clearSetupWith(dirFile{d: d, name: name, check: check, owner: owner}, agent, id)
+	return clearSetupWith(dirFile{d: d, name: name, check: check, owner: owner}, agent, id, nil)
 }
 
-func clearSetupWith(f configFile, agent, id string) (cleared bool, err error) {
+func clearSetupWith(f configFile, agent, id string, link func(Setup) *Link) (cleared bool, err error) {
 	unlock, err := f.lock()
 	if err != nil {
 		return false, err
@@ -253,6 +257,13 @@ func clearSetupWith(f configFile, agent, id string) (cleared bool, err error) {
 	i := slices.IndexFunc(c.Agents, func(a Agent) bool { return a.Name == agent })
 	if i < 0 || c.Agents[i].Setup == nil || c.Agents[i].Setup.SetupID != id {
 		return false, nil
+	}
+	if link != nil {
+		// A link the engine would refuse to load is not kept: the setup
+		// is still cleared.
+		if l := link(*c.Agents[i].Setup); l != nil && validate.Struct(l) == nil {
+			c.Agents[i].Link = l
+		}
 	}
 	c.Agents[i].Setup = nil
 	c.Breaking = BreakingEpoch

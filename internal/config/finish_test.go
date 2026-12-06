@@ -37,11 +37,11 @@ func TestClearSetupClearsOnlyThatSetup(t *testing.T) {
 	require.NoError(t, err)
 
 	// Another setup id (init --remote made a new code meanwhile): unchanged.
-	cleared, err := config.ClearSetup(path, "bot", "0193a4c2-7d1e-7c3a-9f00-0000000000ff")
+	cleared, err := config.ClearSetup(path, "bot", "0193a4c2-7d1e-7c3a-9f00-0000000000ff", nil)
 	require.NoError(t, err)
 	require.False(t, cleared)
 
-	cleared, err = config.ClearSetup(path, "bot", finishSetupID)
+	cleared, err = config.ClearSetup(path, "bot", finishSetupID, nil)
 	require.NoError(t, err)
 	require.True(t, cleared)
 	c, err := config.Load(path)
@@ -53,10 +53,10 @@ func TestClearSetupClearsOnlyThatSetup(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(config.FileMode), fi.Mode().Perm())
 
-	cleared, err = config.ClearSetup(path, "bot", finishSetupID)
+	cleared, err = config.ClearSetup(path, "bot", finishSetupID, nil)
 	require.NoError(t, err)
 	require.False(t, cleared, "nothing pending any more")
-	cleared, err = config.ClearSetup(path, "nobody", finishSetupID)
+	cleared, err = config.ClearSetup(path, "nobody", finishSetupID, nil)
 	require.NoError(t, err)
 	require.False(t, cleared)
 }
@@ -69,7 +69,7 @@ func TestClearSetupRefusesALinkedConfig(t *testing.T) {
 	require.NoError(t, err)
 	link := filepath.Join(dir, "engine.json")
 	require.NoError(t, os.Symlink(target, link))
-	_, err = config.ClearSetup(link, "bot", finishSetupID)
+	_, err = config.ClearSetup(link, "bot", finishSetupID, nil)
 	require.Error(t, err)
 	c, err := config.Load(target)
 	require.NoError(t, err)
@@ -92,7 +92,7 @@ func TestClearSetupAndAnUpsertOfAnotherAgentBothLand(t *testing.T) {
 		b.OSUser = "other_bot"
 		var wg sync.WaitGroup
 		var clearErr, upsertErr error
-		wg.Go(func() { _, clearErr = config.ClearSetup(path, "a", finishSetupID) })
+		wg.Go(func() { _, clearErr = config.ClearSetup(path, "a", finishSetupID, nil) })
 		wg.Go(func() { _, upsertErr = config.UpsertAgentVault(path, config.Settings{}, b) })
 		wg.Wait()
 		require.NoError(t, clearErr, "round %d", i)

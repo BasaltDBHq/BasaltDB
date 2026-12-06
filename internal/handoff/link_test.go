@@ -286,6 +286,20 @@ func TestLinkerRefusals(t *testing.T) {
 	require.Empty(t, problemsOf(l, "lead_bot"))
 }
 
+// A No keeps no link, and the refused connect-only setup is no work for the
+// link loop: it makes no call.
+func TestLinkerMakesNoCallAfterANo(t *testing.T) {
+	t.Parallel()
+	s := fixtureSetup()
+	s.AwaitingAddress, s.Refused = false, true
+	files := &fakeLinkFiles{agents: []config.Agent{{Name: "lead_bot", Setup: &s}}}
+	c := &fakeLinkClient{}
+	l := newLinkerAt(files, c, &clock{now: fixtureMade.Add(time.Minute)})
+	l.Step(context.Background())
+	require.Empty(t, c.collects)
+	require.Empty(t, c.links)
+}
+
 // A service that does not know LinkAccess ends the link, and so does the
 // end of the collect window, with no call.
 func TestLinkerEndsALink(t *testing.T) {

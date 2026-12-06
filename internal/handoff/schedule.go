@@ -25,7 +25,10 @@ const ScheduleGap = 10 * time.Second
 type Schedule struct {
 	gap time.Duration
 	now func() time.Time
-	mu  sync.Mutex
+	// turn is held by the one call waiting for its time: the others queue
+	// on it in order, so the setups are taken in turn.
+	turn chan struct{}
+	mu   sync.Mutex
 	// next is the earliest time of the next call; blocked holds every call
 	// back after RATE_LIMITED.
 	next, blocked time.Time
@@ -36,7 +39,7 @@ func NewSchedule(gap time.Duration, now func() time.Time) *Schedule {
 	if now == nil {
 		panic("handoff: a schedule needs a clock")
 	}
-	return &Schedule{gap: gap, now: now}
+	return &Schedule{gap: gap, now: now, turn: make(chan struct{}, 1)}
 }
 
 // atOnceKey marks a context whose call is the person's status: it is made
@@ -55,32 +58,37 @@ func atOnce(ctx context.Context) bool {
 
 // Wait blocks until the next call may be made and takes its turn: nil, or
 // a *RateLimitedError when ctx is a status call's (AtOnce) and RATE_LIMITED
-// holds every call back, or ctx's error.
+// holds every call back, or ctx's error. A status call goes at once and
+// never queues.
 func (s *Schedule) Wait(ctx context.Context) error {
 	if s == nil {
 		return nil
 	}
-	for {
+	if atOnce(ctx) {
 		s.mu.Lock()
+		defer s.mu.Unlock()
 		now := s.now()
-		at := s.next
-		if s.blocked.After(at) {
-			at = s.blocked
+		if now.Before(s.blocked) {
+			return &RateLimitedError{After: s.blocked.Sub(now)}
 		}
-		if atOnce(ctx) {
-			if now.Before(s.blocked) {
-				s.mu.Unlock()
-				return &RateLimitedError{After: s.blocked.Sub(now)}
-			}
-			at = now
+		s.next = now.Add(s.gap)
+		return nil
+	}
+	select {
+	case s.turn <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-s.turn }()
+	// The time left, and once more after it: a RATE_LIMITED answer that came
+	// meanwhile holds this call back too. Never more, so a call ends even on
+	// a clock that stands still.
+	for range 2 {
+		wait := s.until()
+		if wait <= 0 {
+			break
 		}
-		if !now.Before(at) {
-			s.next = now.Add(s.gap)
-			s.mu.Unlock()
-			return nil
-		}
-		s.mu.Unlock()
-		t := time.NewTimer(at.Sub(now))
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -88,6 +96,21 @@ func (s *Schedule) Wait(ctx context.Context) error {
 		case <-t.C:
 		}
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.next = s.now().Add(s.gap)
+	return nil
+}
+
+// until is how long until the next call may be made.
+func (s *Schedule) until() time.Duration {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at := s.next
+	if s.blocked.After(at) {
+		at = s.blocked
+	}
+	return at.Sub(s.now())
 }
 
 // Limited records a RATE_LIMITED answer: no call is made for after.

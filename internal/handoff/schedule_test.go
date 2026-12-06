@@ -49,6 +49,12 @@ func TestScheduleSpacesEveryCall(t *testing.T) {
 	defer cancel()
 	require.ErrorIs(t, s.Wait(ctx), context.DeadlineExceeded, "and every loop's call")
 
+	// A clock that stands still never holds a call for good.
+	still := time.Now()
+	frozen := NewSchedule(gap, func() time.Time { return still })
+	require.NoError(t, frozen.Wait(context.Background()))
+	require.NoError(t, frozen.Wait(context.Background()))
+
 	var none *Schedule
 	require.NoError(t, none.Wait(context.Background()), "no schedule: at once")
 	none.Limited(time.Hour)

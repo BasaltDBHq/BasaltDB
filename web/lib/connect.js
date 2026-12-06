@@ -866,13 +866,16 @@ export class Flow {
   // may clear, so the watch goes on. mode says when it ends: "pickup" at
   // the pick-up; "link" (a code with a target that makes a direct access)
   // once collected with no refusal ("collected" then means linked), or
-  // after 2 minutes, "late" only when nothing was collected; "yes" (a connect-only code that makes a direct access) not at
-  // the pick-up, whose refusal can only come after the person's yes, but
-  // when the hold's 30 minutes are up.
+  // after 2 minutes, "late" only when nothing was collected; "yes" (a
+  // connect-only code that makes a direct access) not at the pick-up,
+  // whose refusal can only come after the person's yes, but when the
+  // hold's 30 minutes are up. In "yes" mode a refusal that clears is
+  // followed by "collected" again.
   async watch(loop, onState, mode = "pickup") {
     const start = this.now();
     let late = false;
     let collected = false;
+    let wasRefused = false;
     onState("waiting");
     while (!loop.cancelled && this.#ticket !== "") {
       let out = null;
@@ -898,8 +901,9 @@ export class Flow {
           onState("collected");
           return;
         }
-        if (first && mode === "yes") onState("collected");
+        if (mode === "yes" && (first || (wasRefused && !refused))) onState("collected");
       }
+      if (out) wasRefused = refused !== null;
       if (refused) onState("refused", refused);
       const elapsed = this.now() - start;
       if (!late && elapsed >= LATE_MS) {
@@ -1969,12 +1973,15 @@ export function start(env) {
   // the connect page, The link, after the approval).
   const watchLink = async (mine) => {
     let last = "";
+    // refusal is the refusal now shown, null once a poll had none.
+    let refusal = null;
     await flow.watch(mine, (state, refused) => {
       last = state;
       if (state === "waiting") {
         mark("done-pickup", "wait", ACCOUNT_TEXT.link.waiting(bot()));
         setText("pickup-text", "");
       } else if (state === "refused") {
+        refusal = refused;
         setText("pickup-text", linkRefusalText(refused, bot()));
       } else if (state === "collected") {
         mark("done-pickup", "hidden", "");
@@ -1983,12 +1990,16 @@ export function start(env) {
         mark("done-pickup", "hidden", "");
         setText("pickup-text", ACCOUNT_TEXT.link.late(bot()));
       } else {
+        // Gone: after a refusal its words stay; the bot did pick it up.
         mark("done-pickup", "hidden", "");
-        setText("pickup-text", GONE_LINE);
+        if (!refusal) setText("pickup-text", GONE_LINE);
       }
     }, "link");
-    // The wait ended on a refusal: its words stay, the spinner goes.
-    if (last === "refused" && !mine.cancelled) mark("done-pickup", "hidden", "");
+    // The wait ended on a refusal: its words stay, the spinner goes, and
+    // the page no longer says it keeps trying.
+    if (last !== "refused" || mine.cancelled) return;
+    mark("done-pickup", "hidden", "");
+    if (refusal?.reason === "ACCOUNT_SERVICE_UNAVAILABLE") setText("pickup-text", ACCOUNT_TEXT.link.unavailableEnded(bot()));
   };
 
   // ---- Back ----

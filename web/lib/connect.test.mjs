@@ -2943,15 +2943,100 @@ test("TestNoLinkWithinTwoMinutesSaysToCheckTheStatusAndMayBeAnOlderEngine", asyn
 });
 
 test("TestALinkRefusedForTwoMinutesStopsAskingAndKeepsItsWords", async () => {
+  const ended = {
+    ACCESS_OTHER_ACCOUNT: "familite-bot isn't linked to your account: its database access belongs to another BasaltVault account. Revoke the access in that account, then ask familite-bot to run its setup again and open the new link.",
+    // The page stopped asking, so it no longer says it keeps trying.
+    ACCOUNT_SERVICE_UNAVAILABLE: "BasaltVault accounts can't be reached right now, so familite-bot isn't linked. Ask familite-bot to run its setup again and open the new link.",
+  };
+  for (const [reason, words] of Object.entries(ended)) {
+    const guard = guardStorage();
+    const svc = linkService([{ state: "COLLECTED", phase: "SET_UP", ticket: "t1", collectRefusal: { reason, message: SERVICE_WORDS } }]);
+    const { nodes } = await signedIn(svc, guard);
+    await toTargetApprove(nodes);
+    await nodes.approve.click();
+    assert.equal(svc.methods().filter((m) => m === "HandoffStatus").length, LATE_MS / 5000 + 1, `${reason}: it stops asking after 2 minutes`);
+    assert.equal(nodes["pickup-text"].textContent, words, reason);
+    assert.equal(nodes["done-pickup"].hidden, true, `${reason}: no spinner beside a refusal once the wait ended`);
+  }
+});
+
+test("TestALinkWaitThatEndsAfterARefusalKeepsTheRefusal", async () => {
   const guard = guardStorage();
-  const svc = linkService([{ state: "COLLECTED", phase: "SET_UP", ticket: "t1", collectRefusal: { reason: "ACCESS_OTHER_ACCOUNT", message: SERVICE_WORDS } }]);
+  let polls = 0;
+  const svc = codeService(KINDS_OF_CODE.target(), {
+    RunSetup: () => ({ body: { ticket: SETUP_TICKET } }),
+    HandoffStatus: () => (polls++ === 0 ? { body: { state: "COLLECTED", phase: "SET_UP", ticket: "t1", collectRefusal: { reason: "REVOKED", message: SERVICE_WORDS } } } : accountRefusal(404, "not_found", "HANDOFF_UNKNOWN")),
+  });
   const { nodes } = await signedIn(svc, guard);
   await toTargetApprove(nodes);
   await nodes.approve.click();
-  assert.equal(svc.methods().filter((m) => m === "HandoffStatus").length, LATE_MS / 5000 + 1, "it stops asking after 2 minutes");
-  assert.equal(nodes["pickup-text"].textContent, "familite-bot isn't linked to your account: its database access belongs to another BasaltVault account. Revoke the access in that account, then ask familite-bot to run its setup again and open the new link.");
-  assert.equal(nodes["done-pickup"].hidden, true, "no spinner beside a refusal once the wait ended");
+  assert.equal(nodes["pickup-text"].textContent, "familite-bot isn't linked: its database access was revoked in your BasaltVault account. Ask familite-bot to run its setup again and open the new link.", "not that the bot has not picked it up");
+  assert.equal(nodes["done-pickup"].hidden, true);
 });
+
+test("TestAnUnknownRefusalWhileWaitingIsThePagesGenericLine", () => {
+  for (const reason of ["SOMETHING_NEW", "constructor", "toString"]) {
+    assert.equal(linkRefusalText({ reason, message: SERVICE_WORDS }, "familite-bot"), "familite-bot isn't linked yet. Ask familite-bot to run its setup again and open the new link.", reason);
+    assert.equal(collectRefusalText({ reason, message: SERVICE_WORDS }), "Your bot can't pick up the address yet. Ask your bot for a new link.", reason);
+  }
+  assert.equal(ACCOUNT_TEXT.link.refusals.DATABASE_LIMIT, undefined, "a direct access is never refused the relay's limit");
+});
+
+test("TestAYesRefusalThatClearsGivesThePickUpLineBack", async () => {
+  const guard = guardStorage();
+  let polls = 0;
+  const lines = [];
+  let nodesRef = null;
+  const answers = [
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t1" },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t2", collectRefusal: { reason: "ACCOUNT_SERVICE_UNAVAILABLE", message: SERVICE_WORDS } },
+    { state: "COLLECTED", phase: "SET_UP", ticket: "t3" },
+  ];
+  const svc = codeService({ ...connectOnly("AGENT"), engineFingerprint: ENGINE_FP }, {
+    CheckSetup: () => ({ body: connectOnlyCheck({ account: { email: EMAIL } }) }),
+    RunSetup: () => ({ body: { ticket: SETUP_TICKET } }),
+    HandoffStatus: () => {
+      if (polls > 0 && polls <= answers.length) lines.push(nodesRef["pickup-text"].textContent);
+      return { body: answers[Math.min(polls++, answers.length - 1)] };
+    },
+  });
+  const { nodes } = await signedIn(svc, guard);
+  nodesRef = nodes;
+  await toApprove(nodes);
+  await nodes.approve.click();
+  const picked = "Your bot picked up the address of Supabase project abcdwxyzqrstuvwxyz01, database postgres. It will ask you in the chat to confirm this database. Once you say yes in the chat, familite-bot is linked to your BasaltVault account.";
+  assert.deepEqual(lines, [picked, "BasaltVault accounts can't be reached right now. This page keeps trying while it is open.", picked]);
+  assert.equal(nodes["pickup-text"].textContent, picked);
+});
+
+test("TestUseAnotherAccountWorksForACodeThatIsNotWebOnly", async () => {
+  const guard = guardStorage();
+  const svc = codeService(KINDS_OF_CODE.target());
+  const { nodes, flow, e } = await signedIn(svc, guard);
+  nodes["database-url"].value = MARKER;
+  await nodes["signin-other"].click();
+  assert.equal(flow.holdsSignIn, false);
+  assert.equal(flow.email, "");
+  assert.equal(nodes["database-url"].value, "");
+  assert.equal(e.went.length, 1);
+  assert.equal(new URL(e.went[0]).searchParams.get("prompt"), "select_account");
+  assert.equal(JSON.parse(guard.kept.get(SIGNIN_KEY)).setupCode, WEB_CODE);
+});
+
+test("TestAnExpiredSignInAtRunSetupReturnsADirectAccessToTheSignIn", async () => {
+  const guard = guardStorage();
+  const svc = codeService(KINDS_OF_CODE.target(), { RunSetup: () => accountRefusal(401, "unauthenticated", "SIGN_IN_EXPIRED") });
+  const { nodes, flow } = await signedIn(svc, guard);
+  await toTargetApprove(nodes);
+  await nodes.approve.click();
+  assert.equal(shown(nodes), "s-signin");
+  assert.equal(nodes["signin-error"].textContent, "Your sign-in expired.\nSign in again to continue.");
+  assert.equal(nodes["signin-lead"].textContent, DIRECT_LEAD);
+  assert.equal(flow.holdsSignIn, false);
+  assert.equal(flow.holdsConnectionString, false);
+  assert.equal(flow.step, "signin");
+});
+
 
 test("TestAConnectOnlyDirectAccessSaysItLinksOnTheYesAndShowsALaterRefusal", async () => {
   const guard = guardStorage();

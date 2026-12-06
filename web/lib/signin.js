@@ -237,6 +237,9 @@ export const ACCOUNT_TEXT = {
     SIGN_IN_REQUIRED: "Your bot can't pick up the address: the sign-in for this setup was not accepted. Ask your bot for a new link.",
     SIGN_IN_EXPIRED: "Your bot can't pick up the address: the sign-in for this setup was not accepted. Ask your bot for a new link.",
   },
+  // collectOther: any other reason while waiting for the pick-up, in the
+  // page's words.
+  collectOther: "Your bot can't pick up the address yet. Ask your bot for a new link.",
   // The link of a direct access, after the approval: a code with a target
   // waits for the engine's collect, a connect-only code for the person's
   // yes in the chat.
@@ -246,13 +249,17 @@ export const ACCOUNT_TEXT = {
     late: (bot) => `${bot} hasn't picked it up yet. Tell it to check its status. If ${bot} runs an older BasaltDB, it can't link to your account: update it, then ask it to run its setup again and open the new link.`,
     afterYes: (bot) => `Once you say yes in the chat, ${bot} is linked to your BasaltVault account.`,
     upgrade: "To link your bot to your account, ask it to run its setup again and open the new link.",
+    // unavailableEnded: the wait of a code with a target ended while the
+    // accounts could not be reached.
+    unavailableEnded: (bot) => `BasaltVault accounts can't be reached right now, so ${bot} isn't linked. Ask ${bot} to run its setup again and open the new link.`,
+    // notYet: any other reason, in the page's words.
+    notYet: (bot) => `${bot} isn't linked yet. Ask ${bot} to run its setup again and open the new link.`,
     // A refusal of the account service for the access, by reason.
     refusals: {
       ACCESS_OTHER_ACCOUNT: (bot) => `${bot} isn't linked to your account: its database access belongs to another BasaltVault account. Revoke the access in that account, then ask ${bot} to run its setup again and open the new link.`,
       ACCOUNT_DELETED: (bot) => `${bot} isn't linked: the BasaltVault account this setup was approved with was deleted. Ask ${bot} to run its setup again and open the new link.`,
       REVOKED: (bot) => `${bot} isn't linked: its database access was revoked in your BasaltVault account. Ask ${bot} to run its setup again and open the new link.`,
       ACCOUNT_SERVICE_UNAVAILABLE: () => "BasaltVault accounts can't be reached right now. This page keeps trying while it is open.",
-      DATABASE_LIMIT: (bot) => `${bot} isn't linked: this account already uses the relay for another database. Revoke it in the console, then ask ${bot} to run its setup again and open the new link.`,
       SIGN_IN_REQUIRED: (bot) => `${bot} isn't linked: the sign-in for this setup was not accepted. Ask ${bot} to run its setup again and open the new link.`,
       SIGN_IN_EXPIRED: (bot) => `${bot} isn't linked: the sign-in for this setup was not accepted. Ask ${bot} to run its setup again and open the new link.`,
     },
@@ -273,17 +280,17 @@ export function accountRefusalText(reason, databaseInUse) {
 // collectRefusalText is the waiting line for HandoffStatus's collectRefusal.
 export function collectRefusalText(r) {
   if (!r || typeof r !== "object") return "";
-  const t = ACCOUNT_TEXT.collect[r.reason];
+  const t = Object.hasOwn(ACCOUNT_TEXT.collect, r.reason) ? ACCOUNT_TEXT.collect[r.reason] : undefined;
   if (typeof t === "function") return t(databaseInUseText(r.databaseInUse));
   if (typeof t === "string") return t;
-  return typeof r.message === "string" ? r.message : "";
+  return ACCOUNT_TEXT.collectOther;
 }
 
 // linkRefusalText is the line for HandoffStatus's collectRefusal while the
 // page waits for a direct access's link.
 export function linkRefusalText(r, bot) {
   if (!r || typeof r !== "object") return "";
-  const t = ACCOUNT_TEXT.link.refusals[r.reason];
+  const t = Object.hasOwn(ACCOUNT_TEXT.link.refusals, r.reason) ? ACCOUNT_TEXT.link.refusals[r.reason] : undefined;
   if (typeof t === "function") return t(bot);
-  return typeof r.message === "string" ? r.message : "";
+  return ACCOUNT_TEXT.link.notYet(bot);
 }

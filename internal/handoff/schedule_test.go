@@ -53,7 +53,7 @@ func TestScheduleSpacesEveryCall(t *testing.T) {
 	still := time.Now()
 	frozen := NewSchedule(gap, func() time.Time { return still })
 	require.NoError(t, frozen.Wait(context.Background()))
-	require.NoError(t, frozen.Wait(context.Background()))
+	require.ErrorAs(t, frozen.Wait(context.Background()), &rl, "a still clock ends the wait, refused, not let through")
 
 	var none *Schedule
 	require.NoError(t, none.Wait(context.Background()), "no schedule: at once")
@@ -62,6 +62,32 @@ func TestScheduleSpacesEveryCall(t *testing.T) {
 
 // A client on the schedule takes its turn for Collect and Link, and a
 // RATE_LIMITED answer to either holds the other back.
+// A RATE_LIMITED answer that comes while a call waits out an earlier one
+// holds it back too, however many come: the call is never let through
+// while one holds.
+func TestScheduleHoldsEveryLaterRateLimited(t *testing.T) {
+	t.Parallel()
+	const step = 100 * time.Millisecond
+	s := NewSchedule(time.Millisecond, time.Now)
+	s.Limited(step)
+	done := make(chan error, 1)
+	go func() { done <- s.Wait(context.Background()) }()
+	time.Sleep(step / 2)
+	s.Limited(2 * step) // during the first wait: ends at 2.5 steps
+	time.Sleep(step)
+	s.Limited(time.Hour) // during the second wait
+	select {
+	case err := <-done:
+		var rl *RateLimitedError
+		require.ErrorAs(t, err, &rl, "the third RATE_LIMITED holds the call back too")
+		require.Greater(t, rl.After, 50*time.Minute)
+	case <-time.After(10 * time.Second):
+		t.Fatal("the wait did not end")
+	}
+	var rl *RateLimitedError
+	require.ErrorAs(t, s.Wait(AtOnce(context.Background())), &rl, "and a status call")
+}
+
 func TestPacedClientSharesRateLimited(t *testing.T) {
 	t.Parallel()
 	svc := &linkService{err: &RateLimitedError{After: time.Hour}}

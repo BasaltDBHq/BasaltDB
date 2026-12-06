@@ -57,8 +57,9 @@ func atOnce(ctx context.Context) bool {
 }
 
 // Wait blocks until the next call may be made and takes its turn: nil, or
-// a *RateLimitedError when ctx is a status call's (AtOnce) and RATE_LIMITED
-// holds every call back, or ctx's error. A status call goes at once and
+// a *RateLimitedError when RATE_LIMITED still holds every call back (at once
+// for a status call, AtOnce; after waitChecks checks for a loop's), or ctx's
+// error. A status call goes at once and
 // never queues.
 func (s *Schedule) Wait(ctx context.Context) error {
 	if s == nil {
@@ -80,13 +81,18 @@ func (s *Schedule) Wait(ctx context.Context) error {
 		return ctx.Err()
 	}
 	defer func() { <-s.turn }()
-	// The time left, and once more after it: a RATE_LIMITED answer that came
-	// meanwhile holds this call back too. Never more, so a call ends even on
-	// a clock that stands still.
-	for range 2 {
+	// The time left, checked again after each wait: a RATE_LIMITED answer
+	// that came meanwhile holds this call back too. The call goes only once
+	// a check finds no time left; after waitChecks checks that still find
+	// some it is refused as rate limited, never let through, so a call ends
+	// even on a clock that stands still.
+	for check := 1; ; check++ {
 		wait := s.until()
 		if wait <= 0 {
 			break
+		}
+		if check == waitChecks {
+			return &RateLimitedError{After: wait}
 		}
 		t := time.NewTimer(wait)
 		select {
@@ -101,6 +107,12 @@ func (s *Schedule) Wait(ctx context.Context) error {
 	s.next = s.now().Add(s.gap)
 	return nil
 }
+
+// waitChecks is how many times a loop's call looks at the time left before
+// it gives up as rate limited: not a limit the contract sets, only an end
+// for a wait that keeps being pushed back (or a clock that stands still);
+// the loop asks again on its next turn.
+const waitChecks = 3
 
 // until is how long until the next call may be made.
 func (s *Schedule) until() time.Duration {

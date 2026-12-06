@@ -25,9 +25,9 @@
   <link rel="modulepreload" href="../lib/repair.js" integrity="sha384-HkJl9aDNug2+VopgohfSBPxXO+/AOQLiGndqOl2w/dv8zQ3JJzzjif2AyVXG19tI">
   <link rel="modulepreload" href="../lib/requestfile.js" integrity="sha384-xiJ/EJcVadxBsme/5iGzfgTEkh7Z8n3zEK7cAKo2UVGeU6MXwWS+7s1XVP6Cbarn">
   <link rel="modulepreload" href="../lib/scope.js" integrity="sha384-1kT1XOUjrzGXpysrmDKcCXoCWsWrcavn3T8SgAPLSoC7WLbf+Er7zzprfqz8uhNb">
-  <link rel="modulepreload" href="../lib/signin.js" integrity="sha384-fJIcPLwrrCoUgZj6rlAAetMm0iuIE6q8LEbptpL1ibbkLdRcfNdfLJ5em0wTWW3E">
+  <link rel="modulepreload" href="../lib/signin.js" integrity="sha384-RM9OvlA7RXpHGXUzeuvx/xoK2qmJBX+EudK6RQxFn8xGtojiGWZqR1nZPcbyVUWG">
   <link rel="modulepreload" href="../lib/transport.js" integrity="sha384-fmaF1B7m6aioKcEJxQqfEJUIzbf/1AkZfuiiV/jhdK47t9PoulK6uwbz6ho2AYws">
-  <script type="module" src="../lib/connect.js" integrity="sha384-1NYPjVajUupZ7q2MqvNdD05qQliIsLKoLypxYJH8O6NQSPb4EKn9gqcHolIM+ZKp"></script>
+  <script type="module" src="../lib/connect.js" integrity="sha384-WEpDYqPymxWZFnTXnybZLhM3cKi+08YK22KInMo++DzAsUIs99O4sn+egb7YrTHh"></script>
   <!-- sri:end -->
 </head>
 <body class="connect-page">
@@ -113,6 +113,7 @@
 
     <section id="s-paste" class="screen" hidden>
       <p id="signed-in" class="muted small" hidden><span id="signed-in-label"></span><strong id="signed-in-email"></strong> · <button id="signin-other" type="button" class="link"></button></p>
+      <p id="signin-off" class="muted small" hidden></p>
       <h1><label for="database-url">Paste your database connection string</label></h1>
       <div class="secret-field">
         <input id="database-url" class="text" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="postgresql://…">

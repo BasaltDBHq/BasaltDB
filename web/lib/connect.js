@@ -21,7 +21,7 @@ import { removalCode, startTabs } from "./remove.js";
 import { ENTITY_WORDS, Labels, MAX_LABELS, answersFor, fingerprintText, hostOf, labelOf, restNote, tableName, trustRootFrom, trustText } from "./picks.js";
 import { ADD_AGAIN, activePasskeys, checkView, passkeyLabel, passkeyLine, revokeLines, signalRemoved, unlabeledColumns } from "./connectupdate.js";
 import { confirmView, factsDiffer, paintConfirm, stringFacts } from "./confirm.js";
-import { ACCOUNT_REASONS, ACCOUNT_TEXT, WEB_ONLY, accountFrom, accountRefusalText, beginSignIn, collectRefusalText, completeSignIn, databaseInUseText, isSignInReturn, summaryNetwork } from "./signin.js";
+import { ACCOUNT_REASONS, ACCOUNT_TEXT, DIRECT, RELAY, accessOf, accountFrom, accountRefusalText, beginSignIn, collectRefusalText, completeSignIn, databaseInUseText, isSignInReturn, linkRefusalText } from "./signin.js";
 
 // The pieces the local setup page shares with this one.
 export { ENTITY_WORDS, Labels, MAX_LABELS, answersFor, fingerprintText, hostOf, labelOf, restNote, tableName, trustRootFrom, trustText };
@@ -36,7 +36,7 @@ export const PAGE_HOST = "portal.basaltvault.app";
 // WAITLIST is where the final screen's optional line points: a plain link,
 // opened in a new tab. The page sends nothing there itself.
 export const WAITLIST = "https://basaltvault.app/#waitlist";
-// The sign-in of a web-only code (CONTRACT.md, Accounts on the connect
+// The sign-in of every setup code (CONTRACT.md, Accounts on the connect
 // service): BasaltVault's Google client id, and where Google sends the
 // person back. This is the production client; a staging build swaps it
 // (scripts/portal-hosts.mjs --google-client-id).
@@ -44,6 +44,8 @@ export const GOOGLE_CLIENT_ID = "898018732372-smggnvcispp4d72piht3s32ut96sl4jq.a
 export const SIGNIN_REDIRECT = `${PORTAL}/connect/`;
 
 const TRY_AGAIN_LINE = "Try again later, or ask your bot for a new link.";
+// GONE_LINE: the set-up ticket was refused or expired before the pick-up.
+const GONE_LINE = "Your bot hasn't picked it up yet. Tell it to check its status; if it still waits, open the link from your bot again.";
 
 // A setup code is at most 1500 characters (CONTRACT.md, The setup code).
 export const MAX_CODE_CHARS = 1500;
@@ -84,6 +86,13 @@ export class Refusal extends Error {
     this.trustRoot = trustRoot;
     this.databaseInUse = databaseInUse;
   }
+}
+
+// collectRefusalFrom is HandoffStatus's collectRefusal, or null.
+function collectRefusalFrom(out) {
+  const r = out?.collectRefusal;
+  if (!r || typeof r !== "object" || typeof r.reason !== "string") return null;
+  return { reason: r.reason, message: typeof r.message === "string" ? r.message : "", databaseInUse: databaseInUseFrom(r.reason, r.databaseInUse) };
 }
 
 // databaseInUseFrom keeps only the host and tenant of a refusal's
@@ -411,12 +420,15 @@ export class Flow {
   // #trustRoot is the SHA-256 the person trusted, sent with CheckSetup and
   // RunSetup; "" when they trusted none.
   #trustRoot = "";
-  // #signIn is the ID token of a web-only code's sign-in, sent with
-  // CheckSetup and RunSetup: in this field only, never stored.
+  // #signIn is the ID token of the sign-in, sent with CheckSetup and
+  // RunSetup: in this field only, never stored.
   #signIn = "";
 
-  constructor({ fetch: fetchFn, credentials, sleep = defaultSleep, now = () => Date.now() }) {
+  // googleClientId is the page's configuration: without one, only a
+  // web-only code waits for a sign-in, and any other goes on without.
+  constructor({ fetch: fetchFn, credentials, sleep = defaultSleep, now = () => Date.now(), googleClientId = GOOGLE_CLIENT_ID }) {
     this.fetch = fetchFn;
+    this.signInOn = typeof googleClientId === "string" && googleClientId !== "";
     this.credentials = credentials;
     this.sleep = sleep;
     this.now = now;
@@ -429,9 +441,9 @@ export class Flow {
     this.check = null;
     // asking is the certificate authority the trust step asks about.
     this.asking = null;
-    // network is the code's network: WEB_ONLY, or "".
-    this.network = "";
-    // email is who the person signed in as, for a web-only code.
+    // access is the database access the code makes: RELAY, DIRECT or "".
+    this.access = "";
+    // email is who the person signed in as.
     this.email = "";
     this.pastedHost = "";
   }
@@ -447,9 +459,8 @@ export class Flow {
     this.code = code;
     this.summary = summary;
     this.challenge = challenge;
-    // Only a connect-only code may be web-only (CONTRACT.md, The setup
-    // code, network). The summary says so; the page never decodes the code.
-    this.network = isConnectOnly(summary) ? summaryNetwork(summary) : "";
+    // The summary says which access; the page never decodes the code.
+    this.access = accessOf(summary);
     this.step = this.needsSignIn ? "signin" : "bot";
     return summary;
   }
@@ -458,15 +469,22 @@ export class Flow {
   // a BasaltVault account and its engine connects through the database
   // relay (CONTRACT.md, Accounts on the connect service).
   get webOnly() {
-    return this.network === WEB_ONLY;
+    return this.access === RELAY;
   }
 
   get signedIn() {
     return this.#signIn !== "";
   }
 
+  // wantsSignIn: every code signs in, right after it is read. Without a
+  // Google client id only a web-only code waits for one, which the service
+  // always needs; any other goes on without.
+  get wantsSignIn() {
+    return this.webOnly || this.signInOn;
+  }
+
   get needsSignIn() {
-    return this.webOnly && !this.signedIn;
+    return this.wantsSignIn && !this.signedIn;
   }
 
   // exchangeSignIn is the return from Google: ExchangeSignIn with the
@@ -486,7 +504,7 @@ export class Flow {
   // service refused the sign-in: the token, the email, the pasted string
   // and everything CheckSetup returned are dropped.
   signInAgain() {
-    if (!this.webOnly) throw new Error("this code has no sign-in");
+    if (!this.wantsSignIn) throw new Error("this page has no sign-in");
     this.#signIn = "";
     this.email = "";
     this.#databaseUrl = "";
@@ -501,7 +519,7 @@ export class Flow {
   // #signInRefused: a refusal of the sign-in itself sends the person back
   // to the sign-in.
   #signInRefused(err) {
-    if (this.webOnly && err instanceof Refusal && (err.reason === "SIGN_IN_EXPIRED" || err.reason === "SIGN_IN_REQUIRED")) {
+    if (this.wantsSignIn && err instanceof Refusal && (err.reason === "SIGN_IN_EXPIRED" || err.reason === "SIGN_IN_REQUIRED")) {
       this.signInAgain();
       return true;
     }
@@ -654,7 +672,7 @@ export class Flow {
   async #check(loop = null) {
     const req = { code: this.code, databaseUrl: this.#databaseUrl };
     if (this.#trustRoot !== "") req.trustRoot = this.#trustRoot;
-    if (this.webOnly) req.signIn = this.#signIn;
+    if (this.signedIn) req.signIn = this.#signIn;
     const out = await call(this.fetch, "CheckSetup", req);
     if (loop?.cancelled) return;
     this.check = {
@@ -680,8 +698,9 @@ export class Flow {
       // For a code with a target: every active passkey of the database
       // (CONTRACT.md, Update on the connect page).
       passkeys: activePasskeys(out.passkeys),
-      // A web-only code: the account it runs under and its limits.
-      account: this.webOnly ? accountFrom(out.account) : null,
+      // With a sign-in: the account it runs under and, for a relay
+      // access, its limits.
+      account: this.signedIn ? accountFrom(out.account) : null,
     };
     this.#ticket = typeof out.ticket === "string" ? out.ticket : "";
   }
@@ -801,10 +820,10 @@ export class Flow {
   async runSetup(answers, choices = {}) {
     if (this.step !== "questions") throw new Error("not at the approve step");
     if (this.passkeyMissing) throw new Refusal("PASSKEY_REQUIRED", "Create the passkey first.");
-    if (this.webOnly && !this.check?.account) throw new Refusal("NO_ACCOUNT", ACCOUNT_TEXT.noAccount);
+    if (this.signedIn && !this.check?.account) throw new Refusal("NO_ACCOUNT", ACCOUNT_TEXT.noAccount);
     const req = { code: this.code, databaseUrl: this.#databaseUrl, answers };
     if (this.#trustRoot !== "") req.trustRoot = this.#trustRoot;
-    if (this.webOnly) req.signIn = this.#signIn;
+    if (this.signedIn) req.signIn = this.#signIn;
     let sentPasskey = false;
     if (!this.check.alreadyRan) {
       if (Array.isArray(choices.includedTables)) req.includedTables = choices.includedTables;
@@ -840,15 +859,23 @@ export class Flow {
     }
   }
 
-  // watch polls HandoffStatus with the set-up ticket until the engine
-  // collects the address, telling onState "waiting", "late" (after 2
-  // minutes), "collected" or "gone" (the ticket was refused or expired).
-  // For a web-only code, "refused" with the newest refusal of the
-  // engine's collect (collectRefusal); the engine keeps asking, so the
-  // watch goes on.
-  async watch(loop, onState) {
+  // watch polls HandoffStatus with the set-up ticket, telling onState
+  // "waiting", "late" (2 minutes without a pick-up), "collected", "gone"
+  // (the ticket was refused or expired) and "refused" with the newest
+  // refusal of the account service for the hold (collectRefusal), which
+  // may clear, so the watch goes on. mode says when it ends: "pickup" at
+  // the pick-up; "link" (a code with a target that makes a direct access)
+  // once collected with no refusal ("collected" then means linked), or
+  // after 2 minutes, "late" only when nothing was collected; "yes" (a
+  // connect-only code that makes a direct access) not at the pick-up,
+  // whose refusal can only come after the person's yes, but when the
+  // hold's 30 minutes are up. In "yes" mode a refusal that clears is
+  // followed by "collected" again.
+  async watch(loop, onState, mode = "pickup") {
     const start = this.now();
     let late = false;
+    let collected = false;
+    let wasRefused = false;
     onState("waiting");
     while (!loop.cancelled && this.#ticket !== "") {
       let out = null;
@@ -866,18 +893,23 @@ export class Flow {
         }
       }
       if (loop.cancelled) return;
+      const refused = collectRefusalFrom(out);
       if (out && out.state === "COLLECTED" && out.phase !== "PREVIEW") {
-        onState("collected");
-        return;
+        const first = !collected;
+        collected = true;
+        if (mode === "pickup" || (mode === "link" && !refused)) {
+          onState("collected");
+          return;
+        }
+        if (mode === "yes" && (first || (wasRefused && !refused))) onState("collected");
       }
-      const refused = out?.collectRefusal;
-      if (refused && typeof refused === "object" && typeof refused.reason === "string") {
-        onState("refused", { reason: refused.reason, message: typeof refused.message === "string" ? refused.message : "", databaseInUse: databaseInUseFrom(refused.reason, refused.databaseInUse) });
-      }
+      if (out) wasRefused = refused !== null;
+      if (refused) onState("refused", refused);
       const elapsed = this.now() - start;
       if (!late && elapsed >= LATE_MS) {
         late = true;
-        onState("late");
+        if (!collected) onState("late");
+        if (mode === "link") return;
       }
       if (elapsed >= WATCH_MS) return;
       await this.sleep(POLL_MS);
@@ -990,13 +1022,14 @@ function mark(id, state, text) {
 // credentials and, for the tests, sleep, now and history.
 export function start(env) {
   const { location } = env;
-  // The tab's session storage, read only for a web-only code's sign-in.
+  // The tab's session storage, read only for the sign-in.
   const storage = () => env.storage ?? globalThis.sessionStorage;
   if (location.origin !== PORTAL) {
     fail(`This page only runs at ${PORTAL}. Close it: the address bar shows another site.`);
     return null;
   }
-  const flow = new Flow(env);
+  const clientId = env.googleClientId ?? GOOGLE_CLIENT_ID;
+  const flow = new Flow({ ...env, googleClientId: clientId });
   setText("host", PAGE_HOST);
   show("main");
   // Two tabs: Connect a bot (the default) and Remove BasaltDB, which needs
@@ -1077,7 +1110,9 @@ export function start(env) {
       setText("fingerprint", typeof s.fingerprint === "string" ? s.fingerprint : "");
       fillDetails(s, flow.connectOnly, flow.now(), expires);
       if (flow.step === "signin") {
-        if (!returning) showSignIn("");
+        // Without a Google client id a web-only code waits here, and the
+        // page says why at once.
+        if (!returning) showSignIn(clientId ? "" : ACCOUNT_TEXT.signInUnavailable);
         return;
       }
       go("s-bot");
@@ -1108,14 +1143,14 @@ export function start(env) {
     }
   });
 
-  // ---- 1a: sign in, for a web-only code (CONTRACT.md, Accounts on the
+  // ---- 1a: sign in, for every code (CONTRACT.md, Accounts on the
   // connect service, Sign-in on the connect page) ----
   const showSignIn = (problem) => {
     newLoop();
     setText("signin-title", ACCOUNT_TEXT.signInTitle);
-    setText("signin-lead", ACCOUNT_TEXT.signInLead(bot()));
+    setText("signin-lead", ACCOUNT_TEXT.signInLead(bot(), flow.access));
     setText("signin-go", ACCOUNT_TEXT.signInButton);
-    setText("signin-note", ACCOUNT_TEXT.signInNote);
+    setText("signin-note", ACCOUNT_TEXT.signInNote(flow.access));
     setText("signin-error", problem);
     show("signin-error", problem !== "");
     go("s-signin");
@@ -1124,7 +1159,6 @@ export function start(env) {
   // signIn keeps the three values and leaves for Google; the page loads
   // again on the way back.
   const signIn = async (chooseAccount) => {
-    const clientId = env.googleClientId ?? GOOGLE_CLIENT_ID;
     if (!clientId) {
       showSignIn(ACCOUNT_TEXT.signInUnavailable);
       return;
@@ -1151,7 +1185,7 @@ export function start(env) {
 
   // Use another account: the token and anything pasted are dropped.
   $("signin-other").addEventListener("click", () => {
-    if (!flow.webOnly) return undefined;
+    if (!flow.signedIn) return undefined;
     newLoop();
     flow.signInAgain();
     showSignIn("");
@@ -1203,8 +1237,13 @@ export function start(env) {
 
   // checkRefused routes a refusal of CheckSetup or RunSetup: the sign-in,
   // the account, or the paste step with its message.
+  // signInNotHere: the service needs a sign-in this page cannot offer
+  // (no Google client id), so the setup cannot finish here.
+  const signInNotHere = (err) => !flow.wantsSignIn && err instanceof Refusal && (err.reason === "SIGN_IN_REQUIRED" || err.reason === "SIGN_IN_EXPIRED");
+
   const checkRefused = (err, pasteText) => {
     if (flow.step === "signin") showSignIn(refusalText(err));
+    else if (signInNotHere(err)) showPaste(ACCOUNT_TEXT.signInNotHere);
     else if (err instanceof Refusal && (err.reason === "DATABASE_LIMIT" || err.reason === "ACCESS_OTHER_ACCOUNT")) showAccountRefused(err);
     else showPaste(pasteText);
   };
@@ -1301,7 +1340,11 @@ export function start(env) {
     if (flow.step === "questions" || flow.step === "trust") flow.backToPaste();
     hideString();
     setText("disclosure", disclosure(flow.summary));
-    show("signed-in", flow.webOnly && flow.signedIn);
+    show("signed-in", flow.signedIn);
+    // Without a Google client id, a code that is not web-only runs
+    // without a sign-in, and the page says so.
+    show("signin-off", !flow.wantsSignIn);
+    setText("signin-off", ACCOUNT_TEXT.signInOff);
     setText("signed-in-label", `${ACCOUNT_TEXT.signedInAs} `);
     setText("signed-in-email", flow.email);
     setText("signin-other", ACCOUNT_TEXT.useAnother);
@@ -1768,20 +1811,28 @@ export function start(env) {
     setText("ap-counts", parts.join(" · "));
     show("ap-counts", parts.length > 0);
     show("ap-limits", flow.summary.kind !== "UPGRADE" && !c.alreadyRan && !c.nothingToDo);
-    // A web-only code: the database relay notice and the account, above
-    // Approve. No account, no Approve.
+    // A web-only code: the database relay notice. With a sign-in, the
+    // account line, above Approve; no account, no Approve. A setup run
+    // without a sign-in shows no account line and can be approved.
     accountRefused = false;
     show("ap-refused", false);
     show("ap-relay", flow.webOnly);
     setText("ap-relay-title", ACCOUNT_TEXT.relayTitle);
     setText("ap-relay-text", ACCOUNT_TEXT.relayText(c.database?.host ?? flow.pastedHost));
     setText("ap-relay-sees", ACCOUNT_TEXT.relaySees);
-    const account = flow.webOnly ? c.account : null;
-    setText("ap-account", account ? ACCOUNT_TEXT.accountLine(account) : flow.webOnly ? ACCOUNT_TEXT.noAccount : "");
-    show("ap-account", flow.webOnly);
-    $("approve").disabled = flow.webOnly && !account;
+    const account = flow.signedIn ? c.account : null;
+    setText("ap-account", account ? accountLine(account) : flow.signedIn ? ACCOUNT_TEXT.noAccount : "");
+    show("ap-account", flow.signedIn);
+    $("approve").disabled = flow.signedIn && !account;
     setText("approve-status", "");
     go("s-approve");
+  };
+
+  // accountLine is the account line by the access the code makes.
+  const accountLine = (account) => {
+    if (flow.access === RELAY) return ACCOUNT_TEXT.accountLine(account);
+    if (flow.access === DIRECT) return ACCOUNT_TEXT.directLine(account, bot());
+    return ACCOUNT_TEXT.plainLine(account);
   };
 
   $("approve").addEventListener("click", async () => {
@@ -1842,7 +1893,7 @@ export function start(env) {
       }
       return;
     }
-    if (flow.step === "signin" || (err instanceof Refusal && (err.reason === "DATABASE_LIMIT" || err.reason === "ACCESS_OTHER_ACCOUNT"))) {
+    if (flow.step === "signin" || signInNotHere(err) || (err instanceof Refusal && (err.reason === "DATABASE_LIMIT" || err.reason === "ACCESS_OTHER_ACCOUNT"))) {
       checkRefused(err, "");
       return;
     }
@@ -1871,7 +1922,9 @@ export function start(env) {
     const problem = result.reconnected || (flow.passkey && !result.sentPasskey) ? "" : compareCheckCodes(mine, result.passkeys);
     setText("check-problem", problem);
     show("check-problem", problem !== "");
-    if (result.handoff) {
+    // Only a connect-only code's bot asks about the database; a code with a
+    // target gets a ticket to wait for its link.
+    if (result.handoff && flow.connectOnly) {
       setText("chat-text", mine ? `${bot()} will ask you to confirm the database and show this passkey code:` : `${bot()} will ask you to confirm the database.`);
     } else {
       setText("chat-text", mine ? `Tell ${bot()} "done" so it checks now. It names this passkey code when it picks up the setup:` : `Tell ${bot()} "done" so it checks now.`);
@@ -1880,10 +1933,20 @@ export function start(env) {
     show("back", false);
     if (!result.handoff) {
       mark("done-pickup", "hidden", "");
-      setText("pickup-text", "");
+      // A code that makes no access links nothing: an UPGRADE code's bot
+      // links on its own setup link.
+      setText("pickup-text", flow.signedIn && flow.access === "" && flow.summary.kind === "UPGRADE" ? ACCOUNT_TEXT.link.upgrade : "");
       return;
     }
     const mine2 = newLoop();
+    if (flow.signedIn && flow.access === DIRECT && !flow.connectOnly) {
+      await watchLink(mine2);
+      return;
+    }
+    // A connect-only direct access links on the person's yes in the chat,
+    // so the page keeps asking after the pick-up.
+    const yes = flow.signedIn && flow.access === DIRECT;
+    let picked = false;
     await flow.watch(mine2, (state, refused) => {
       if (state === "waiting") {
         mark("done-pickup", "wait", `${bot()} picked up the address`);
@@ -1891,14 +1954,55 @@ export function start(env) {
       } else if (state === "late") {
         setText("pickup-text", "Your bot hasn't picked it up yet. Tell it to check its status.");
       } else if (state === "refused") {
-        setText("pickup-text", collectRefusalText(refused));
+        setText("pickup-text", yes ? linkRefusalText(refused, bot()) : collectRefusalText(refused));
       } else if (state === "collected") {
+        picked = true;
         mark("done-pickup", "ok", `${bot()} picked up the address`);
-        setText("pickup-text", `Your bot picked up the address of ${db?.line ?? "your database"}. It will ask you in the chat to confirm this database.`);
-      } else {
-        setText("pickup-text", "Your bot hasn't picked it up yet. Tell it to check its status; if it still waits, open the link from your bot again.");
+        const line = `Your bot picked up the address of ${db?.line ?? "your database"}. It will ask you in the chat to confirm this database.`;
+        setText("pickup-text", yes ? `${line} ${ACCOUNT_TEXT.link.afterYes(bot())}` : line);
+      } else if (!picked) {
+        // Gone before the pick-up; after it, the hold's end changes nothing
+        // the page said.
+        setText("pickup-text", GONE_LINE);
       }
-    });
+    }, yes ? "yes" : "pickup");
+  };
+
+  // watchLink waits for the link of a code with a target that makes a
+  // direct access: its engine's collect links it (CONTRACT.md, Sign-in on
+  // the connect page, The link, after the approval).
+  const watchLink = async (mine) => {
+    let last = "";
+    // refusal is the newest refusal the wait showed, or null when none
+    // came.
+    let refusal = null;
+    await flow.watch(mine, (state, refused) => {
+      last = state;
+      if (state === "waiting") {
+        mark("done-pickup", "wait", ACCOUNT_TEXT.link.waiting(bot()));
+        setText("pickup-text", "");
+      } else if (state === "refused") {
+        refusal = refused;
+        setText("pickup-text", linkRefusalText(refused, bot()));
+      } else if (state === "collected") {
+        mark("done-pickup", "hidden", "");
+        setText("pickup-text", ACCOUNT_TEXT.link.linked(bot()));
+      } else if (state === "late") {
+        mark("done-pickup", "hidden", "");
+        setText("pickup-text", ACCOUNT_TEXT.link.late(bot()));
+      } else {
+        // Gone: after a refusal its words stay (the bot did pick it up),
+        // but the page no longer says it keeps trying.
+        mark("done-pickup", "hidden", "");
+        if (!refusal) setText("pickup-text", GONE_LINE);
+        else if (refusal.reason === "ACCOUNT_SERVICE_UNAVAILABLE") setText("pickup-text", ACCOUNT_TEXT.link.unavailableEnded(bot()));
+      }
+    }, "link");
+    // The wait ended on a refusal: its words stay, the spinner goes, and
+    // the page no longer says it keeps trying.
+    if (last !== "refused" || mine.cancelled) return;
+    mark("done-pickup", "hidden", "");
+    if (refusal?.reason === "ACCOUNT_SERVICE_UNAVAILABLE") setText("pickup-text", ACCOUNT_TEXT.link.unavailableEnded(bot()));
   };
 
   // ---- Back ----

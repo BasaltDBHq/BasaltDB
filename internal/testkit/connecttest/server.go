@@ -729,6 +729,13 @@ func (s *Server) ExchangeSignIn(context.Context, *connect.Request[connectv1.Exch
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("the stand-in connect service has no sign-in"))
 }
 
+// LinkAccess is not served: the stand-in has no account service and links
+// nothing, and an engine ends its link on unimplemented (CONTRACT.md,
+// Accounts on the connect service, The engine's signed link).
+func (s *Server) LinkAccess(context.Context, *connect.Request[connectv1.LinkAccessRequest]) (*connect.Response[connectv1.LinkAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("the stand-in connect service links no access"))
+}
+
 // RenewRelayGrant is not served: the stand-in signs no relay grant.
 func (s *Server) RenewRelayGrant(context.Context, *connect.Request[connectv1.RenewRelayGrantRequest]) (*connect.Response[connectv1.RenewRelayGrantResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("the stand-in connect service renews no relay grant"))

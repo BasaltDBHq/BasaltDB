@@ -125,7 +125,8 @@ func TestChannelSpecMatchesContract(t *testing.T) {
 		"context-vault-auth": ContextVaultAuth, "context-session": ContextSession, "context-receipt": ContextReceipt,
 		"context-box-key": ContextBoxKey, "context-rotate": ContextRotate,
 		"context-connect-collect": ContextConnectCollect, "context-connect-reach": ContextConnectReach,
-		"context-connect-removed": ContextConnectRemoved, "context-connect-renew": ContextConnectRenew,
+		"context-connect-removed": ContextConnectRemoved, "context-connect-link": ContextConnectLink,
+		"context-connect-renew": ContextConnectRenew,
 		"context-db-relay-auth": ContextDBRelayAuth,
 	}
 	for key, want := range contexts {

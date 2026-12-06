@@ -56,6 +56,11 @@ service SetupService {
   // The engine: whether it can reach the address it collected, signed with
   // the same engine key. No database access.
   rpc ReportReach(ReportReachRequest) returns (ReportReachResponse);
+  // The engine, after the person's Yes to a connect-only setup's database:
+  // links that setup's direct database access to the account that ran it,
+  // only when the address the person confirmed is the hold's. Signed with
+  // the same engine key. No database access.
+  rpc LinkAccess(LinkAccessRequest) returns (LinkAccessResponse);
   // The page: whether the engine has collected the address, and what it
   // reported about reaching it. No database access.
   rpc HandoffStatus(HandoffStatusRequest) returns (HandoffStatusResponse);
@@ -456,6 +461,24 @@ message ReportReachRequest {
 }
 
 message ReportReachResponse {}
+
+message LinkAccessRequest {
+  // As in CollectAddressRequest.
+  string setup_id = 1;
+  string engine_public_key = 2;
+  // RFC 3339 UTC, whole seconds: when the engine signed.
+  string time = 3;
+  // The address the person confirmed, as the engine collected it, in its
+  // canonical form: lowercase host, port, database, tenant. The service
+  // links only when it is the hold's address.
+  Target address = 4 [(sensitive) = true];
+  // ECDSA P-256 over the basalt-connect-link.1 context (CONTRACT.md,
+  // Accounts on the connect service, The engine's signed link), 64 bytes r
+  // and s, base64url.
+  string signature = 5;
+}
+
+message LinkAccessResponse {}
 
 message HandoffStatusRequest {
   string ticket = 1 [(sensitive) = true];

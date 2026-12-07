@@ -179,6 +179,12 @@ test("a name no setup code carries is not linked, and is not sent", async () => 
   assert.equal(c.calls.length, 0);
 });
 
+test("a console that holds the call is not available, not a blank page", async () => {
+  const hung = () => new Promise(() => {});
+  assert.deepEqual(await consoleClient(hung, { timeoutMs: 5 }).session(), { reason: UNAVAILABLE });
+  assert.deepEqual(await consoleClient(hung, { timeoutMs: 5 }).check(ENGINE, "bot"), { reason: UNAVAILABLE });
+});
+
 test("no answer, a broken answer or an answer without an email is never allowed", async () => {
   const down = async () => { throw new TypeError("Failed to fetch"); };
   assert.deepEqual(await consoleClient(down).session(), { reason: UNAVAILABLE });
@@ -302,5 +308,31 @@ test("every screen has words, and none names another account", () => {
   assert.equal(screenOf("register", SIGN_IN_REQUIRED).text, ACCOUNT_TEXT.signIn.registerText);
   for (const text of Object.values(ACCOUNT_TEXT).flatMap((v) => (typeof v === "object" ? Object.values(v) : [v])).filter((v) => typeof v === "string")) {
     assert.doesNotMatch(text, /plan|price|pay|billing/i, text);
+  }
+});
+
+// Every gated page runs the gate before it loads anything, and a page with
+// a short link passes its loader through the guard with the agent that
+// asked: the approval's agent, a revert's or a plugin approval's
+// requestedBy.
+test("the four pages run the check before they load, and guard their loader", async () => {
+  const { readFileSync } = await import("node:fs");
+  const pages = {
+    "approve.js": ["approvals", "r.binding.agent"],
+    "revert.js": ["reverts", "r.binding.requestedBy"],
+    "plugin.js": ["plugins", "r.binding.requestedBy"],
+    "register.js": ["register", null],
+  };
+  for (const [file, [name, agent]] of Object.entries(pages)) {
+    const src = readFileSync(new URL(file, import.meta.url), "utf8");
+    const main = src.slice(src.indexOf("function main("));
+    const gate = main.indexOf(`await accountGate("${name}")`);
+    assert.ok(gate >= 0, `${file} runs accountGate("${name}")`);
+    assert.ok(main.indexOf("if (!account.open) return;") > gate, `${file} stops when the gate is closed`);
+    const load = main.indexOf("loadOrPaste(");
+    assert.ok(load > gate, `${file} loads after the gate`);
+    if (agent === null) continue;
+    assert.ok(main.includes(`loadOrPaste(account.guard(loadRequest, (r) => agentName(${agent})), describe)`), `${file} guards its loader`);
+    assert.match(main, /if \(isAccountRefusal\(err\)\) \{\n\s+account\.refuse\(err\);\n\s+return;/, `${file} shows a refusal's screen`);
   }
 });

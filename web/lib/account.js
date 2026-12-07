@@ -186,33 +186,57 @@ function reasonField(bytes) {
   return bytes[1];
 }
 
-// consoleClient makes the three calls with the browser's credentials, so
-// the console's session cookie (its host's alone) goes with them. Each
-// answers { reason: ALLOWED, email } or { reason } with one of the screens.
-export function consoleClient(fetchFn) {
-  const call = async (method, body) => {
-    let res;
-    try {
-      res = await fetchFn(`${CONSOLE_API}/${SERVICE}/${method}`, {
-        method: "POST",
-        headers: { "content-type": "application/json", "connect-protocol-version": "1" },
-        body: JSON.stringify(body),
-        credentials: "include",
-        cache: "no-store",
-        referrerPolicy: "no-referrer",
-      });
-    } catch {
-      return { reason: UNAVAILABLE };
-    }
+// CALL_TIMEOUT_MS bounds each call to the console: one that has not
+// answered by then is UNAVAILABLE, so a held connection shows Try again
+// instead of a blank page.
+export const CALL_TIMEOUT_MS = 10000;
+
+// post sends one call and reads its answer as { ok, json }, or null when
+// none came in time.
+async function post(fetchFn, method, body, timeoutMs) {
+  const abort = typeof AbortController === "function" ? new AbortController() : null;
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      abort?.abort();
+      resolve(null);
+    }, timeoutMs);
+  });
+  const sent = (async () => {
+    const res = await fetchFn(`${CONSOLE_API}/${SERVICE}/${method}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "connect-protocol-version": "1" },
+      body: JSON.stringify(body),
+      credentials: "include",
+      cache: "no-store",
+      referrerPolicy: "no-referrer",
+      signal: abort?.signal,
+    });
     let json = null;
     try {
       json = JSON.parse(await res.text());
     } catch {
       json = null;
     }
-    if (!res.ok) return { reason: refusalOf(json) };
-    if (typeof json?.email !== "string" || json.email === "") return { reason: UNAVAILABLE };
-    return { reason: ALLOWED, email: json.email };
+    return { ok: res.ok, json };
+  })().catch(() => null);
+  try {
+    return await Promise.race([sent, late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// consoleClient makes the three calls with the browser's credentials, so
+// the console's session cookie (its host's alone) goes with them. Each
+// answers { reason: ALLOWED, email } or { reason } with one of the screens.
+export function consoleClient(fetchFn, { timeoutMs = CALL_TIMEOUT_MS } = {}) {
+  const call = async (method, body) => {
+    const got = await post(fetchFn, method, body, timeoutMs);
+    if (got === null) return { reason: UNAVAILABLE };
+    if (!got.ok) return { reason: refusalOf(got.json) };
+    if (typeof got.json?.email !== "string" || got.json.email === "") return { reason: UNAVAILABLE };
+    return { reason: ALLOWED, email: got.json.email };
   };
   return {
     // check asks whether the signed-in account owns the access of this
@@ -223,19 +247,10 @@ export function consoleClient(fetchFn) {
       return call("CheckPortalAccess", { engineId, agent });
     },
     session: () => call("GetPortalSession", {}),
+    // signOut ends the session; signed out or not, the next step signs in
+    // again, so its answer is not read.
     async signOut() {
-      try {
-        await fetchFn(`${CONSOLE_API}/${SERVICE}/SignOutPortal`, {
-          method: "POST",
-          headers: { "content-type": "application/json", "connect-protocol-version": "1" },
-          body: "{}",
-          credentials: "include",
-          cache: "no-store",
-          referrerPolicy: "no-referrer",
-        });
-      } catch {
-        // Signed out or not, the next step signs in again.
-      }
+      await post(fetchFn, "SignOutPortal", {}, timeoutMs);
     },
   };
 }

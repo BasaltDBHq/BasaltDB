@@ -88,7 +88,15 @@ type DirectGrants interface {
 	// this engine, the agent and a's host and port; ErrGrantNotOurs
 	// otherwise.
 	AdoptDirect(agent, token string, a setupcode.Address) error
+	// Supersede forgets agent's relay grant for a's host and port once a
+	// new access to that database was linked with no direct grant.
+	Supersede(agent string, a setupcode.Address) error
 }
+
+// acceptedEvery is how often the engine calls again for a link the
+// service accepted without a grant: the grant's renewal cadence, half its
+// 10-minute life, not every 15 seconds for the whole collect window.
+const acceptedEvery = 5 * time.Minute
 
 // LinkerOptions build a Linker.
 type LinkerOptions struct {
@@ -110,6 +118,9 @@ type Linker struct {
 	collected map[string]bool
 	// skewed are the agents whose last call was refused CLOCK_SKEW.
 	skewed map[string]bool
+	// accepted are the setups whose link the service accepted without a
+	// grant, with when the engine calls again (acceptedEvery).
+	accepted map[string]time.Time
 }
 
 // NewLinker is the link loop of o.
@@ -117,11 +128,12 @@ func NewLinker(o LinkerOptions) *Linker {
 	if o.Files == nil || o.Client == nil || o.Grants == nil || o.Log == nil || o.Now == nil {
 		panic("handoff: a linker needs its files, a client, the grants, a logger and a clock")
 	}
-	return &Linker{o: o, nudge: make(chan struct{}, 1), collected: map[string]bool{}, skewed: map[string]bool{}}
+	return &Linker{o: o, nudge: make(chan struct{}, 1), collected: map[string]bool{}, skewed: map[string]bool{}, accepted: map[string]time.Time{}}
 }
 
-// Run reads engine.json and makes the calls every 15 seconds, and at once
-// after Nudge, until ctx ends.
+// Run reads engine.json and makes the calls every 15 seconds (a link
+// accepted without a grant every acceptedEvery), and at once after Nudge,
+// until ctx ends.
 func (l *Linker) Run(ctx context.Context) {
 	for {
 		l.Step(ctx)
@@ -138,7 +150,8 @@ func (l *Linker) Run(ctx context.Context) {
 }
 
 // Nudge has the loop read engine.json and call at once (a status call),
-// without waiting for it: the calls still take their turn on the schedule.
+// without waiting for it: the calls still take their turn on the schedule,
+// and a link accepted without a grant still waits its acceptedEvery.
 func (l *Linker) Nudge() {
 	select {
 	case l.nudge <- struct{}{}:
@@ -169,6 +182,9 @@ func (l *Linker) Step(ctx context.Context) {
 		w, ok := l.work(a)
 		if !ok {
 			l.setSkewed(a.Name, false)
+			continue
+		}
+		if l.waiting(w.id) {
 			continue
 		}
 		if !l.call(ctx, w) {
@@ -232,9 +248,10 @@ func (l *Linker) linkWork(agent string, lk config.Link, now time.Time) (linkWork
 // a grant the engine took for the linked address.
 func (l *Linker) call(ctx context.Context, w linkWork) bool {
 	var (
-		err   error
-		grant string
-		at    setupcode.Address
+		err      error
+		grant    string
+		at       setupcode.Address
+		accepted bool
 	)
 	if w.target != nil {
 		var got Collected
@@ -242,13 +259,16 @@ func (l *Linker) call(ctx context.Context, w linkWork) bool {
 		// The hold tells the engine the setup ran: only a SET_UP hold of the
 		// code's own target counts, and only its grant is taken.
 		if err == nil && got.SetUp() && got.Address.Canonical() == w.target.Canonical() {
-			grant, at = got.RelayGrant, *w.target
+			grant, at, accepted = got.RelayGrant, *w.target, true
 		}
 	} else {
 		grant, err = l.o.Client.Link(ctx, w.id, w.fingerprint, *w.address)
-		at = *w.address
+		at, accepted = *w.address, err == nil
 	}
-	done := err == nil && l.adopt(w, grant, at)
+	done := accepted && l.adopt(w, grant, at)
+	if accepted && !done {
+		l.acceptedWithoutGrant(w, grant, at)
+	}
 	var rl *RateLimitedError
 	switch {
 	case ctx.Err() != nil:
@@ -298,6 +318,33 @@ func (l *Linker) adopt(w linkWork, grant string, at setupcode.Address) bool {
 		return false
 	}
 	return true
+}
+
+// acceptedWithoutGrant handles a link the service accepted with no grant
+// the engine took: it calls again only every acceptedEvery. When the
+// answer carried no grant at all, the new access to at's database is
+// linked, so a relay grant of the old access for it is forgotten
+// (Supersede). An answer with a grant the engine refused forgets nothing:
+// a relay access's own SET_UP hold carries its relay grant, which
+// AdoptDirect refuses.
+func (l *Linker) acceptedWithoutGrant(w linkWork, grant string, at setupcode.Address) {
+	if grant == "" {
+		if err := l.o.Grants.Supersede(w.agent, at); err != nil {
+			l.o.Log.Warn("forget the relay grant of the database's old access", "setupId", w.id, "err", err)
+		}
+	}
+	l.mu.Lock()
+	l.accepted[w.id] = l.o.Now().Add(acceptedEvery)
+	l.mu.Unlock()
+}
+
+// waiting reports whether setup id's link was accepted without a grant and
+// its next call is not due yet.
+func (l *Linker) waiting(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	next, ok := l.accepted[id]
+	return ok && l.o.Now().Before(next)
 }
 
 // drop deletes agent's link for setup id, once it is done or its window

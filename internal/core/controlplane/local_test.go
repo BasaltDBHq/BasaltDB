@@ -28,6 +28,9 @@ func TestTheLocalBuildIsLocal(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("the local build's control plane is %+v, want %+v", got, want)
 	}
+	if controlplane.DirectGrants() {
+		t.Error("the local connect audience is also its relay host: no grant may read as a direct access's")
+	}
 	for _, v := range []string{got.PortalOrigin, got.ConnectURL, got.VaultURL, got.ConnectAudience, got.PasskeyRPID} {
 		if strings.Contains(v, "basaltvault.app") {
 			t.Errorf("the local profile names a hosted host: %q", v)

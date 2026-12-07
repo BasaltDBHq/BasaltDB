@@ -178,7 +178,7 @@ func (c claims) grant() (Grant, error) {
 		RelayHost: c.Aud, EngineID: c.Sub, GrantID: c.Jti, AccessID: c.AccessID, Agent: c.Agent, Protocol: c.Protocol, Host: c.Host, Port: c.Port,
 		IssuedAt: time.Unix(*c.Iat, 0).UTC(), ExpiresAt: time.Unix(*c.Exp, 0).UTC(), Limits: *c.Limits,
 	}
-	if c.Aud == controlplane.ConnectAudience {
+	if c.Aud == controlplane.ConnectAudience && controlplane.DirectGrants() {
 		g.RelayHost, g.Direct = "", true
 	}
 	return g, nil

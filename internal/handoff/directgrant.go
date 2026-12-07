@@ -2,6 +2,7 @@ package handoff
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
@@ -70,11 +71,12 @@ func refusalOf(refused string) error {
 // address the person confirmed), once it passes the engine's own checks:
 // the connect service's audience, this engine, this agent, a's host and
 // port (ErrGrantNotOurs otherwise, and nothing is stored). It replaces the
-// agent's earlier grant, except a relay grant for the same host and port
-// that is not refused, which it keeps: a relay access's agent that runs a
-// code with a target goes on through the relay, and one whose relay grant
-// was refused can be set up again. A grant of an access that ended here is
-// never taken again (ErrGrantNotOurs).
+// agent's earlier grant, a relay grant for the same database included:
+// a new access on the database ends the old one (the console revokes a
+// relay access once a direct access to its database is active), so the
+// agent goes on directly, stoppable through the new access. Only a relay
+// grant of the same access, not refused, is kept. A grant of an access
+// that ended here is never taken again (ErrGrantNotOurs).
 func (g *RelayGrants) AdoptDirect(token string, a setupcode.Address) error {
 	gr, err := g.ours(token, a)
 	if err != nil || !gr.Direct {
@@ -85,7 +87,7 @@ func (g *RelayGrants) AdoptDirect(token string, a setupcode.Address) error {
 	g.mu.Lock()
 	held := g.token != ""
 	ended := held && endsAccess(g.refused) && g.grant.AccessID == gr.AccessID
-	keep := held && !g.grant.Direct && g.refused == nil && g.grant.Matches(gr.Host, gr.Port)
+	keep := held && !g.grant.Direct && g.refused == nil && g.grant.AccessID == gr.AccessID && g.grant.Matches(gr.Host, gr.Port)
 	g.mu.Unlock()
 	switch {
 	case ended:
@@ -177,16 +179,25 @@ func (g *RelayGrants) stop(token string, err error) {
 // the warning. stepTurn is held.
 func (g *RelayGrants) unlink(old relaygrant.Grant, err error) {
 	u := &relaygrant.Unlinked{Host: old.Host, Port: old.Port, Relay: !old.Direct, Reason: unlinkReason(err)}
-	if serr := g.file.Save(relaygrant.Stored{Unlinked: u}); serr != nil {
+	if serr := g.keepUnlinked(u); serr != nil {
 		g.log.Warn("delete the grant the connect service no longer accepts", "err", serr)
 		return
+	}
+	g.log.Warn("the connect service no longer accepts the agent's grant; the engine deletes it and serves the agent unlinked", "reason", err.Error())
+}
+
+// keepUnlinked deletes the agent's grant, with any refusal, and keeps u,
+// its database, in the grant file in its place. stepTurn is held.
+func (g *RelayGrants) keepUnlinked(u *relaygrant.Unlinked) error {
+	if err := g.file.Save(relaygrant.Stored{Unlinked: u}); err != nil {
+		return err
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.token, g.grant, g.refused, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, 0, time.Time{}
 	g.unlinked = u
 	g.onDirect, g.pathAt = false, time.Time{}
-	g.log.Warn("the connect service no longer accepts the agent's grant; the engine deletes it and serves the agent unlinked", "reason", err.Error())
+	return nil
 }
 
 // Stopped is the tool error of an agent whose access ended (UNAVAILABLE
@@ -337,4 +348,45 @@ func (s *RelayGrantSet) AdoptDirect(agent, token string, a setupcode.Address) er
 		return ErrGrantNotOurs
 	}
 	return g.AdoptDirect(token, a)
+}
+
+// Supersede forgets a relay grant for a's host and port once a new access
+// to that database was linked (its SET_UP hold collected, or LinkAccess
+// accepted) and the answer carried no grant at all: a new access on the
+// database ends the old one, so the old access's REVOKED must not stop
+// the agent. It never stops the agent: the grant's stop, if one came
+// first, goes with it, and the agent is served directly and unlinked
+// (ACCESS_UNLINKED, not a relay warning: the new access is not a relay
+// access), kept in the grant file, and its pool is built anew. Nothing
+// changes for a direct grant or a grant for another database.
+func (g *RelayGrants) Supersede(a setupcode.Address) error {
+	g.stepTurn <- struct{}{}
+	defer func() { <-g.stepTurn }()
+	g.mu.Lock()
+	relay := g.token != "" && !g.grant.Direct && g.grant.Matches(a.Host, a.Port)
+	u := &relaygrant.Unlinked{Host: g.grant.Host, Port: g.grant.Port}
+	rebuild := g.rebuild
+	g.mu.Unlock()
+	if !relay {
+		return nil
+	}
+	if err := g.keepUnlinked(u); err != nil {
+		return fmt.Errorf("forget the relay grant of the old access: %w", err)
+	}
+	g.log.Info("a new access to the agent's database was linked; the engine forgets the relay grant of the old one, which no longer stops the agent")
+	if rebuild != nil {
+		// The pool leaves the relay path, or a stop the old access's
+		// REVOKED made.
+		go rebuild()
+	}
+	return nil
+}
+
+// Supersede is agent's Supersede; nil for an agent the set does not know.
+func (s *RelayGrantSet) Supersede(agent string, a setupcode.Address) error {
+	g := s.Agent(agent)
+	if g == nil {
+		return nil
+	}
+	return g.Supersede(a)
 }

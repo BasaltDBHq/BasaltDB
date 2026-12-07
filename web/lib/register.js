@@ -1,6 +1,7 @@
 // The passkey registration page: create an ES256 passkey for this relying
 // party and show the code to paste back.
 import { ALG_ES256, encodeRegistrationResponse, parseRegistrationRequest, relyingParty } from "./codec.js";
+import { accountGate } from "./account.js";
 import { $, busy, fail, loadOrPaste, showCode, webauthnError } from "./page.js";
 
 const PROMPT_TIMEOUT_MS = 120000;
@@ -57,6 +58,10 @@ export async function register(rp, req) {
 const describe = (err) => `This registration link cannot be used: ${err.message}`;
 
 async function main() {
+  // On the portal the page needs a signed-in account (account.js); it has
+  // no access to name. Elsewhere the gate is open and makes no call.
+  const account = await accountGate("register");
+  if (!account.open) return;
   let rp;
   let req;
   try {

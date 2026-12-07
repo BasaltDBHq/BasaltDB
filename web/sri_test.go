@@ -131,12 +131,19 @@ var headLine = regexp.MustCompile(`^(?:` + strings.Join([]string{
 // (script-src 'self'). Only connect-src may differ: 'self' or 'none', except
 // on the connect page, whose one source is the connect service, and on the
 // approval, revert and plugin approval pages, which add the Vault to 'self' for a short
-// link's session on the portal. No other page may name either.
+// link's session on the portal and the console API for the portal's account
+// check, and on the passkey registration page, which adds the console API
+// alone. No other page may name any of them.
 var (
 	cspLine        = regexp.MustCompile(`^<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src '(?:self|none)'; base-uri 'none'; form-action 'none'">$`)
 	connectCSPLine = regexp.MustCompile(`^<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src https://connect\.basaltvault\.app; base-uri 'none'; form-action 'none'">$`)
-	relayCSPLine   = regexp.MustCompile(`^<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' wss://relay\.basaltvault\.app; base-uri 'none'; form-action 'none'">$`)
+	relayCSPLine   = regexp.MustCompile(`^<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' wss://relay\.basaltvault\.app https://console-api\.basaltvault\.app; base-uri 'none'; form-action 'none'">$`)
+	accountCSPLine = regexp.MustCompile(`^<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://console-api\.basaltvault\.app; base-uri 'none'; form-action 'none'">$`)
 )
+
+// accountPages are the pages that ask the console API who is signed in and
+// open no session through the Vault.
+var accountPages = map[string]bool{"register/index.html": true}
 
 // relayPages are the pages that open a short link's session through the
 // Vault on the portal.
@@ -190,6 +197,8 @@ func pageShape(page, html string) error {
 		want = connectCSPLine
 	case relayPages[page]:
 		want = relayCSPLine
+	case accountPages[page]:
+		want = accountCSPLine
 	}
 	state := before
 	csp := 0

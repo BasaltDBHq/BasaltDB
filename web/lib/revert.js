@@ -25,6 +25,7 @@ import {
   storeText,
   visibleText,
 } from "./codec.js";
+import { accountGate, isAccountRefusal } from "./account.js";
 import { pageTransport } from "./transport.js";
 import { fetchRequest, isLongLink, linkSecret, pageId, postResponse, rejectRevert, revertDone, revertPaths } from "./local.js";
 import { $, NO_CARRIER, busy, REVERT_REOPEN, el, fail, linkFailure, endSession, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showReceipt, showRelayFailed, showWithdrawn, webauthnError, withdrawnText } from "./page.js";
@@ -579,13 +580,22 @@ function openScope(open) {
 const describe = (err) => (err?.reason === "LINK_RESET" ? RESET_MESSAGE : linkFailure(err, "revert", REVERT_REOPEN));
 
 async function main() {
+  // On the portal, nothing of the request shows until the account check
+  // allows it (account.js); elsewhere the gate is open and makes no call. A
+  // revert that spans several agents is checked for the one that asked.
+  const account = await accountGate("reverts");
+  if (!account.open) return;
   let rp;
   let req;
   let relay;
   try {
     rp = relyingParty(window.location);
-    ({ req, relay } = await loadOrPaste(loadRequest, describe));
+    ({ req, relay } = await loadOrPaste(account.guard(loadRequest, (r) => agentName(r.binding.requestedBy)), describe));
   } catch (err) {
+    if (isAccountRefusal(err)) {
+      account.refuse(err);
+      return;
+    }
     if (withdrawnNow(null, err)) return;
     fail(describe(err));
     return;

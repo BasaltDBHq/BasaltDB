@@ -29,6 +29,7 @@ import {
 } from "./codec.js";
 import { fetchRequest, isLongLink, linkSecret, pageId, postResponse, RelayError, relayPaths } from "./local.js";
 import { $, NO_CARRIER, busy, el, fail, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showRelayFailed, showWithdrawn, webauthnError, whenText, withdrawnText } from "./page.js";
+import { accountGate, isAccountRefusal } from "./account.js";
 import { BUSY, ENGINE_NOT_CONNECTED, VAULT_UNREACHABLE } from "./relay.js";
 import { agentName } from "./scope.js";
 import { pageTransport } from "./transport.js";
@@ -387,12 +388,20 @@ async function approve(rp, state) {
 
 // main runs the page; now is the clock, which tests set.
 export async function main({ now = () => new Date() } = {}) {
+  // On the portal, nothing of the request shows until the account check
+  // allows it (account.js); elsewhere the gate is open and makes no call.
+  const account = await accountGate("plugins");
+  if (!account.open) return;
   let rp;
   let loaded;
   try {
     rp = relyingParty(window.location);
-    loaded = await loadOrPaste(loadRequest, describe);
+    loaded = await loadOrPaste(account.guard(loadRequest, (r) => agentName(r.binding.requestedBy)), describe);
   } catch (err) {
+    if (isAccountRefusal(err)) {
+      account.refuse(err);
+      return;
+    }
     const text = withdrawnText(err);
     if (text !== null) showWithdrawn("state", text);
     else fail(describe(err));

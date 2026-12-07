@@ -18,6 +18,7 @@ import {
   storeText,
   visibleText,
 } from "./codec.js";
+import { accountGate, isAccountRefusal } from "./account.js";
 import { pageTransport } from "./transport.js";
 import { fetchRequest, isLongLink, linkSecret, pageId, postResponse, relayPaths } from "./local.js";
 import { $, APPROVE_REOPEN, busy, NO_CARRIER, el, fail, linkFailure, endSession, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showReceipt, showRelayFailed, showWithdrawn, webauthnError, whenText, withdrawnText } from "./page.js";
@@ -297,13 +298,21 @@ function wireReveal(rp, state) {
 }
 
 async function main() {
+  // On the portal, nothing of the request shows until the account check
+  // allows it (account.js); elsewhere the gate is open and makes no call.
+  const account = await accountGate("approvals");
+  if (!account.open) return;
   let rp;
   let req;
   let relay;
   try {
     rp = relyingParty(window.location);
-    ({ req, relay } = await loadOrPaste(loadRequest, describe));
+    ({ req, relay } = await loadOrPaste(account.guard(loadRequest, (r) => agentName(r.binding.agent)), describe));
   } catch (err) {
+    if (isAccountRefusal(err)) {
+      account.refuse(err);
+      return;
+    }
     if (withdrawnNow(null, err)) return;
     fail(describe(err));
     return;

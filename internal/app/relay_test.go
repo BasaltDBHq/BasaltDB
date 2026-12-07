@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -230,11 +231,7 @@ func TestAgentRelayStopsDialingOnceRenewalIsRefused(t *testing.T) {
 	for range 3 {
 		_, err = pgdial.RelayHandshake(context.Background(), relay, relayCaseHost, relayCasePort)
 		require.ErrorIs(t, err, handoff.ErrGrantRevoked)
-		// The access ended: a tool answers UNAVAILABLE reason ACCESS_REVOKED,
-		// never retried, on the relay path too.
-		var te *toolresult.ToolError
-		require.ErrorAs(t, err, &te)
-		require.Equal(t, guidance.ReasonAccessRevoked, te.Reason)
+		require.ErrorContains(t, err, handoff.ProblemRelayGrantRevoked)
 	}
 	require.Zero(t, dials.Load(), "no dial reaches the relay")
 
@@ -242,4 +239,47 @@ func TestAgentRelayStopsDialingOnceRenewalIsRefused(t *testing.T) {
 	require.Equal(t, handoff.RelayUnreachable, status.Status().State)
 	var ps guidance.Problems
 	require.True(t, status.AddProblem(&ps))
+}
+
+// A direct agent whose access ended: its connections fail before they dial,
+// with UNAVAILABLE reason ACCESS_REVOKED, whatever relay the engine is set
+// up with; the finisher's setup login still reaches the database.
+func TestADirectAgentWhoseAccessEndedNeverDials(t *testing.T) {
+	t.Parallel()
+	keys, err := channel.GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	var dials atomic.Int32
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			dials.Add(1)
+			_ = conn.Close()
+		}
+	}()
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+
+	dir := t.TempDir()
+	c := relaygranttest.Direct(keys.EngineID(), "127.0.0.1", addr.Port)
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c), handoff.RefusedRevoked))
+	cfg := config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}
+	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, slog.New(slog.DiscardHandler))}
+	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=bot password=stand-in dbname=app sslmode=disable connect_timeout=2", addr.Port)
+
+	_, err = pgdial.ConnectEngine(context.Background(), dsn, env.agentRelay("bot"))
+	var te *toolresult.ToolError
+	require.ErrorAs(t, err, &te)
+	require.Equal(t, guidance.ReasonAccessRevoked, te.Reason)
+	require.Zero(t, dials.Load(), "no login reaches the database")
+
+	_, err = pgdial.ConnectEngine(context.Background(), dsn, env.setupLoginRelay("bot"))
+	require.Error(t, err, "the stand-in closes every connection")
+	require.False(t, errors.As(err, &te), "the setup login is not stopped")
+	require.Positive(t, dials.Load(), "the setup login reaches the database")
 }

@@ -265,7 +265,11 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 			g.log.Warn("the stored database relay grant is not one for this engine and agent; the relay is not used")
 			break
 		}
-		g.token, g.grant, g.refused = token, gr, refusalOf(refused)
+		g.token, g.grant = token, gr
+		if gr.Direct {
+			// Only a direct access's ended access is kept across restarts.
+			g.refused = refusalOf(refused)
+		}
 		g.stamp(loadedAt(gr, g.now()))
 	}
 	return g
@@ -463,7 +467,7 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	switch {
 	case err == nil:
 		g.log.Info("renewed the database relay grant")
-	case endsAccess(err):
+	case old.Direct && endsAccess(err):
 		g.stop(token, err)
 	case old.Direct && (errors.Is(err, ErrGrantTooOld) || errors.Is(err, ErrGrantInvalid)):
 		g.unlink(err)

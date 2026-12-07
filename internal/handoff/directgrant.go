@@ -36,7 +36,8 @@ const (
 )
 
 // endsAccess reports whether err is a renewal refusal that means the access
-// ended: it stops the agent on either path, and is kept in the grant file.
+// ended: for a direct grant it stops the agent, and is kept in the grant
+// file. A relay grant's refusal is RELAY_GRANT_REVOKED, as before.
 func endsAccess(err error) bool {
 	return errors.Is(err, ErrGrantRevoked) || errors.Is(err, ErrAccountDeleted)
 }
@@ -168,13 +169,13 @@ func (g *RelayGrants) unlink(err error) {
 	g.log.Warn("the connect service no longer accepts the agent's grant; the engine deletes it and serves the agent unlinked", "reason", err.Error())
 }
 
-// Stopped is the tool error of an agent whose access ended (UNAVAILABLE
-// reason ACCESS_REVOKED, never retried), on the direct path or the relay
-// path; nil while the agent is served.
+// Stopped is the tool error of an agent whose direct access ended
+// (UNAVAILABLE reason ACCESS_REVOKED, never retried); nil while the agent
+// is served, and for a relay grant, whose refusal the relay path reports.
 func (g *RelayGrants) Stopped() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !endsAccess(g.refused) {
+	if !g.grant.Direct || !endsAccess(g.refused) {
 		return nil
 	}
 	return &AccessRevokedError{Why: g.refused}

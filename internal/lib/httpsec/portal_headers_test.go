@@ -109,13 +109,14 @@ func TestPortalCSPHasNoInlineOrRemoteSources(t *testing.T) {
 	csp := parseHeadersFile(t, portalHeadersFile)["/*"]["Content-Security-Policy"]
 	require.NotContains(t, csp, "unsafe-inline")
 	require.NotContains(t, csp, "unsafe-eval")
-	// connect-src names the Vault and nothing else: no scheme, no wildcard,
-	// no other host, not even 'self'.
+	// connect-src names the Vault and the console API and nothing else: no
+	// other scheme, no wildcard, no other host, not even 'self'.
 	m := regexp.MustCompile(`(?:^|; )connect-src ([^;]*)(?:;|$)`).FindAllStringSubmatch(csp, -1)
 	require.Len(t, m, 1, "one connect-src")
-	require.Equal(t, "wss://relay.basaltvault.app", m[0][1])
-	require.NotRegexp(t, regexp.MustCompile(`https?:|\*`), csp)
-	require.Equal(t, 1, strings.Count(csp, "wss:"), "the Vault is the only remote source")
+	require.Equal(t, "wss://relay.basaltvault.app https://console-api.basaltvault.app", m[0][1])
+	require.NotRegexp(t, regexp.MustCompile(`http:|\*`), csp)
+	require.Equal(t, 1, strings.Count(csp, "wss:"), "the Vault is the only socket")
+	require.Equal(t, 1, strings.Count(csp, "https:"), "the console API is the only other remote source")
 }
 
 // The engine's own pages fetch their own origin and never open the Vault:
@@ -125,7 +126,7 @@ func TestEngineCSPHasNoConnectSrc(t *testing.T) {
 	csp := httpsec.Expected().Get("Content-Security-Policy")
 	require.NotContains(t, csp, "connect-src")
 	require.NotRegexp(t, regexp.MustCompile(`https?:|wss?:|\*`), csp)
-	require.Equal(t, strings.Replace(csp, "default-src 'self'; ", "default-src 'self'; connect-src wss://relay.basaltvault.app; ", 1), controlplane.PortalCSP)
+	require.Equal(t, strings.Replace(csp, "default-src 'self'; ", "default-src 'self'; connect-src wss://relay.basaltvault.app https://console-api.basaltvault.app; ", 1), controlplane.PortalCSP)
 }
 
 func TestPortalPagesHaveNoInlineScriptsOrHandlers(t *testing.T) {

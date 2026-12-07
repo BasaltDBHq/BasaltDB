@@ -3,17 +3,17 @@
 # Strict-Transport-Security is portal-only (the engine serves plain http). It
 # is set on portal.basaltvault.app, so includeSubDomains covers only that host's
 # subdomains, not the rest of basaltvault.app; no preload.
-# The CSP is internal/websec PortalCSP: the engine's policy plus one
-# connect-src, the Vault (wss://relay.basaltvault.app), which carries a short
-# link's session to its engine. The pages never fetch their own origin.
-# Planned: connect-src also names the console API, which the approval,
+# The CSP is internal/websec PortalCSP: the engine's policy plus two
+# connect-src: the Vault (wss://relay.basaltvault.app), which carries a short
+# link's session to its engine, and the console API, which the approval,
 # revert, plugin approval and passkey registration pages ask whether the
 # signed-in account owns the request's access (CONTRACT.md, Approvals, The
 # portal's account check); each page's <meta> policy decides which page may.
+# The pages never fetch their own origin.
 # script-src and the rest fall back to default-src 'self': the pages load
 # only their own modules.
 /*
-  Content-Security-Policy: default-src 'self'; connect-src wss://relay.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  Content-Security-Policy: default-src 'self'; connect-src wss://relay.basaltvault.app https://console-api.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   X-Frame-Options: DENY
   Referrer-Policy: no-referrer
   X-Content-Type-Options: nosniff

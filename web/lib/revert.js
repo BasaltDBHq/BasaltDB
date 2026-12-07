@@ -25,6 +25,7 @@ import {
   storeText,
   visibleText,
 } from "./codec.js";
+import { accountGate, isAccountRefusal } from "./account.js";
 import { pageTransport } from "./transport.js";
 import { fetchRequest, isLongLink, linkSecret, pageId, postResponse, rejectRevert, revertDone, revertPaths } from "./local.js";
 import { $, NO_CARRIER, busy, REVERT_REOPEN, el, fail, linkFailure, endSession, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showReceipt, showRelayFailed, showWithdrawn, webauthnError, withdrawnText } from "./page.js";
@@ -216,8 +217,9 @@ export function lineGroups(items, who = null, shown = new Map(), longLink = fals
 // loadRequest reads the request: from the fragment of a long link, or from
 // the engine for a short link. relay holds the path to post the signature
 // to, the link's secret and the session to the engine (transport.js), null
-// for a long link.
-async function loadRequest(hash) {
+// for a long link. keep(session) is told of the session as soon as it is
+// open, so the portal's account check (account.js) can close it.
+async function loadRequest(hash, keep = (s) => s) {
   // Every link names its revert in the path; a long link's request must
   // name the same one.
   const id = pageId(window.location.pathname, "reverts");
@@ -232,7 +234,7 @@ async function loadRequest(hash) {
   const secret = linkSecret(hash);
   // Every later call for this link (scope, Show values, Reject, the relay)
   // uses the same session; a widen changes the secret, not the session.
-  const session = await openSession(pageTransport(), { page: "reverts", id, secret });
+  const session = keep(await openSession(pageTransport(), { page: "reverts", id, secret }));
   const req = await checkRevertRequest(await fetchRequest(session, paths.request, secret));
   if (req.revertId !== id) throw new Error(`the engine sent revert ${req.revertId}, not ${id}`);
   return { req, relay: { path: paths.relay, secret, id, session } };
@@ -579,13 +581,22 @@ function openScope(open) {
 const describe = (err) => (err?.reason === "LINK_RESET" ? RESET_MESSAGE : linkFailure(err, "revert", REVERT_REOPEN));
 
 async function main() {
+  // On the portal, nothing of the request shows until the account check
+  // allows it (account.js); elsewhere the gate is open and makes no call. A
+  // revert that spans several agents is checked for the one that asked.
+  const account = await accountGate("reverts");
+  if (!account.open) return;
   let rp;
   let req;
   let relay;
   try {
     rp = relyingParty(window.location);
-    ({ req, relay } = await loadOrPaste(loadRequest, describe));
+    ({ req, relay } = await loadOrPaste(account.guard(loadRequest, (r) => agentName(r.binding.requestedBy)), describe));
   } catch (err) {
+    if (isAccountRefusal(err)) {
+      account.refuse(err);
+      return;
+    }
     if (withdrawnNow(null, err)) return;
     fail(describe(err));
     return;

@@ -26,7 +26,8 @@ import { relayTransport } from "./relay.js";
 export const SAME_ORIGIN = "SAME_ORIGIN";
 
 // The browser's network calls. Only the transports (this file, relay.js
-// and channel.js) reach the network; the pages call them.
+// and channel.js) reach the engine; the pages call them. account.js, on
+// the portal only, calls the console API through browserFetch.
 const windowFetch = (path, init) => window.fetch(path, init);
 export const browserFetch = windowFetch;
 export const browserSocket = (url) => new window.WebSocket(url);

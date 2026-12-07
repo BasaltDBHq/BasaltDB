@@ -44,9 +44,15 @@ const (
 	PasskeyRPID = passkeyRPID
 	// VaultURL is the Vault's base URL.
 	VaultURL = vaultURL
+	// ConsoleAPIURL is the console API's origin, with its scheme: the
+	// approval, revert, plugin approval and passkey registration pages on
+	// the portal ask it who is signed in and whether that account owns the
+	// request's access (CONTRACT.md, The portal's account check).
+	ConsoleAPIURL = consoleAPIURL
 	// PortalCSP is the policy the portal serves its pages with: they
-	// reach the Vault only.
-	PortalCSP = "default-src 'self'; connect-src " + VaultURL + "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	// reach the Vault and the console API only, and each page's own meta
+	// policy decides which of the two it may.
+	PortalCSP = "default-src 'self'; connect-src " + VaultURL + " " + ConsoleAPIURL + "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 	// ConnectPageCSP is the connect page's policy: it reaches the connect
 	// service only.
 	ConnectPageCSP = "default-src 'self'; connect-src " + ConnectURL + "; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"

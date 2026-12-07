@@ -19,7 +19,7 @@ func TestTheLocalBuildIsLocal(t *testing.T) {
 		RelayHosts:      []string{"localhost"},
 		PasskeyRPID:     "localhost",
 		CSP: map[string]string{
-			"portal":  "default-src 'self'; connect-src ws://localhost:8789; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+			"portal":  "default-src 'self'; connect-src ws://localhost:8789 http://localhost:8080; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 			"connect": "default-src 'self'; connect-src http://localhost:8790; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 		},
 		VaultURL: "ws://localhost:8789",

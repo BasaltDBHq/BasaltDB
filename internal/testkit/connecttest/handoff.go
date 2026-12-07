@@ -295,7 +295,15 @@ func (s *Server) CollectAddress(_ context.Context, r *connect.Request[connectv1.
 		h.Linked = h.Linked || (h.Phase == PhaseSetUp && !h.LinkOnly)
 		s.put(h)
 	}
-	return connect.NewResponse(&connectv1.CollectAddressResponse{Address: target(h.Address), Phase: h.Phase, TrustRoot: h.TrustRoot}), nil
+	resp := &connectv1.CollectAddressResponse{Address: target(h.Address), Phase: h.Phase, TrustRoot: h.TrustRoot}
+	if h.Linked && !h.LinkOnly {
+		// A code with a target gets its direct access's grant with the
+		// collect that linked it (GrantLinks).
+		s.linkMu.Lock()
+		resp.RelayGrant = s.linkGrant
+		s.linkMu.Unlock()
+	}
+	return connect.NewResponse(resp), nil
 }
 
 // verifySigned checks a signature by the hold's engine key over context
@@ -446,8 +454,9 @@ const webOnly = "WEB_ONLY"
 // connect-only code without WEB_ONLY), its key, the address against the
 // hold's in the canonical form, the signature over the hold's own address,
 // then the stand-in's refusal for tests (RefuseLinks). Accepted, the hold
-// records that the link verified; it answers nothing else. The stand-in
-// has no account service, so it activates nothing.
+// records that the link verified; it answers the grant GrantLinks set, as
+// a service whose account service made the direct access active, and none
+// otherwise. The stand-in has no account service, so it activates nothing.
 func (s *Server) LinkAccess(_ context.Context, r *connect.Request[connectv1.LinkAccessRequest]) (*connect.Response[connectv1.LinkAccessResponse], error) {
 	m := r.Msg
 	s.linkCalls.Add(1)
@@ -474,7 +483,19 @@ func (s *Server) LinkAccess(_ context.Context, r *connect.Request[connectv1.Link
 		cur.Linked = true
 		s.holds.m[h.SetupID] = cur
 	}
-	return connect.NewResponse(&connectv1.LinkAccessResponse{}), nil
+	s.linkMu.Lock()
+	grant := s.linkGrant
+	s.linkMu.Unlock()
+	return connect.NewResponse(&connectv1.LinkAccessResponse{RelayGrant: grant}), nil
+}
+
+// GrantLinks has every accepted LinkAccess, and every collect of a linked
+// SET_UP hold of a code with a target, answer token as the direct access's
+// grant; "" answers none again.
+func (s *Server) GrantLinks(token string) {
+	s.linkMu.Lock()
+	defer s.linkMu.Unlock()
+	s.linkGrant = token
 }
 
 // The stand-in's answers to a LinkAccess whose signature verified, for

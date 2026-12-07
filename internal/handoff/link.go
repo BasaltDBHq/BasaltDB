@@ -23,7 +23,10 @@ import (
 // pending setup with a target, or a link), through the collect window (the
 // code's life plus the service's 30-minute hold). A direct access's link is
 // never refused for the account: the engine serves its agent whether or not
-// it is linked, and only CLOCK_SKEW reaches status.
+// it is linked, and only CLOCK_SKEW reaches status. Once the account
+// service made the access active, the answer carries the access's grant
+// (CONTRACT.md, A grant for a direct access): the engine keeps calling until
+// an answer carries one it takes, or the window ended.
 
 // holdAfterExpiry is how long after a code's expiry the engine still
 // collects or links for it: the service's 30-minute hold.
@@ -76,13 +79,31 @@ type LinkFiles interface {
 // schedule.
 type LinkClient interface {
 	Collect(ctx context.Context, setupID, fingerprint string) (Collected, error)
-	Link(ctx context.Context, setupID, fingerprint string, a setupcode.Address) error
+	Link(ctx context.Context, setupID, fingerprint string, a setupcode.Address) (string, error)
 }
+
+// DirectGrants keeps each agent's direct access grant: *RelayGrantSet.
+type DirectGrants interface {
+	// AdoptDirect stores token for agent once it is a direct grant for
+	// this engine, the agent and a's host and port; ErrGrantNotOurs
+	// otherwise.
+	AdoptDirect(agent, token string, a setupcode.Address) error
+	// Supersede forgets agent's relay grant for a's host and port once a
+	// new access to that database was linked with no direct grant.
+	Supersede(agent string, a setupcode.Address) error
+}
+
+// acceptedEvery is how often the engine calls again for a link the
+// service accepted without a grant: the grant's renewal cadence, half its
+// 10-minute life, not every 15 seconds for the whole collect window.
+const acceptedEvery = 5 * time.Minute
 
 // LinkerOptions build a Linker.
 type LinkerOptions struct {
 	Files  LinkFiles
 	Client LinkClient
+	// Grants keeps the grant a link's answer carries.
+	Grants DirectGrants
 	Log    *slog.Logger
 	Now    func() time.Time
 }
@@ -92,23 +113,27 @@ type Linker struct {
 	o     LinkerOptions
 	nudge chan struct{}
 	mu    sync.Mutex
-	// collected are the setups whose SET_UP hold this run collected: their
-	// link is done.
+	// collected are the setups whose SET_UP hold this run collected with a
+	// grant the engine took: their link is done.
 	collected map[string]bool
 	// skewed are the agents whose last call was refused CLOCK_SKEW.
 	skewed map[string]bool
+	// accepted are the setups whose link the service accepted without a
+	// grant, with when the engine calls again (acceptedEvery).
+	accepted map[string]time.Time
 }
 
 // NewLinker is the link loop of o.
 func NewLinker(o LinkerOptions) *Linker {
-	if o.Files == nil || o.Client == nil || o.Log == nil || o.Now == nil {
-		panic("handoff: a linker needs its files, a client, a logger and a clock")
+	if o.Files == nil || o.Client == nil || o.Grants == nil || o.Log == nil || o.Now == nil {
+		panic("handoff: a linker needs its files, a client, the grants, a logger and a clock")
 	}
-	return &Linker{o: o, nudge: make(chan struct{}, 1), collected: map[string]bool{}, skewed: map[string]bool{}}
+	return &Linker{o: o, nudge: make(chan struct{}, 1), collected: map[string]bool{}, skewed: map[string]bool{}, accepted: map[string]time.Time{}}
 }
 
-// Run reads engine.json and makes the calls every 15 seconds, and at once
-// after Nudge, until ctx ends.
+// Run reads engine.json and makes the calls every 15 seconds (a link
+// accepted without a grant every acceptedEvery), and at once after Nudge,
+// until ctx ends.
 func (l *Linker) Run(ctx context.Context) {
 	for {
 		l.Step(ctx)
@@ -125,7 +150,8 @@ func (l *Linker) Run(ctx context.Context) {
 }
 
 // Nudge has the loop read engine.json and call at once (a status call),
-// without waiting for it: the calls still take their turn on the schedule.
+// without waiting for it: the calls still take their turn on the schedule,
+// and a link accepted without a grant still waits its acceptedEvery.
 func (l *Linker) Nudge() {
 	select {
 	case l.nudge <- struct{}{}:
@@ -156,6 +182,9 @@ func (l *Linker) Step(ctx context.Context) {
 		w, ok := l.work(a)
 		if !ok {
 			l.setSkewed(a.Name, false)
+			continue
+		}
+		if l.waiting(w.id) {
 			continue
 		}
 		if !l.call(ctx, w) {
@@ -215,21 +244,30 @@ func (l *Linker) linkWork(agent string, lk config.Link, now time.Time) (linkWork
 }
 
 // call makes w's call and reports whether the step goes on (false after
-// RATE_LIMITED or when ctx ended).
+// RATE_LIMITED or when ctx ended). The link is done once an answer carries
+// a grant the engine took for the linked address.
 func (l *Linker) call(ctx context.Context, w linkWork) bool {
 	var (
-		err  error
-		done bool
+		err      error
+		grant    string
+		at       setupcode.Address
+		accepted bool
 	)
 	if w.target != nil {
 		var got Collected
 		got, err = l.o.Client.Collect(ctx, w.id, w.fingerprint)
 		// The hold tells the engine the setup ran: only a SET_UP hold of the
-		// code's own target counts.
-		done = err == nil && got.SetUp() && got.Address.Canonical() == w.target.Canonical()
+		// code's own target counts, and only its grant is taken.
+		if err == nil && got.SetUp() && got.Address.Canonical() == w.target.Canonical() {
+			grant, at, accepted = got.RelayGrant, *w.target, true
+		}
 	} else {
-		err = l.o.Client.Link(ctx, w.id, w.fingerprint, *w.address)
-		done = err == nil
+		grant, err = l.o.Client.Link(ctx, w.id, w.fingerprint, *w.address)
+		at, accepted = *w.address, err == nil
+	}
+	done := accepted && l.adopt(w, grant, at)
+	if accepted && !done {
+		l.acceptedWithoutGrant(w, at)
 	}
 	var rl *RateLimitedError
 	switch {
@@ -255,21 +293,64 @@ func (l *Linker) call(ctx context.Context, w linkWork) bool {
 	if !done {
 		return true
 	}
-	l.o.Log.Info("the engine's signed link for the setup was taken", "setupId", w.id)
+	l.o.Log.Info("the engine's signed link for the setup was taken with the access's grant", "setupId", w.id)
+	l.mu.Lock()
+	delete(l.accepted, w.id)
 	if w.target != nil {
-		l.mu.Lock()
 		l.collected[w.id] = true
-		l.mu.Unlock()
 	}
+	l.mu.Unlock()
 	if w.fromLink {
 		l.drop(w.agent, w.id)
 	}
 	return true
 }
 
+// adopt stores grant, the direct access's grant an answer for w carried for
+// the address at, and reports whether it was taken. No grant yet (the
+// account service has not made the access active, or refused it), or one
+// the engine refuses, leaves the link to call again.
+func (l *Linker) adopt(w linkWork, grant string, at setupcode.Address) bool {
+	if grant == "" {
+		return false
+	}
+	if err := l.o.Grants.AdoptDirect(w.agent, grant, at); err != nil {
+		l.o.Log.Warn("the grant that came with the engine's signed link is not taken; the engine asks again", "setupId", w.id, "err", err)
+		return false
+	}
+	return true
+}
+
+// acceptedWithoutGrant handles a link the service accepted with no grant
+// the engine took (none came, or one it refused): the new access to at's
+// database is linked, so a relay grant of the old access for it is
+// forgotten (Supersede), and the engine calls again only every
+// acceptedEvery. The loop never links a relay access's own setup: a
+// WEB_ONLY code has no target and keeps no link.
+func (l *Linker) acceptedWithoutGrant(w linkWork, at setupcode.Address) {
+	if err := l.o.Grants.Supersede(w.agent, at); err != nil {
+		l.o.Log.Warn("forget the relay grant of the database's old access", "setupId", w.id, "err", err)
+	}
+	l.mu.Lock()
+	l.accepted[w.id] = l.o.Now().Add(acceptedEvery)
+	l.mu.Unlock()
+}
+
+// waiting reports whether setup id's link was accepted without a grant and
+// its next call is not due yet.
+func (l *Linker) waiting(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	next, ok := l.accepted[id]
+	return ok && l.o.Now().Before(next)
+}
+
 // drop deletes agent's link for setup id, once it is done or its window
 // ended; engine.json without it is the same.
 func (l *Linker) drop(agent, id string) {
+	l.mu.Lock()
+	delete(l.accepted, id)
+	l.mu.Unlock()
 	if err := l.o.Files.DropLink(agent, id); err != nil {
 		l.o.Log.Warn("delete the finished link from engine.json", "setupId", id, "err", err)
 	}

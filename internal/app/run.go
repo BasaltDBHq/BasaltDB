@@ -255,7 +255,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	}
 	env.handoff = wireHandoff(restart.Handoff)
 	env.linker = newLinker(env, log)
-	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), log)
+	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), env.handoff.Prober.WebOnly.Decide, restart.Reloaded, log)
 	env.reserves = &reserveSet{dir: env.stateDir}
 	env.reload = askReload
 	if restart.Removal != nil {
@@ -675,10 +675,16 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		files.Close()
 		return agentRuntime{}, err
 	}
-	dbRelay := env.agentRelay(a.Name)
-	if g := env.grants.Agent(a.Name); g != nil && env.reload != nil {
-		g.OnLimitChange(env.reload)
+	if g := env.grants.Agent(a.Name); g != nil {
+		// The grant follows the agent's database: one for a database the
+		// credential (or its .pending credential) no longer names stops
+		// nothing (CONTRACT.md, A grant for a direct access).
+		g.Follow(agentDatabases(url, files))
+		if env.reload != nil {
+			g.OnRebuild(env.reload)
+		}
 	}
+	dbRelay := env.agentRelay(a.Name)
 	pool, password, err := postgres.NewSwitchablePool(ctx, url, agentPoolConns, dbRelay)
 	if err != nil {
 		files.Close()
@@ -706,7 +712,7 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 		})
 	}
 	finisher := agentFinisher(env.configPath, a.Name, a.Store.CredentialFile, files,
-		targetOf(pool.Config().ConnConfig), password, pool.Reset, dbRelay, refusals, log)
+		targetOf(pool.Config().ConnConfig), password, pool.Reset, env.exemptLoginRelay(a.Name), refusals, log)
 	// One .pending check at a time for the agent across rebuilds.
 	finisher.Check = env.reserves.pendingCheck(a.Name)
 	// Every read a tool call makes on the agent's connection is charged to

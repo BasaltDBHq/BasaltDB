@@ -91,4 +91,10 @@ const (
 // address and the person has not confirmed it yet.
 const ReasonDatabaseNotConfirmed = "DATABASE_NOT_CONFIRMED"
 
+// ReasonAccessRevoked: the agent's remote access ended (revoked in the
+// BasaltVault account, BasaltDB removed from the database, or the account
+// deleted) and the engine stopped serving it (CONTRACT.md, Accounts on the
+// connect service, A grant for a direct access). Never retried.
+const ReasonAccessRevoked = "ACCESS_REVOKED"
+
 const ToolStatus = "status"

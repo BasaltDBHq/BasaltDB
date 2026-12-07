@@ -87,6 +87,11 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 	if !env.asRoot {
 		cache = handoff.NewFileCache(handofffiles.ProbeCacheFile{Dir: env.stateDir})
 	}
+	if g := env.grants.Agent(a.Name); g != nil {
+		// No credential yet: the grant that comes with the collected
+		// address is not checked against one.
+		g.Follow(nil)
+	}
 	// The agent's own reach probe through its relay, over its own grant.
 	prober := env.handoff.Prober
 	prober.Relay = env.relayReach(a.Name)
@@ -132,7 +137,7 @@ func newLinker(env agentEnv, log *slog.Logger) *handoff.Linker {
 		return nil
 	}
 	return handoff.NewLinker(handoff.LinkerOptions{
-		Files: handofffiles.EngineLinks{ConfigPath: env.configPath}, Client: env.collectClient(),
+		Files: handofffiles.EngineLinks{ConfigPath: env.configPath}, Client: env.collectClient(), Grants: env.grants,
 		Log: log.With("component", "connect"), Now: env.handoff.now(),
 	})
 }

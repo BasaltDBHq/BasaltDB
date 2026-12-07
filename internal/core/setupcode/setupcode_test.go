@@ -498,6 +498,19 @@ func TestFingerprintOfTheDecodedCode(t *testing.T) {
 // missing (a recovery code, or a new password for a dropped role), with a
 // target or without; an INSTALL still refuses an existing role, and an
 // AGENT code without a verifier still needs its role.
+// An agent name is at most 50 characters: the engine's config refuses a
+// longer one, so a code naming one is refused when it is read.
+func TestAgentNameLimit(t *testing.T) {
+	t.Parallel()
+	p := validPayload(t)
+	a := *p.Agent
+	p.Agent = &a
+	p.Agent.Name = "a" + strings.Repeat("b", 49)
+	require.NoError(t, p.Validate())
+	p.Agent.Name += "b"
+	require.ErrorContains(t, p.Validate(), "agent.name is not a valid agent name")
+}
+
 func TestRoleRules(t *testing.T) {
 	t.Parallel()
 	base := validPayload(t)

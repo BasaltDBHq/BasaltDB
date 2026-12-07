@@ -85,8 +85,15 @@ type claims struct {
 // Grant is a parsed grant. Its host names the person's database: never
 // log it.
 type Grant struct {
-	// RelayHost is the aud claim: the relay the engine dials.
+	// RelayHost is the aud claim of a relay grant: the relay the engine
+	// dials. Empty for a direct grant.
 	RelayHost string
+	// Direct: the aud claim is the connect service's own audience, a
+	// direct access's grant (CONTRACT.md, Accounts on the connect service,
+	// A grant for a direct access). No relay accepts it, and the engine
+	// never dials anything with it: it only renews it, and a renewal
+	// refused because the access ended stops the agent.
+	Direct bool
 	// EngineID is the sub claim.
 	EngineID string
 	// GrantID is the jti claim.
@@ -141,9 +148,10 @@ func Parse(token string) (Grant, error) {
 func (c claims) grant() (Grant, error) {
 	switch {
 	// The engine dials a grant's audience only when it is one of the
-	// control plane's relay hosts.
-	case !controlplane.IsRelayHost(c.Aud):
-		return Grant{}, errors.New("aud is not a relay this engine knows")
+	// control plane's relay hosts; the connect service's own audience is
+	// a direct access's grant, which it never dials.
+	case !controlplane.IsRelayHost(c.Aud) && c.Aud != controlplane.ConnectAudience:
+		return Grant{}, errors.New("aud is neither a relay this engine knows nor the connect service")
 	case !engineIDPattern.MatchString(c.Sub):
 		return Grant{}, errors.New("sub is not an engine id")
 	case !accountIDPattern.MatchString(c.AccountID):
@@ -166,10 +174,14 @@ func (c claims) grant() (Grant, error) {
 	if _, err := uuid.Parse(c.Jti); err != nil || len(c.Jti) != len(uuid.Nil.String()) {
 		return Grant{}, errors.New("jti is not a UUID")
 	}
-	return Grant{
+	g := Grant{
 		RelayHost: c.Aud, EngineID: c.Sub, GrantID: c.Jti, AccessID: c.AccessID, Agent: c.Agent, Protocol: c.Protocol, Host: c.Host, Port: c.Port,
 		IssuedAt: time.Unix(*c.Iat, 0).UTC(), ExpiresAt: time.Unix(*c.Exp, 0).UTC(), Limits: *c.Limits,
-	}, nil
+	}
+	if c.Aud == controlplane.ConnectAudience && controlplane.DirectGrants() {
+		g.RelayHost, g.Direct = "", true
+	}
+	return g, nil
 }
 
 // Matches reports whether the grant is for host and port, the host in
@@ -178,9 +190,10 @@ func (g Grant) Matches(host string, port int) bool {
 	return g.Host == strings.TrimSuffix(strings.ToLower(host), ".") && g.Port == port
 }
 
-// Renews reports whether g may replace old at renewal: the same access id,
-// engine, agent, host and port. A renewal never moves a grant to another
-// access.
+// Renews reports whether g may replace old at renewal: the same audience,
+// access id, engine, agent, host and port. A renewal never moves a grant to
+// another access, and never turns a relay grant into a direct one or back.
 func (g Grant) Renews(old Grant) bool {
-	return g.AccessID == old.AccessID && g.EngineID == old.EngineID && g.Agent == old.Agent && g.Matches(old.Host, old.Port)
+	return g.RelayHost == old.RelayHost && g.Direct == old.Direct && g.AccessID == old.AccessID &&
+		g.EngineID == old.EngineID && g.Agent == old.Agent && g.Matches(old.Host, old.Port)
 }

@@ -147,7 +147,7 @@ func TestConnectionStringIsSensitive(t *testing.T) {
 	require.Equal(t, 6, tickets, "CheckSetupResponse, RunSetupResponse, RunRemoveResponse, HandoffStatusRequest, HandoffStatusResponse and OfferAddressRequest carry the hand-off ticket, which holds the address")
 	require.Equal(t, 5, addresses, "the database CheckSetup names, the address CollectAddress returns, the addresses ReportReach and LinkAccess send and the database in use a DATABASE_LIMIT refusal names are marked")
 	require.Equal(t, 5, signIns, "CheckSetupRequest and RunSetupRequest carry sign_in, ExchangeSignInRequest the code and its verifier, ExchangeSignInResponse the ID token")
-	require.Equal(t, 3, grants, "CollectAddressResponse, RenewRelayGrantRequest and RenewRelayGrantResponse carry a relay grant")
+	require.Equal(t, 4, grants, "CollectAddressResponse, LinkAccessResponse, RenewRelayGrantRequest and RenewRelayGrantResponse carry a relay grant")
 }
 
 func isSensitive(f protoreflect.FieldDescriptor) bool {

@@ -126,25 +126,26 @@ func (c *Client) Collect(ctx context.Context, setupID, fingerprint string) (Coll
 // Link sends LinkAccess for setupID, whose code's fingerprint is
 // fingerprint, signed over a, the address the person confirmed, in its
 // canonical form (CONTRACT.md, Accounts on the connect service, The
-// engine's signed link). It answers nil when the service accepted it,
-// ErrNotHeld, ErrClockSkew, a *RateLimitedError, ErrUnimplemented,
-// ErrUnavailable, or another error for a service that did not answer.
-func (c *Client) Link(ctx context.Context, setupID, fingerprint string, a setupcode.Address) error {
-	_, err := turn(ctx, c, func() (struct{}, error) {
+// engine's signed link). It answers the direct access's grant (a relay
+// grant token whose aud is the connect service, "" while the service has
+// none for the access yet) when the service accepted it, ErrNotHeld,
+// ErrClockSkew, a *RateLimitedError, ErrUnimplemented, ErrUnavailable, or
+// another error for a service that did not answer.
+func (c *Client) Link(ctx context.Context, setupID, fingerprint string, a setupcode.Address) (string, error) {
+	return turn(ctx, c, func() (string, error) {
 		at, canon := c.at(), a.Canonical()
 		body := channel.ConnectLinkBody(setupID, fingerprint, at, canon.Host, canon.Port, canon.Database, canon.Tenant)
 		sig, err := c.signer.Sign(channel.ContextConnectLink, body)
 		if err != nil {
-			return struct{}{}, err
+			return "", err
 		}
 		ctx, cancel := context.WithTimeout(ctx, collectTimeout)
 		defer cancel()
-		return struct{}{}, c.rpc.LinkAccess(ctx, connecthandoff.LinkRequest{
+		return c.rpc.LinkAccess(ctx, connecthandoff.LinkRequest{
 			SetupID: setupID, EnginePublicKey: b64.EncodeToString(c.signer.PublicKeySPKI()), Time: at,
 			Address: canon, Signature: b64.EncodeToString(sig),
 		})
 	})
-	return err
 }
 
 func (c *Client) at() string { return c.now().UTC().Truncate(time.Second).Format(time.RFC3339) }

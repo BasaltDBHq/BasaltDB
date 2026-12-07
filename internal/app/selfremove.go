@@ -79,20 +79,30 @@ func newSelfRemove(env agentEnv, a config.Agent, cc *pgx.ConnConfig, readCredent
 	r := handoff.NewSelfRemove(handoff.SelfRemoveOptions{
 		Agent: a.Name, Credential: setupcode.Address(t),
 		Collector: env.collectClient(),
-		Login: func(ctx context.Context) error {
-			dsn, err := readCredential()
-			if err != nil {
-				return err
-			}
-			return freshLogin(ctx, dsn, env.agentRelay(a.Name))
-		},
-		Pending: files.PendingRemoval,
+		Login:     removalLogin(env, a.Name, readCredential),
+		Pending:   files.PendingRemoval,
 		Confirmed: func(ctx context.Context, rm handoff.Removed) bool {
 			return takeRemoval(ctx, env.configPath, rm, env.removal, log)
 		},
 		Log: log.With("component", "connect"), Now: env.handoff.now(),
 	})
 	return r.Run
+}
+
+// removalLogin is the removal hand-off's fresh login with the agent's
+// credential, which confirms its role is gone. It is exempt from an ended
+// access's stop (CONTRACT.md, A grant for a direct access): a removal on the
+// connect page ends the access, so the agent may be stopped before the
+// engine collects the removal, and nothing a removal needs depends on
+// BasaltVault.
+func removalLogin(env agentEnv, agent string, readCredential func() (string, error)) func(context.Context) error {
+	return func(ctx context.Context) error {
+		dsn, err := readCredential()
+		if err != nil {
+			return err
+		}
+		return freshLogin(ctx, dsn, env.exemptLoginRelay(agent))
+	}
 }
 
 // errRemovalGone is a confirmed removal engine.json no longer records:

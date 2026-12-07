@@ -95,6 +95,7 @@
     { "code": "UNAVAILABLE", "reason": "PAGES_OFF", "personMessage": false, "steps": [{ "actor": "AGENT", "action": "CALL_TOOL" }] },
     { "code": "UNAVAILABLE", "reason": "SETUP_PENDING", "personMessage": true, "steps": [{ "actor": "AGENT", "action": "RUN_COMMAND" }, { "actor": "PERSON", "action": "TELL_AGENT" }, { "actor": "AGENT", "action": "END_TURN" }, { "actor": "AGENT", "action": "CALL_TOOL" }] },
     { "code": "UNAVAILABLE", "reason": "SETUP_EXPIRED", "personMessage": true, "steps": [{ "actor": "AGENT", "action": "RUN_COMMAND" }, { "actor": "AGENT", "action": "END_TURN" }] },
+    { "code": "UNAVAILABLE", "reason": "ACCESS_REVOKED", "personMessage": true, "planned": true, "steps": [{ "actor": "AGENT", "action": "ASK_PERSON" }, { "actor": "AGENT", "action": "RUN_COMMAND" }, { "actor": "AGENT", "action": "END_TURN" }] },
     { "code": "UNAVAILABLE", "reason": "DATABASE_NOT_CONFIRMED", "personMessage": true, "steps": [{ "actor": "AGENT", "action": "ASK_PERSON" }, { "actor": "AGENT", "action": "END_TURN" }, { "actor": "AGENT", "action": "CALL_TOOL" }] },
 
     { "code": "INTERNAL", "personMessage": true, "steps": [{ "actor": "AGENT", "action": "STOP" }] },
@@ -182,6 +183,8 @@
     { "code": "RELAY_PLAN_LIMIT", "severity": "ERROR", "personMessage": true, "steps": [{ "actor": "AGENT", "action": "ASK_PERSON" }, { "actor": "AGENT", "action": "END_TURN" }] },
     { "code": "RELAY_DATABASE_UNREACHABLE", "severity": "ERROR", "personMessage": true, "steps": [{ "actor": "AGENT", "action": "ASK_PERSON" }, { "actor": "AGENT", "action": "END_TURN" }] },
     { "code": "RELAY_BYTE_LIMIT", "severity": "ERROR", "personMessage": true, "steps": [{ "actor": "AGENT", "action": "ASK_PERSON" }, { "actor": "AGENT", "action": "END_TURN" }] },
+    { "code": "ACCESS_REVOKED", "severity": "ERROR", "personMessage": true, "planned": true, "steps": [{ "actor": "AGENT", "action": "ASK_PERSON" }, { "actor": "AGENT", "action": "RUN_COMMAND" }, { "actor": "AGENT", "action": "END_TURN" }] },
+    { "code": "ACCESS_UNLINKED", "severity": "WARNING", "personMessage": true, "planned": true, "steps": [{ "actor": "AGENT", "action": "ASK_PERSON" }, { "actor": "AGENT", "action": "RUN_COMMAND" }, { "actor": "AGENT", "action": "END_TURN" }] },
     { "code": "DATABASE_UNREACHABLE_FROM_BOT", "severity": "ERROR", "personMessage": true, "steps": [{ "actor": "PERSON", "action": "OPEN_LINK" }, { "actor": "AGENT", "action": "END_TURN" }, { "actor": "AGENT", "action": "CALL_TOOL" }] },
     { "code": "TRUST_ROOT_MISMATCH", "severity": "ERROR", "personMessage": true, "steps": [{ "actor": "PERSON", "action": "OPEN_LINK" }, { "actor": "AGENT", "action": "END_TURN" }, { "actor": "AGENT", "action": "CALL_TOOL" }] },
     { "code": "ADDRESS_INVALID", "severity": "ERROR", "personMessage": true, "steps": [{ "actor": "AGENT", "action": "ASK_PERSON" }, { "actor": "AGENT", "action": "RUN_COMMAND" }, { "actor": "AGENT", "action": "END_TURN" }] },

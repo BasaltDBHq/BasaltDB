@@ -18,6 +18,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
@@ -102,7 +103,7 @@ func TestAgentRelayPresentsTheRenewedGrantAfterARenewal(t *testing.T) {
 		return freshToken, nil
 	})
 	dir := t.TempDir()
-	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(oldToken, ""))
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygrant.Stored{Token: oldToken}))
 	env := agentEnv{keys: keys, cfg: config.Config{}}
 	env.grants = handoff.NewRelayGrantSet([]string{"bot"}, func(agent string) *handoff.RelayGrants {
 		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
@@ -156,7 +157,7 @@ func TestAPersonOperatedEngineNeverReadsAGrant(t *testing.T) {
 	require.NoError(t, err)
 	dir := t.TempDir()
 	c := relaygranttest.Direct(keys.EngineID(), relayCaseHost, relayCasePort)
-	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c), handoff.RefusedRevoked))
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c), Refused: handoff.RefusedRevoked}))
 	renewer := renewerFunc(func(context.Context, string) (string, error) {
 		t.Error("a person-operated engine never renews")
 		return "", handoff.ErrGrantRevoked
@@ -217,7 +218,7 @@ func TestAgentRelayStopsDialingOnceRenewalIsRefused(t *testing.T) {
 	c := relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort)
 	c.Iat, c.Exp = now.Add(-6*time.Minute).Unix(), now.Add(-time.Minute).Unix() // expired
 	dir := t.TempDir()
-	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c), ""))
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c)}))
 	renewer := renewerFunc(func(context.Context, string) (string, error) { return "", handoff.ErrGrantRevoked })
 	env := agentEnv{keys: keys, cfg: config.Config{RelayURL: "ws" + strings.TrimPrefix(fakeRelay.URL, "http")}}
 	env.grants = handoff.NewRelayGrantSet([]string{"bot"}, func(agent string) *handoff.RelayGrants {
@@ -267,7 +268,7 @@ func TestADirectAgentWhoseAccessEndedNeverDials(t *testing.T) {
 
 	dir := t.TempDir()
 	c := relaygranttest.Direct(keys.EngineID(), "127.0.0.1", addr.Port)
-	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c), handoff.RefusedRevoked))
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c), Refused: handoff.RefusedRevoked}))
 	cfg := config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}
 	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, slog.New(slog.DiscardHandler))}
 	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=bot password=stand-in dbname=app sslmode=disable connect_timeout=2", addr.Port)

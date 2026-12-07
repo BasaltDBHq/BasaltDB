@@ -22,13 +22,15 @@ import (
 // <stateDir>/<agent>.relay-grant.json, 0600 and written atomically
 // (handofffiles.GrantFile). Beside the grant it keeps refused, the renewal
 // refusal that ended the access (RefusedRevoked or RefusedAccountDeleted),
-// so a restart keeps the agent stopped without asking again (CONTRACT.md,
-// Accounts on the connect service, A grant for a direct access).
+// so a restart keeps the agent stopped without asking again; and with no
+// grant, the database of a grant the connect service no longer accepted,
+// so a restart keeps ACCESS_UNLINKED (CONTRACT.md, Accounts on the connect
+// service, A grant for a direct access).
 type GrantFile interface {
-	// Load is the stored token and its refusal, "" when there is none.
-	Load() (token, refused string, err error)
-	// Save replaces the file with token and refused ("" for none).
-	Save(token, refused string) error
+	// Load is what the file keeps, empty when there is none.
+	Load() (relaygrant.Stored, error)
+	// Save replaces the file with s.
+	Save(s relaygrant.Stored) error
 	// Remove deletes the file; a missing one is not an error.
 	Remove() error
 }
@@ -191,7 +193,7 @@ type RelayGrants struct {
 	// unlinked is set when the connect service stopped accepting a direct
 	// grant (GRANT_INVALID, GRANT_TOO_OLD), which the engine deleted: the
 	// agent is served unlinked (ACCESS_UNLINKED) until a new grant comes.
-	unlinked bool
+	unlinked *relaygrant.Unlinked
 	token    string
 	grant    relaygrant.Grant
 	// received is when this machine got the grant, by its own clock, and
@@ -254,11 +256,13 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 		g.jitter = rand.Float64
 	}
 	g.stepTurn = make(chan struct{}, 1)
-	token, refused, err := o.File.Load()
+	stored, err := o.File.Load()
+	token, refused := stored.Token, stored.Refused
 	switch {
 	case err != nil:
 		g.log.Warn("read the stored database relay grant; the relay is not used", "err", err)
 	case token == "":
+		g.unlinked = stored.Unlinked
 	default:
 		gr, err := relaygrant.Parse(token)
 		if err != nil || gr.EngineID != o.EngineID || gr.Agent != o.Agent {
@@ -346,12 +350,12 @@ func (g *RelayGrants) ours(token string, a setupcode.Address) (relaygrant.Grant,
 // refusal: a new grant lifts the stop of the one it replaces. stepTurn is
 // held.
 func (g *RelayGrants) store(token string, gr relaygrant.Grant) error {
-	if err := g.file.Save(token, ""); err != nil {
+	if err := g.file.Save(relaygrant.Stored{Token: token}); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.token, g.grant, g.refused, g.unlinked, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, false, 0, time.Time{}, RelayOutcome{}, time.Time{}
+	g.token, g.grant, g.refused, g.unlinked, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, nil, 0, time.Time{}, RelayOutcome{}, time.Time{}
 	g.stamp(g.now())
 	return nil
 }
@@ -375,7 +379,7 @@ func (g *RelayGrants) forget() error {
 	if err := g.file.Remove(); err != nil {
 		return fmt.Errorf("remove the database relay grant: %w", err)
 	}
-	g.token, g.grant, g.refused, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, 0, time.Time{}
+	g.token, g.grant, g.refused, g.unlinked, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, nil, 0, time.Time{}
 	return nil
 }
 
@@ -401,7 +405,9 @@ func (g *RelayGrants) Token(ctx context.Context) string {
 // never pairs one grant's token with another's expiry. Zero expiry with
 // no token.
 func (g *RelayGrants) TokenAndExpiry(ctx context.Context) (string, time.Time) {
-	if g.due(g.now()) {
+	if !g.direct() && g.due(g.now()) {
+		// A direct access's grant is renewed by Run alone: it is never
+		// presented, so a connect service that hangs never delays a dial.
 		g.Step(ctx)
 	}
 	g.mu.Lock()
@@ -410,6 +416,13 @@ func (g *RelayGrants) TokenAndExpiry(ctx context.Context) (string, time.Time) {
 		return "", time.Time{}
 	}
 	return g.token, g.localExpiry()
+}
+
+// direct reports whether the stored grant is a direct access's.
+func (g *RelayGrants) direct() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.grant.Direct
 }
 
 // Run renews the grant at half its life until ctx ends.
@@ -470,7 +483,7 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	case old.Direct && endsAccess(err):
 		g.stop(token, err)
 	case old.Direct && (errors.Is(err, ErrGrantTooOld) || errors.Is(err, ErrGrantInvalid)):
-		g.unlink(err)
+		g.unlink(old, err)
 	case !old.Direct && renewalRefused(err):
 		g.refuse(err)
 	case errors.As(err, &rl):
@@ -506,7 +519,7 @@ func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Renews(old) {
 		return ErrGrantNotOurs
 	}
-	if err := g.file.Save(next, ""); err != nil {
+	if err := g.file.Save(relaygrant.Stored{Token: next}); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
 	g.mu.Lock()

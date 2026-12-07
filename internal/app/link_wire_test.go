@@ -64,10 +64,10 @@ func linkEngine(t *testing.T, keys *channel.EngineKeys, base string, a config.Ag
 // storedGrant is the agent's stored grant.
 func storedGrant(t *testing.T, f handofffiles.GrantFile) string {
 	t.Helper()
-	token, refused, err := f.Load()
+	s, err := f.Load()
 	require.NoError(t, err)
-	require.Empty(t, refused)
-	return token
+	require.Empty(t, s.Refused)
+	return s.Token
 }
 
 func agentLink(t *testing.T, files handofffiles.EngineLinks) *config.Link {

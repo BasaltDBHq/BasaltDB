@@ -2,8 +2,10 @@ package handoff
 
 import (
 	"errors"
+	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 )
@@ -68,9 +70,11 @@ func refusalOf(refused string) error {
 // address the person confirmed), once it passes the engine's own checks:
 // the connect service's audience, this engine, this agent, a's host and
 // port (ErrGrantNotOurs otherwise, and nothing is stored). It replaces the
-// agent's earlier grant, except a relay grant of the same access, which it
-// keeps: a relay access's agent that runs a code with a target goes on
-// through the relay.
+// agent's earlier grant, except a relay grant for the same host and port
+// that is not refused, which it keeps: a relay access's agent that runs a
+// code with a target goes on through the relay, and one whose relay grant
+// was refused can be set up again. A grant of an access that ended here is
+// never taken again (ErrGrantNotOurs).
 func (g *RelayGrants) AdoptDirect(token string, a setupcode.Address) error {
 	gr, err := g.ours(token, a)
 	if err != nil || !gr.Direct {
@@ -79,9 +83,14 @@ func (g *RelayGrants) AdoptDirect(token string, a setupcode.Address) error {
 	g.stepTurn <- struct{}{}
 	defer func() { <-g.stepTurn }()
 	g.mu.Lock()
-	keep := g.token != "" && !g.grant.Direct && g.grant.AccessID == gr.AccessID && g.grant.Matches(gr.Host, gr.Port)
+	held := g.token != ""
+	ended := held && endsAccess(g.refused) && g.grant.AccessID == gr.AccessID
+	keep := held && !g.grant.Direct && g.refused == nil && g.grant.Matches(gr.Host, gr.Port)
 	g.mu.Unlock()
-	if keep {
+	switch {
+	case ended:
+		return ErrGrantNotOurs
+	case keep:
 		return nil
 	}
 	return g.store(token, gr)
@@ -108,9 +117,13 @@ func (g *RelayGrants) Follow(dbs func() []setupcode.Address) {
 // uses now. stepTurn is held.
 func (g *RelayGrants) follow() {
 	g.mu.Lock()
-	dbs, token, gr := g.databases, g.token, g.grant
+	dbs, token, unlinked := g.databases, g.token, g.unlinked
+	host, port := g.grant.Host, g.grant.Port
+	if token == "" && unlinked != nil {
+		host, port = unlinked.Host, unlinked.Port
+	}
 	g.mu.Unlock()
-	if dbs == nil || token == "" {
+	if dbs == nil || (token == "" && unlinked == nil) {
 		return
 	}
 	now := dbs()
@@ -120,13 +133,13 @@ func (g *RelayGrants) follow() {
 		return
 	}
 	for _, db := range now {
-		if gr.Matches(db.Host, db.Port) {
+		if (relaygrant.Grant{Host: host, Port: port}).Matches(db.Host, db.Port) {
 			return
 		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.token != token {
+	if g.token != token || g.unlinked != unlinked {
 		return
 	}
 	if err := g.forget(); err != nil {
@@ -141,7 +154,7 @@ func (g *RelayGrants) follow() {
 // pool built anew: its open connections close and its new ones fail.
 // stepTurn is held.
 func (g *RelayGrants) stop(token string, err error) {
-	if serr := g.file.Save(token, refusedCode(err)); serr != nil {
+	if serr := g.file.Save(relaygrant.Stored{Token: token, Refused: refusedCode(err)}); serr != nil {
 		g.log.Warn("keep the ended access in the grant file; the agent stays stopped until the engine restarts", "err", serr)
 	}
 	g.mu.Lock()
@@ -154,18 +167,21 @@ func (g *RelayGrants) stop(token string, err error) {
 	}
 }
 
-// unlink deletes a direct grant the connect service no longer accepts
+// unlink deletes old, a direct grant the connect service no longer accepts
 // (GRANT_INVALID, GRANT_TOO_OLD): that does not mean the access ended, so
-// the agent is served unlinked, with the warning ACCESS_UNLINKED.
-// stepTurn is held.
-func (g *RelayGrants) unlink(err error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if ferr := g.forget(); ferr != nil {
-		g.log.Warn("delete the grant the connect service no longer accepts", "err", ferr)
+// the agent is served unlinked, with the warning ACCESS_UNLINKED. The file
+// keeps the grant's database in its place, so a restart or a reload keeps
+// the warning. stepTurn is held.
+func (g *RelayGrants) unlink(old relaygrant.Grant, err error) {
+	u := &relaygrant.Unlinked{Host: old.Host, Port: old.Port}
+	if serr := g.file.Save(relaygrant.Stored{Unlinked: u}); serr != nil {
+		g.log.Warn("delete the grant the connect service no longer accepts", "err", serr)
 		return
 	}
-	g.unlinked = true
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.token, g.grant, g.refused, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, 0, time.Time{}
+	g.unlinked = u
 	g.log.Warn("the connect service no longer accepts the agent's grant; the engine deletes it and serves the agent unlinked", "reason", err.Error())
 }
 
@@ -246,7 +262,7 @@ func (r *RelayReport) addAccessProblem(ps *guidance.Problems) (added, decided bo
 		return true, true
 	case token != "" && gr.Direct:
 		return false, true
-	case token == "" && unlinked:
+	case token == "" && unlinked != nil:
 		ps.Add(ProblemAccessUnlinked, "BasaltVault no longer accepts the agent's grant for its database access, so the engine deleted it and serves the agent unlinked: revoking the access in the BasaltVault account no longer stops the agent until it is set up again",
 			func(b *guidance.Steps) string { return accessUnlinkedSteps(b, cmds) })
 		return false, true

@@ -171,6 +171,15 @@ test("the check sends the engine id and the agent and nothing else, with the bro
   assert.deepEqual(Object.keys(c.calls[0].init.headers).sort(), ["connect-protocol-version", "content-type"]);
 });
 
+test("the longest name a setup code carries is sent, and one more is not", async () => {
+  const longest = "a" + "b".repeat(54);
+  const c = answering(200, { email: "a@b" });
+  assert.deepEqual(await consoleClient(c.fetch).check(ENGINE, longest), { reason: "ALLOWED", email: "a@b" });
+  assert.equal(JSON.parse(c.calls[0].init.body).agent, longest);
+  assert.deepEqual(await consoleClient(c.fetch).check(ENGINE, longest + "b"), { reason: ACCESS_NOT_LINKED });
+  assert.equal(c.calls.length, 1);
+});
+
 test("a name no setup code carries is not linked, and is not sent", async () => {
   const c = answering(200, { email: "a@b" });
   for (const [engine, agent] of [[ENGINE, "Bot"], [ENGINE, "agent:bot"], [ENGINE, ""], ["short", "bot"], [undefined, "bot"]]) {

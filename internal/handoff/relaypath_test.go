@@ -2,7 +2,6 @@ package handoff
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -10,103 +9,241 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 )
 
-// network is a web-only check the test flips.
+// network is a web-only check the test sets.
 type network struct {
 	mu      sync.Mutex
 	webOnly bool
 	// unknown: the check cannot tell (a DNS or HTTPS failure).
 	unknown bool
+	// hang, when set, holds every check until it is closed.
+	hang   chan struct{}
+	checks int
 }
 
-func (n *network) check(context.Context, string) (bool, bool) {
+func (n *network) check(ctx context.Context, _ string) (bool, bool) {
+	n.mu.Lock()
+	n.checks++
+	hang := n.hang
+	n.mu.Unlock()
+	if hang != nil {
+		select {
+		case <-hang:
+		case <-ctx.Done():
+		}
+	}
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return n.webOnly, !n.unknown
 }
 
-func (n *network) set(webOnly bool) { n.mu.Lock(); n.webOnly = webOnly; n.mu.Unlock() }
+func (n *network) set(webOnly, unknown bool) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.webOnly, n.unknown = webOnly, unknown
+}
 
-// relayPathFixture is a relay grant, issued at issued, whose network the
-// test sets, renewed with next.
-func relayPathFixture(t *testing.T, issued time.Time, webOnly bool, next func(string) (string, error)) (grantsFixture, *network) {
+func (n *network) count() int { n.mu.Lock(); defer n.mu.Unlock(); return n.checks }
+
+// relayPathFixture is a relay grant, issued at issued and stored with
+// path, whose network n is, renewed with next.
+func relayPathFixture(t *testing.T, issued time.Time, path string, n *network, next func(string) (string, error)) grantsFixture {
 	t.Helper()
-	n := &network{webOnly: webOnly}
-	f := grantsFixture{file: &memGrantFile{token: grantToken(t, issued)}, renewer: &fakeRenewer{next: next}, clock: newFakeClock(issued)}
-	f.g = NewRelayGrants(RelayGrantOptions{
+	f := grantsFixture{file: &memGrantFile{token: grantToken(t, issued), path: path}, renewer: &fakeRenewer{next: next}, clock: newFakeClock(issued)}
+	f.g = f.reopen(n)
+	return f
+}
+
+// reopen is the grants read again from the file, as at a restart or a
+// reload.
+func (f grantsFixture) reopen(n *network) *RelayGrants {
+	return NewRelayGrants(RelayGrantOptions{
 		File: f.file, Renewer: f.renewer, EngineID: grantEngine, Agent: "bot", Now: f.clock.now,
 		Log: slog.New(slog.DiscardHandler), Jitter: func() float64 { return 1 }, WebOnly: n.check,
 	})
-	return f, n
+}
+
+// checkPath runs one path check to its end; false when none started.
+func checkPath(g *RelayGrants) bool {
+	done := g.StartPathCheck(context.Background())
+	if done == nil {
+		return false
+	}
+	<-done
+	return true
 }
 
 // A relay access whose network is no longer web-only: the engine connects
-// directly (the grant carries no connection and status has no relay), and
-// goes back to the relay once the network is web-only again. The first
-// decision after the engine started only sets the path; each later change
-// builds the agent's pool anew. The check runs at most every pathMemo, and
-// a check that cannot tell keeps the path.
+// directly (the grant carries no connection and status has no relay), keeps
+// the path in the grant file, and goes back to the relay once the network
+// is web-only again. Each change builds the agent's pool anew. A check that
+// cannot tell keeps the path and still counts toward pathMemo.
 func TestARelayGrantFollowsTheNetworksPath(t *testing.T) {
 	t.Parallel()
-	issued := time.Unix(1_800_000_000, 0)
-	f, n := relayPathFixture(t, issued, false, func(string) (string, error) { return "", ErrUnavailable })
+	n := &network{}
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), "", n, func(string) (string, error) { return "", ErrUnavailable })
 	var rebuilds atomic.Int32
 	f.g.OnRebuild(func() { rebuilds.Add(1) })
 
-	f.g.ChoosePath(context.Background())
+	require.True(t, checkPath(f.g))
 	require.True(t, f.g.DirectPath())
 	require.False(t, f.g.Matches(grantHost, grantPort))
+	require.Equal(t, PathDirect, f.file.path)
 	ps, st := f.problemsOf(t)
 	require.Nil(t, st, "no status.relay on the direct path")
 	require.Empty(t, ps)
-	time.Sleep(10 * time.Millisecond)
-	require.Zero(t, rebuilds.Load(), "the first decision after a start is no change: no reload loop")
+	require.Eventually(t, func() bool { return rebuilds.Load() == 1 }, time.Second, time.Millisecond)
 
-	n.set(true)
+	n.set(true, false)
 	f.clock.add(time.Minute)
-	f.g.Step(context.Background())
-	require.True(t, f.g.DirectPath(), "the choice holds for a few minutes")
-	n.mu.Lock()
-	n.unknown = true
-	n.mu.Unlock()
+	require.False(t, checkPath(f.g), "the choice holds for a few minutes")
 	f.clock.add(pathMemo)
-	f.g.Step(context.Background())
+	n.set(true, true)
+	require.True(t, checkPath(f.g))
 	require.True(t, f.g.DirectPath(), "a check that cannot tell keeps the path")
 
-	n.mu.Lock()
-	n.unknown = false
-	n.mu.Unlock()
-	f.g.Step(context.Background())
+	n.set(true, false)
+	f.clock.add(pathMemo)
+	require.True(t, checkPath(f.g))
 	require.False(t, f.g.DirectPath())
 	require.True(t, f.g.Matches(grantHost, grantPort))
+	require.Empty(t, f.file.path)
+	require.Eventually(t, func() bool { return rebuilds.Load() == 2 }, time.Second, time.Millisecond)
+}
+
+// A restart or a reload reads the path from the grant file: the pool is
+// built for it at once, with no check, and the same path rebuilds nothing,
+// so a change of path never makes a reload loop.
+func TestTheGrantFileKeepsThePath(t *testing.T) {
+	t.Parallel()
+	n := &network{}
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), PathDirect, n, nil)
+	var rebuilds atomic.Int32
+	f.g.OnRebuild(func() { rebuilds.Add(1) })
+	require.True(t, f.g.DirectPath(), "decided before any check")
+	require.True(t, checkPath(f.g))
+	require.True(t, f.g.DirectPath())
+	time.Sleep(10 * time.Millisecond)
+	require.Zero(t, rebuilds.Load(), "the same path builds nothing anew")
+}
+
+// A first check that cannot tell leaves the pool built for the relay; a
+// later check that finds the direct path then builds it anew.
+func TestALaterDecisionRebuildsAfterAFirstCheckThatCannotTell(t *testing.T) {
+	t.Parallel()
+	n := &network{unknown: true}
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), "", n, nil)
+	var rebuilds atomic.Int32
+	f.g.OnRebuild(func() { rebuilds.Add(1) })
+	require.True(t, checkPath(f.g))
+	require.False(t, f.g.DirectPath())
+	n.set(false, false)
+	f.clock.add(pathMemo)
+	require.True(t, checkPath(f.g))
+	require.True(t, f.g.DirectPath())
 	require.Eventually(t, func() bool { return rebuilds.Load() == 1 }, time.Second, time.Millisecond)
 }
 
-// The same check keeps a relay agent on the relay through a failed lookup.
+// A failed check never moves a relay agent off the relay: a lookup that
+// fails is not a network that changed.
 func TestAFailedCheckKeepsTheRelayPath(t *testing.T) {
 	t.Parallel()
-	f, n := relayPathFixture(t, time.Unix(1_800_000_000, 0), true, nil)
-	n.unknown = true
-	f.g.ChoosePath(context.Background())
+	n := &network{webOnly: false, unknown: true}
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), "", n, nil)
+	require.True(t, checkPath(f.g))
 	require.False(t, f.g.DirectPath())
 	require.True(t, f.g.Matches(grantHost, grantPort))
 }
 
+// A check that cannot tell runs at most once every pathMemo, however often
+// the renewal loop looks.
+func TestACheckThatCannotTellRunsOncePerMemo(t *testing.T) {
+	t.Parallel()
+	n := &network{unknown: true}
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), "", n, nil)
+	for range 4 {
+		checkPath(f.g)
+		f.clock.add(time.Minute)
+	}
+	require.Equal(t, 1, n.count())
+	f.clock.add(pathMemo)
+	checkPath(f.g)
+	require.Equal(t, 2, n.count())
+}
+
+// A check that hangs delays neither a renewal nor a dial, and no second
+// check starts while it runs.
+func TestAHangingCheckDelaysNothing(t *testing.T) {
+	t.Parallel()
+	hang := make(chan struct{})
+	n := &network{hang: hang}
+	issued := time.Unix(1_800_000_000, 0)
+	var next string
+	f := relayPathFixture(t, issued, "", n, func(string) (string, error) { return next, nil })
+	done := f.g.StartPathCheck(context.Background())
+	require.NotNil(t, done)
+	f.clock.add(pathMemo)
+	require.Nil(t, f.g.StartPathCheck(context.Background()), "one check at a time")
+
+	f.clock.add(12 * time.Hour)
+	next = grantToken(t, f.clock.now())
+	renewed := make(chan struct{})
+	go func() {
+		f.g.Step(context.Background())
+		_, _ = f.g.TokenAndExpiry(context.Background())
+		_, _ = f.g.Dial(false)
+		close(renewed)
+	}()
+	select {
+	case <-renewed:
+	case <-time.After(time.Second):
+		t.Fatal("the renewal or the dial waited for the check")
+	}
+	require.Equal(t, next, f.file.token)
+	close(hang)
+	<-done
+}
+
+// A check that ends after the grant changed writes nothing: its result is
+// for the grant it was started for.
+func TestACheckForAnOldGrantChangesNothing(t *testing.T) {
+	t.Parallel()
+	hang := make(chan struct{})
+	n := &network{hang: hang}
+	issued := time.Unix(1_800_000_000, 0)
+	f := relayPathFixture(t, issued, "", n, nil)
+	done := f.g.StartPathCheck(context.Background())
+	require.NotNil(t, done)
+	token := grantToken(t, issued.Add(time.Minute))
+	require.NoError(t, f.g.Adopt(token, grantAddr))
+	close(hang)
+	<-done
+	require.False(t, f.g.DirectPath(), "the old grant's check does not move the new one")
+	require.Empty(t, f.file.path)
+	require.Equal(t, token, f.file.token)
+}
+
 // On the direct path a relay grant is renewed under a direct grant's
-// rules: at any age, and PLAN stops nothing (the engine keeps renewing).
+// rules: at any age, never inline by a dial, and PLAN stops nothing (the
+// engine keeps renewing).
 func TestARelayGrantOnTheDirectPathRenewsAsADirectGrant(t *testing.T) {
 	t.Parallel()
 	issued := time.Unix(1_800_000_000, 0)
 	var next string
-	f, _ := relayPathFixture(t, issued, false, func(string) (string, error) { return next, nil })
+	f := relayPathFixture(t, issued, PathDirect, &network{}, func(string) (string, error) { return next, nil })
 	f.clock.add(90 * 24 * time.Hour)
+	_, _ = f.g.TokenAndExpiry(context.Background())
+	require.Zero(t, f.renewer.count(), "a dial never renews it")
 	next = grantToken(t, f.clock.now())
 	f.g.Step(context.Background())
 	require.Equal(t, 1, f.renewer.count(), "asked, not refused GRANT_TOO_OLD on this machine")
 	require.Equal(t, next, f.file.token)
+	require.Equal(t, PathDirect, f.file.path, "a renewal keeps the path")
 
-	plan, _ := relayPathFixture(t, issued, false, func(string) (string, error) { return "", ErrGrantPlan })
+	plan := relayPathFixture(t, issued, PathDirect, &network{}, func(string) (string, error) { return "", ErrGrantPlan })
 	plan.clock.add(12 * time.Hour)
 	plan.g.Step(context.Background())
 	require.NoError(t, plan.g.Stopped())
@@ -118,15 +255,36 @@ func TestARelayGrantOnTheDirectPathRenewsAsADirectGrant(t *testing.T) {
 	require.Equal(t, 2, plan.renewer.count(), "PLAN does not stop the renewals")
 }
 
+// A change to the direct path clears the relay path's refusals that did
+// not end the access: PLAN applies to the relay alone.
+func TestAChangeToTheDirectPathClearsARelayRefusal(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	n := &network{webOnly: true}
+	f := relayPathFixture(t, issued, "", n, func(string) (string, error) { return "", ErrGrantPlan })
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	_, err := f.g.Refusal()
+	require.ErrorIs(t, err, ErrGrantPlan)
+	n.set(false, false)
+	require.True(t, checkPath(f.g))
+	_, err = f.g.Refusal()
+	require.NoError(t, err)
+	require.NoError(t, f.g.DialRefusal(false))
+	f.clock.add(time.Hour)
+	f.g.Step(context.Background())
+	require.Equal(t, 2, f.renewer.count(), "renewing again on the direct path")
+}
+
 // REVOKED and ACCOUNT_DELETED stop a relay access's agent on the direct
 // path too: RELAY_GRANT_REVOKED, tools answer ACCESS_REVOKED, and the stop
-// is kept in the grant file across restarts. The exempt logins still
-// connect.
+// and the path are kept in the grant file across restarts. The exempt
+// logins still connect.
 func TestAnEndedRelayAccessStopsTheDirectPathAcrossRestarts(t *testing.T) {
 	t.Parallel()
 	issued := time.Unix(1_800_000_000, 0)
 	for _, refusal := range []error{ErrGrantRevoked, ErrAccountDeleted} {
-		f, n := relayPathFixture(t, issued, false, func(string) (string, error) { return "", refusal })
+		f := relayPathFixture(t, issued, PathDirect, &network{}, func(string) (string, error) { return "", refusal })
 		f.clock.add(12 * time.Hour)
 		f.g.Step(context.Background())
 		requireAccessRevoked(t, f.g.Stopped(), refusal)
@@ -134,49 +292,50 @@ func TestAnEndedRelayAccessStopsTheDirectPathAcrossRestarts(t *testing.T) {
 		require.NoError(t, f.g.DialRefusal(true), "an exempt login on the direct path is not stopped")
 		ps, _ := f.problemsOf(t)
 		require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps))
-		_, refused := f.file.stored()
-		require.Equal(t, refusedCode(refusal), refused)
+		require.Equal(t, refusedCode(refusal), f.file.refused)
+		require.Equal(t, PathDirect, f.file.path)
 
-		restarted := NewRelayGrants(RelayGrantOptions{
-			File: f.file, Renewer: f.renewer, EngineID: grantEngine, Agent: "bot", Now: f.clock.now,
-			Log: slog.New(slog.DiscardHandler), WebOnly: n.check,
-		})
-		restarted.Step(context.Background())
+		restarted := f.reopen(&network{})
 		require.True(t, restarted.DirectPath())
 		requireAccessRevoked(t, restarted.Stopped(), refusal)
-		requireAccessRevoked(t, restarted.DialRefusal(false), refusal)
+		require.NoError(t, restarted.DialRefusal(true))
 		ps, _ = grantsFixture{g: restarted}.problemsOf(t)
 		require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps))
+		restarted.Step(context.Background())
 		require.Equal(t, 1, f.renewer.count(), "a restart does not ask again")
 	}
 }
 
 // GRANT_INVALID and GRANT_TOO_OLD end only the relay path: the engine
 // deletes the grant and serves the agent directly and unlinked
-// (ACCESS_UNLINKED), and says RELAY_GRANT_REVOKED only once the network is
-// web-only again.
+// (ACCESS_UNLINKED), and says RELAY_GRANT_REVOKED, naming the refusal, only
+// once the network is web-only again. The grant file keeps all of it, so a
+// restart or a reload keeps the problem.
 func TestARelayGrantTheServiceNoLongerAcceptsOnTheDirectPath(t *testing.T) {
 	t.Parallel()
 	issued := time.Unix(1_800_000_000, 0)
-	for _, refusal := range []error{ErrGrantInvalid, ErrGrantTooOld} {
-		f, n := relayPathFixture(t, issued, false, func(string) (string, error) { return "", refusal })
+	for refusal, reason := range map[error]string{ErrGrantInvalid: "GRANT_INVALID", ErrGrantTooOld: "GRANT_TOO_OLD"} {
+		n := &network{}
+		f := relayPathFixture(t, issued, PathDirect, n, func(string) (string, error) { return "", refusal })
 		f.clock.add(12 * time.Hour)
 		f.g.Step(context.Background())
 		require.Empty(t, f.file.token, refusal)
+		require.Equal(t, &relaygrant.Unlinked{Host: grantHost, Port: grantPort, Relay: true, Reason: reason}, f.file.unlinked, refusal)
 		require.NoError(t, f.g.Stopped(), refusal)
 		require.NoError(t, f.g.DialRefusal(false), refusal)
 		ps, _ := f.problemsOf(t)
 		require.Equal(t, map[string]string{ProblemAccessUnlinked: "WARNING"}, severities(ps), refusal)
 
-		n.set(true)
+		n.set(true, false)
 		f.clock.add(pathMemo)
-		f.g.Step(context.Background())
-		var all []string
+		require.True(t, checkPath(f.g), refusal)
 		ps, _ = f.problemsOf(t)
-		for _, p := range ps {
-			all = append(all, p.Code)
-		}
-		require.Equal(t, []string{ProblemRelayGrantRevoked}, all, refusal)
+		require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps), refusal)
+		require.Contains(t, ps[0].Message, refusal.Error(), "the message names the refusal")
+
+		restarted := f.reopen(n)
+		ps, _ = grantsFixture{g: restarted}.problemsOf(t)
+		require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps), "a restart keeps it")
 	}
 }
 
@@ -184,12 +343,11 @@ func TestARelayGrantTheServiceNoLongerAcceptsOnTheDirectPath(t *testing.T) {
 // unlinked.
 func TestARelayGrantTheServiceNoLongerAcceptsOnTheRelayPath(t *testing.T) {
 	t.Parallel()
-	issued := time.Unix(1_800_000_000, 0)
-	f, _ := relayPathFixture(t, issued, true, func(string) (string, error) { return "", ErrGrantInvalid })
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), "", &network{webOnly: true}, func(string) (string, error) { return "", ErrGrantInvalid })
 	f.clock.add(12 * time.Hour)
 	f.g.Step(context.Background())
 	require.NotEmpty(t, f.file.token)
-	require.True(t, errors.Is(f.g.DialRefusal(false), ErrGrantInvalid))
+	require.ErrorIs(t, f.g.DialRefusal(false), ErrGrantInvalid)
 	ps, _ := f.problemsOf(t)
 	require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps))
 }

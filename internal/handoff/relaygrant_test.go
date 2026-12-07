@@ -28,29 +28,31 @@ var grantAddr = setupcode.Address{Host: grantHost, Port: grantPort, Database: "p
 
 // memGrantFile is the grant file in memory.
 type memGrantFile struct {
-	mu      sync.Mutex
-	token   string
-	refused string
-	saves   int
+	mu       sync.Mutex
+	token    string
+	refused  string
+	unlinked *relaygrant.Unlinked
+	path     string
+	saves    int
 }
 
-func (f *memGrantFile) Load() (token, refused string, err error) {
+func (f *memGrantFile) Load() (relaygrant.Stored, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.token, f.refused, nil
+	return relaygrant.Stored{Token: f.token, Refused: f.refused, Unlinked: f.unlinked, Path: f.path}, nil
 }
 
-func (f *memGrantFile) Save(token, refused string) error {
+func (f *memGrantFile) Save(s relaygrant.Stored) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.token, f.refused, f.saves = token, refused, f.saves+1
+	f.token, f.refused, f.unlinked, f.path, f.saves = s.Token, s.Refused, s.Unlinked, s.Path, f.saves+1
 	return nil
 }
 
 func (f *memGrantFile) Remove() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.token, f.refused = "", ""
+	f.token, f.refused, f.unlinked, f.path = "", "", nil, ""
 	return nil
 }
 

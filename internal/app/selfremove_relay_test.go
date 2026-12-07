@@ -15,6 +15,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
@@ -58,7 +59,7 @@ func TestAStoppedDirectAgentStillConfirmsItsRemoval(t *testing.T) {
 	port := goneRoleServer(t)
 	dir := t.TempDir()
 	c := relaygranttest.Direct(keys.EngineID(), "127.0.0.1", port)
-	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c), handoff.RefusedRevoked))
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c), Refused: handoff.RefusedRevoked}))
 	cfg := config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}
 	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, nil, slog.New(slog.DiscardHandler))}
 	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=bot password=stand-in dbname=app sslmode=disable connect_timeout=2", port)

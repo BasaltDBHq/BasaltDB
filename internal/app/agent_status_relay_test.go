@@ -10,6 +10,7 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handofffiles"
@@ -37,7 +38,7 @@ func relayStatusOf(operatedBy string, renewer handoff.GrantRenewer, seen *handof
 		c := relaygranttest.For(testEngineID, relayCaseHost, relayCasePort)
 		c.Iat, c.Exp = statusNow.Add(-12*time.Hour).Unix(), statusNow.Add(12*time.Hour).Unix()
 		file := handofffiles.GrantFile{Dir: t.TempDir(), Agent: "bot"}
-		require.NoError(t, file.Save(relaygranttest.Token(t, c), ""))
+		require.NoError(t, file.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c)}))
 		g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
 			File: file, Renewer: renewer, EngineID: testEngineID, Agent: "bot", Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
 		})
@@ -84,7 +85,7 @@ func directStatusOf(operatedBy string, renewer handoff.GrantRenewer) func(t *tes
 		c := relaygranttest.Direct(testEngineID, relayCaseHost, relayCasePort)
 		c.Iat, c.Exp = statusNow.Add(-12*time.Hour).Unix(), statusNow.Add(12*time.Hour).Unix()
 		file := handofffiles.GrantFile{Dir: t.TempDir(), Agent: "bot"}
-		require.NoError(t, file.Save(relaygranttest.Token(t, c), ""))
+		require.NoError(t, file.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c)}))
 		g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
 			File: file, Renewer: renewer, EngineID: testEngineID, Agent: "bot", Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
 		})
@@ -113,7 +114,7 @@ func TestADirectAgentWhoseAccessEndedAnswersOnlyStatus(t *testing.T) {
 	c := relaygranttest.Direct(testEngineID, relayCaseHost, relayCasePort)
 	c.Iat, c.Exp = statusNow.Add(-12*time.Hour).Unix(), statusNow.Add(12*time.Hour).Unix()
 	file := handofffiles.GrantFile{Dir: t.TempDir(), Agent: "bot"}
-	require.NoError(t, file.Save(relaygranttest.Token(t, c), handoff.RefusedAccountDeleted))
+	require.NoError(t, file.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c), Refused: handoff.RefusedAccountDeleted}))
 	g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
 		File: file, EngineID: testEngineID, Agent: "bot", Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
 	})

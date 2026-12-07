@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
@@ -77,24 +78,91 @@ func TestADirectGrantIsTakenOnlyForTheLinkedAddress(t *testing.T) {
 	require.NoError(t, f.g.Stopped())
 }
 
-// A direct grant never replaces the relay grant of the same access (a relay
-// access's agent that runs a code with a target goes on through the relay),
-// but replaces any other.
-func TestADirectGrantKeepsTheRelayGrantOfTheSameAccess(t *testing.T) {
+// A direct grant never replaces a relay grant for the same host and port,
+// whatever its access id (a relay access's agent that runs a code with a
+// target goes on through the relay); it replaces a grant for another
+// database.
+func TestADirectGrantKeepsTheRelayGrantOfTheSameDatabase(t *testing.T) {
 	t.Parallel()
 	issued := time.Unix(1_800_000_000, 0)
 	relay := grantToken(t, issued)
 	f := newGrantsFixture(t, relay, nil)
 	require.NoError(t, f.g.AdoptDirect(directToken(t, issued), grantAddr))
-	require.Equal(t, relay, f.file.token, "the same access keeps its relay grant")
-	require.True(t, f.g.Matches(grantHost, grantPort))
+	require.Equal(t, relay, f.file.token, "the same database keeps its relay grant")
 
 	another := relaygranttest.Direct(grantEngine, grantHost, grantPort)
 	another.AccessID = "acc1AAAAAAAAAAAAAAAAAA"
-	token := relaygranttest.Token(t, another)
-	require.NoError(t, f.g.AdoptDirect(token, grantAddr))
-	require.Equal(t, token, f.file.token, "a new access's grant replaces it")
-	require.False(t, f.g.Matches(grantHost, grantPort))
+	require.NoError(t, f.g.AdoptDirect(relaygranttest.Token(t, another), grantAddr))
+	require.Equal(t, relay, f.file.token, "another access id for the same database keeps it too")
+	require.True(t, f.g.Matches(grantHost, grantPort))
+
+	elsewhere := relaygranttest.For(grantEngine, "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", grantPort)
+	g := newGrantsFixture(t, relaygranttest.Token(t, elsewhere), nil)
+	token := directToken(t, issued)
+	require.NoError(t, g.g.AdoptDirect(token, grantAddr))
+	require.Equal(t, token, g.file.token, "a grant for another database is replaced")
+}
+
+// A refused relay grant does not hold its database: a direct grant for it
+// replaces it, so an agent whose relay grant was refused can be set up
+// again with a code that has a target.
+func TestADirectGrantReplacesARefusedRelayGrant(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	for _, refusal := range []error{ErrGrantPlan, ErrGrantInvalid} {
+		f := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return "", refusal })
+		f.clock.add(12 * time.Hour)
+		f.g.Step(context.Background())
+		_, err := f.g.Refusal()
+		require.ErrorIs(t, err, refusal)
+		token := directToken(t, f.clock.now())
+		require.NoError(t, f.g.AdoptDirect(token, grantAddr), refusal)
+		require.Equal(t, token, f.file.token, refusal)
+		require.NoError(t, f.g.DialRefusal(false), refusal)
+	}
+}
+
+// A grant of an access that ended here is never taken again: only a new
+// access, with a new access id, lifts the stop.
+func TestAnEndedAccessIsNeverAdoptedAgain(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	f := newGrantsFixture(t, directToken(t, issued), func(string) (string, error) { return "", ErrGrantRevoked })
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	stopped := f.file.token
+	require.ErrorIs(t, f.g.AdoptDirect(directToken(t, f.clock.now()), grantAddr), ErrGrantNotOurs)
+	require.Equal(t, stopped, f.file.token)
+	requireAccessRevoked(t, f.g.Stopped())
+
+	fresh := relaygranttest.Direct(grantEngine, grantHost, grantPort)
+	fresh.AccessID = "acc1AAAAAAAAAAAAAAAAAA"
+	require.NoError(t, f.g.AdoptDirect(relaygranttest.Token(t, fresh), grantAddr))
+	require.NoError(t, f.g.Stopped())
+}
+
+// A direct grant is never renewed inline by a new connection: only the
+// renewal loop renews it, so a connect service that hangs never delays a
+// dial.
+func TestAHangingRenewalNeverDelaysADirectDial(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	hang := make(chan struct{})
+	t.Cleanup(func() { close(hang) })
+	f := newGrantsFixture(t, directToken(t, issued), func(string) (string, error) { <-hang; return "", ErrUnavailable })
+	f.clock.add(12 * time.Hour)
+	done := make(chan string, 1)
+	go func() {
+		token, _ := f.g.TokenAndExpiry(context.Background())
+		done <- token
+	}()
+	select {
+	case token := <-done:
+		require.Equal(t, f.file.token, token)
+	case <-time.After(time.Second):
+		t.Fatal("a dial waited for the renewal")
+	}
+	require.Zero(t, f.renewer.count())
 }
 
 // REVOKED and ACCOUNT_DELETED stop a direct agent: status says
@@ -158,8 +226,10 @@ func TestAnEndedAccessStopsADirectAgentAcrossRestarts(t *testing.T) {
 		restarted.Step(context.Background())
 		require.Equal(t, 1, f.renewer.count(), "a restart does not ask again")
 
-		require.NoError(t, restarted.AdoptDirect(directToken(t, f.clock.now()), grantAddr))
-		require.NoError(t, restarted.Stopped(), "a new grant for the agent's database lifts the stop")
+		fresh := relaygranttest.Direct(grantEngine, grantHost, grantPort)
+		fresh.AccessID = "acc1AAAAAAAAAAAAAAAAAA"
+		require.NoError(t, restarted.AdoptDirect(relaygranttest.Token(t, fresh), grantAddr))
+		require.NoError(t, restarted.Stopped(), "a new access's grant for the agent's database lifts the stop")
 		_, refused = f.file.stored()
 		require.Empty(t, refused)
 	}
@@ -227,6 +297,7 @@ func TestADirectGrantTheServiceNoLongerAcceptsIsDeleted(t *testing.T) {
 		token, refused := f.file.stored()
 		require.Empty(t, token, refusal)
 		require.Empty(t, refused, refusal)
+		require.Equal(t, &relaygrant.Unlinked{Host: grantHost, Port: grantPort, Reason: unlinkReason(refusal)}, f.file.unlinked, "the file keeps the warning's database")
 
 		r := f.g.For(grantHost, grantPort)
 		ps := guidance.Problems{Cmds: guidance.NewCommands("bot", "", "/etc/basalt/engine.json", "linux", guidance.ServiceManager{
@@ -236,6 +307,19 @@ func TestADirectGrantTheServiceNoLongerAcceptsIsDeleted(t *testing.T) {
 		list, err := ps.Sorted()
 		require.NoError(t, err)
 		require.Equal(t, map[string]string{ProblemAccessUnlinked: "WARNING"}, severities(list), refusal)
+
+		// A restart, or any reload, keeps the warning.
+		restarted := NewRelayGrants(RelayGrantOptions{File: f.file, EngineID: grantEngine, Agent: "bot", Now: f.clock.now, Log: slog.New(slog.DiscardHandler)})
+		ps3, _ := grantsFixture{g: restarted}.problemsOf(t)
+		require.Equal(t, []string{ProblemAccessUnlinked}, codes(ps3), refusal)
+		// Once the agent's database changed, the warning goes with it.
+		restarted.Follow(func() []setupcode.Address {
+			return []setupcode.Address{{Host: "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", Port: grantPort}}
+		})
+		ps3, _ = grantsFixture{g: restarted}.problemsOf(t)
+		require.Empty(t, ps3, refusal)
+		require.Nil(t, f.file.unlinked, refusal)
+		f.file.unlinked = &relaygrant.Unlinked{Host: grantHost, Port: grantPort}
 
 		require.NoError(t, f.g.AdoptDirect(directToken(t, f.clock.now()), grantAddr))
 		ps2, _ := f.problemsOf(t)

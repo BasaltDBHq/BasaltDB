@@ -1,8 +1,8 @@
 package handoff
 
 import (
-	"context"
 	"errors"
+	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
@@ -70,9 +70,11 @@ func refusalOf(refused string) error {
 // address the person confirmed), once it passes the engine's own checks:
 // the connect service's audience, this engine, this agent, a's host and
 // port (ErrGrantNotOurs otherwise, and nothing is stored). It replaces the
-// agent's earlier grant, except a relay grant of the same access, which it
-// keeps: a relay access's agent that runs a code with a target goes on
-// through the relay.
+// agent's earlier grant, except a relay grant for the same host and port
+// that is not refused, which it keeps: a relay access's agent that runs a
+// code with a target goes on through the relay, and one whose relay grant
+// was refused can be set up again. A grant of an access that ended here is
+// never taken again (ErrGrantNotOurs).
 func (g *RelayGrants) AdoptDirect(token string, a setupcode.Address) error {
 	gr, err := g.ours(token, a)
 	if err != nil || !gr.Direct {
@@ -81,9 +83,14 @@ func (g *RelayGrants) AdoptDirect(token string, a setupcode.Address) error {
 	g.stepTurn <- struct{}{}
 	defer func() { <-g.stepTurn }()
 	g.mu.Lock()
-	keep := g.token != "" && !g.grant.Direct && g.grant.AccessID == gr.AccessID && g.grant.Matches(gr.Host, gr.Port)
+	held := g.token != ""
+	ended := held && endsAccess(g.refused) && g.grant.AccessID == gr.AccessID
+	keep := held && !g.grant.Direct && g.refused == nil && g.grant.Matches(gr.Host, gr.Port)
 	g.mu.Unlock()
-	if keep {
+	switch {
+	case ended:
+		return ErrGrantNotOurs
+	case keep:
 		return nil
 	}
 	return g.store(token, gr)
@@ -110,9 +117,13 @@ func (g *RelayGrants) Follow(dbs func() []setupcode.Address) {
 // uses now. stepTurn is held.
 func (g *RelayGrants) follow() {
 	g.mu.Lock()
-	dbs, token, gr := g.databases, g.token, g.grant
+	dbs, token, unlinked := g.databases, g.token, g.unlinked
+	host, port := g.grant.Host, g.grant.Port
+	if token == "" && unlinked != nil {
+		host, port = unlinked.Host, unlinked.Port
+	}
 	g.mu.Unlock()
-	if dbs == nil || token == "" {
+	if dbs == nil || (token == "" && unlinked == nil) {
 		return
 	}
 	now := dbs()
@@ -122,13 +133,13 @@ func (g *RelayGrants) follow() {
 		return
 	}
 	for _, db := range now {
-		if gr.Matches(db.Host, db.Port) {
+		if (relaygrant.Grant{Host: host, Port: port}).Matches(db.Host, db.Port) {
 			return
 		}
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.token != token {
+	if g.token != token || g.unlinked != unlinked {
 		return
 	}
 	if err := g.forget(); err != nil {
@@ -143,7 +154,10 @@ func (g *RelayGrants) follow() {
 // pool built anew: its open connections close and its new ones fail.
 // stepTurn is held.
 func (g *RelayGrants) stop(token string, err error) {
-	if serr := g.file.Save(token, refusedCode(err)); serr != nil {
+	g.mu.Lock()
+	path := pathOf(g.onDirect)
+	g.mu.Unlock()
+	if serr := g.file.Save(relaygrant.Stored{Token: token, Refused: refusedCode(err), Path: path}); serr != nil {
 		g.log.Warn("keep the ended access in the grant file; the agent stays stopped until the engine restarts", "err", serr)
 	}
 	g.mu.Lock()
@@ -156,21 +170,22 @@ func (g *RelayGrants) stop(token string, err error) {
 	}
 }
 
-// unlink deletes old, a direct grant or a relay grant on the direct path,
-// that the connect service no longer accepts (GRANT_INVALID,
-// GRANT_TOO_OLD): that does not mean the access ended, so the agent is
-// served directly and unlinked, with the warning ACCESS_UNLINKED. A relay
-// grant's database is still checked for a web-only network, which would
-// make it RELAY_GRANT_REVOKED. stepTurn is held.
+// unlink deletes old, a direct grant the connect service no longer accepts
+// (GRANT_INVALID, GRANT_TOO_OLD): that does not mean the access ended, so
+// the agent is served unlinked, with the warning ACCESS_UNLINKED. The file
+// keeps the grant's database in its place, so a restart or a reload keeps
+// the warning. stepTurn is held.
 func (g *RelayGrants) unlink(old relaygrant.Grant, err error) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if ferr := g.forget(); ferr != nil {
-		g.log.Warn("delete the grant the connect service no longer accepts", "err", ferr)
+	u := &relaygrant.Unlinked{Host: old.Host, Port: old.Port, Relay: !old.Direct, Reason: unlinkReason(err)}
+	if serr := g.file.Save(relaygrant.Stored{Unlinked: u}); serr != nil {
+		g.log.Warn("delete the grant the connect service no longer accepts", "err", serr)
 		return
 	}
-	g.unlinked = true
-	g.relayLost, g.pathHost, g.pathPort, g.webOnlyNow = !old.Direct, old.Host, old.Port, false
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.token, g.grant, g.refused, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, 0, time.Time{}
+	g.unlinked = u
+	g.onDirect, g.pathAt = false, time.Time{}
 	g.log.Warn("the connect service no longer accepts the agent's grant; the engine deletes it and serves the agent unlinked", "reason", err.Error())
 }
 
@@ -180,35 +195,47 @@ func (g *RelayGrants) unlink(old relaygrant.Grant, err error) {
 func (g *RelayGrants) Stopped() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.stopped()
+}
+
+// stopped is Stopped. mu is held.
+func (g *RelayGrants) stopped() error {
 	if !endsAccess(g.refused) {
 		return nil
 	}
 	return &AccessRevokedError{Why: g.refused}
 }
 
-// DialRefusal is why a new connection of the agent fails before it dials:
-// the access ended (Stopped), or a relay grant is not renewed on the relay
-// path; nil when it dials. exempt is a login that sets the agent up again
-// or removes it: on the direct path it is never stopped.
+// DialRefusal is Dial's refusal alone.
 func (g *RelayGrants) DialRefusal(exempt bool) error {
+	_, err := g.Dial(exempt)
+	return err
+}
+
+// Dial is, read together, how a new connection of the agent goes: direct
+// (a direct access's grant, or a relay grant on the direct path), and why
+// it fails before it dials: the access ended (Stopped), or a relay grant is
+// not renewed on the relay path; nil when it dials. exempt is a login that
+// sets the agent up again or removes it: on the direct path it is never
+// stopped.
+func (g *RelayGrants) Dial(exempt bool) (direct bool, refused error) {
 	g.mu.Lock()
-	direct := g.directPath()
-	g.mu.Unlock()
-	if exempt && direct {
-		return nil
-	}
-	if err := g.Stopped(); err != nil {
-		return err
-	}
-	if direct {
+	defer g.mu.Unlock()
+	direct = g.directPath()
+	switch {
+	case exempt && direct:
+		return true, nil
+	case g.stopped() != nil:
+		return direct, g.stopped()
+	case direct:
 		// A relay grant that is not renewed stops no direct connection.
-		return nil
+		return true, nil
 	}
-	problem, err := g.Refusal()
+	problem, err := g.refusal()
 	if err == nil {
-		return nil
+		return false, nil
 	}
-	return errors.Join(errors.New(problem+": the database relay grant is not renewed, so the engine does not dial the relay"), err)
+	return false, errors.Join(errors.New(problem+": the database relay grant is not renewed, so the engine does not dial the relay"), err)
 }
 
 // AccessRevokedError is an agent whose access ended with Why (ErrGrantRevoked
@@ -244,7 +271,7 @@ func accessEndedReason(why error) string {
 func (r *RelayReport) addAccessProblem(ps *guidance.Problems) (added, decided bool) {
 	g := r.g
 	g.mu.Lock()
-	token, gr, refused, unlinked, relayLost, webOnlyNow := g.token, g.grant, g.refused, g.unlinked, g.relayLost, g.webOnlyNow
+	token, gr, refused, unlinked := g.token, g.grant, g.refused, g.unlinked
 	g.mu.Unlock()
 	cmds := ps.Cmds
 	switch {
@@ -254,13 +281,14 @@ func (r *RelayReport) addAccessProblem(ps *guidance.Problems) (added, decided bo
 		return true, true
 	case token != "" && gr.Direct:
 		return false, true
-	case token == "" && unlinked && relayLost && webOnlyNow:
+	case token == "" && unlinked != nil && unlinked.Relay && unlinked.WebOnly:
 		// The relay path ended, and the network is web-only again: the
 		// database cannot be reached without the relay.
-		ps.Add(ProblemRelayGrantRevoked, "the database relay grant is not renewed: "+ErrGrantInvalid.Error(),
-			func(b *guidance.Steps) string { return relayRevokedSteps(b, cmds, ErrGrantInvalid) })
+		why := unlinkError(unlinked.Reason)
+		ps.Add(ProblemRelayGrantRevoked, "the database relay grant is not renewed: "+why.Error(),
+			func(b *guidance.Steps) string { return relayRevokedSteps(b, cmds, why) })
 		return true, true
-	case token == "" && unlinked:
+	case token == "" && unlinked != nil:
 		ps.Add(ProblemAccessUnlinked, "BasaltVault no longer accepts the agent's grant for its database access, so the engine deleted it and serves the agent unlinked: revoking the access in the BasaltVault account no longer stops the agent until it is set up again",
 			func(b *guidance.Steps) string { return accessUnlinkedSteps(b, cmds) })
 		return false, true
@@ -309,49 +337,4 @@ func (s *RelayGrantSet) AdoptDirect(agent, token string, a setupcode.Address) er
 		return ErrGrantNotOurs
 	}
 	return g.AdoptDirect(token, a)
-}
-
-// ChoosePath runs the web-only check for a relay grant's database, at most
-// every pathMemo, and so has the engine connect directly while the network
-// is no longer web-only and through the relay again once it is (Direct
-// first). A check that cannot tell keeps the path. The first decision after
-// the engine started only sets the path; a later change builds the agent's
-// pool anew. After a relay grant was unlinked it checks that grant's
-// database, so status says when the relay path is needed again. The
-// renewal loop calls it, and so does every new connection, before it reads
-// the path.
-func (g *RelayGrants) ChoosePath(ctx context.Context) {
-	g.mu.Lock()
-	check, now := g.webOnly, g.now()
-	relay := g.token != "" && !g.grant.Direct
-	lost := g.token == "" && g.relayLost
-	host := g.pathHost
-	if relay {
-		host = g.grant.Host
-	}
-	fresh := !g.pathAt.IsZero() && now.Sub(g.pathAt) < pathMemo
-	g.mu.Unlock()
-	if check == nil || (!relay && !lost) || fresh {
-		return
-	}
-	web, ok := check(ctx, host)
-	if !ok {
-		return
-	}
-	g.mu.Lock()
-	decided := !g.pathAt.IsZero()
-	g.pathAt, g.webOnlyNow = now, web
-	changed := relay && g.token != "" && g.onDirect == web
-	if changed {
-		g.onDirect = !web
-	}
-	rebuild := g.rebuild
-	g.mu.Unlock()
-	if !changed || !decided {
-		return
-	}
-	g.log.Info("the database's network changed; the engine changes the path to it", "relay", web)
-	if rebuild != nil {
-		go rebuild()
-	}
 }

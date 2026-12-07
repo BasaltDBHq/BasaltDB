@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 )
 
 // The grant is kept as given, in a 0600 file; no file is no grant, and a
@@ -19,39 +21,53 @@ func TestGrantFile(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "state")
 	f := GrantFile{Dir: dir, Agent: "bot"}
 	other := GrantFile{Dir: dir, Agent: "other_bot"}
-	got, refused, err := f.Load()
-	require.NoError(t, err)
-	require.Empty(t, got)
-	require.Empty(t, refused)
+	read := func(g GrantFile) relaygrant.Stored {
+		t.Helper()
+		s, err := g.Load()
+		require.NoError(t, err)
+		return s
+	}
+	raw := func() string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(dir, "bot.relay-grant.json"))
+		require.NoError(t, err)
+		return string(b)
+	}
+	require.Equal(t, relaygrant.Stored{}, read(f))
 	require.NoError(t, f.Remove(), "removing no file is no error")
 
-	require.NoError(t, f.Save("a.b.c", ""))
+	require.NoError(t, f.Save(relaygrant.Stored{Token: "a.b.c"}))
 	fi, err := os.Stat(filepath.Join(dir, "bot.relay-grant.json"))
 	require.NoError(t, err)
 	require.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
-	got, refused, err = f.Load()
-	require.NoError(t, err)
-	require.Equal(t, "a.b.c", got)
-	require.Empty(t, refused)
-	raw, err := os.ReadFile(filepath.Join(dir, "bot.relay-grant.json"))
-	require.NoError(t, err)
-	require.JSONEq(t, `{"grant":"a.b.c"}`, string(raw), "no refused field while none is kept")
-	got, _, err = other.Load()
-	require.NoError(t, err)
-	require.Empty(t, got, "each agent has its own grant")
+	require.Equal(t, relaygrant.Stored{Token: "a.b.c"}, read(f))
+	require.JSONEq(t, `{"grant":"a.b.c"}`, raw(), "no refused field while none is kept")
+	require.Empty(t, read(other).Token, "each agent has its own grant")
 
 	// A renewal refused because the access ended is kept beside the grant.
-	require.NoError(t, f.Save("a.b.c", "REVOKED"))
-	raw, err = os.ReadFile(filepath.Join(dir, "bot.relay-grant.json"))
-	require.NoError(t, err)
-	require.JSONEq(t, `{"grant":"a.b.c","refused":"REVOKED"}`, string(raw))
-	got, refused, err = f.Load()
-	require.NoError(t, err)
-	require.Equal(t, "a.b.c", got)
-	require.Equal(t, "REVOKED", refused)
+	require.NoError(t, f.Save(relaygrant.Stored{Token: "a.b.c", Refused: "REVOKED"}))
+	require.JSONEq(t, `{"grant":"a.b.c","refused":"REVOKED"}`, raw())
+	require.Equal(t, relaygrant.Stored{Token: "a.b.c", Refused: "REVOKED"}, read(f))
+
+	// An unlinked grant leaves its database in its place.
+	u := relaygrant.Stored{Unlinked: &relaygrant.Unlinked{Host: "db.example.com", Port: 5432}}
+	require.NoError(t, f.Save(u))
+	require.JSONEq(t, `{"grant":"","unlinked":{"host":"db.example.com","port":5432}}`, raw())
+	require.Equal(t, u, read(f))
+
+	// A relay grant on the direct path keeps its path, and an unlinked
+	// relay grant what status needs.
+	d := relaygrant.Stored{Token: "a.b.c", Path: "DIRECT"}
+	require.NoError(t, f.Save(d))
+	require.JSONEq(t, `{"grant":"a.b.c","path":"DIRECT"}`, raw())
+	require.Equal(t, d, read(f))
+	r := relaygrant.Stored{Unlinked: &relaygrant.Unlinked{Host: "db.example.com", Port: 5432, Relay: true, WebOnly: true, Reason: "GRANT_TOO_OLD"}}
+	require.NoError(t, f.Save(r))
+	require.JSONEq(t, `{"grant":"","unlinked":{"host":"db.example.com","port":5432,"relay":true,"webOnly":true,"reason":"GRANT_TOO_OLD"}}`, raw())
+	require.Equal(t, r, read(f))
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bot.relay-grant.json"), []byte(`{"grant":"x","host":"y"}`), 0o600))
-	_, _, err = f.Load()
+	_, err = f.Load()
 	require.Error(t, err)
 
 	require.NoError(t, f.Remove())

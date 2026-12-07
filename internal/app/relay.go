@@ -71,18 +71,19 @@ func (env agentEnv) agentRelayFor(agent string, exempt bool) pgdial.RelaySource 
 }
 
 // relaySource is the relay of g's agent for a new connection; exempt is a
-// login that sets the agent up again.
+// login that sets the agent up again or removes it. It only reads the
+// path the renewal loop decided: no dial waits on the web-only check.
 func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserve *pgdial.Reserve, logins *pgdial.LoginGate, exempt bool) pgdial.RelaySource {
 	return func(ctx context.Context) *pgdial.Relay {
-		g.ChoosePath(ctx)
 		token, expires := g.TokenAndExpiry(ctx)
 		if token == "" {
 			return nil
 		}
 		r := pgdial.NewRelay(token, keys, url)
 		r.Reserve, r.Logins, r.Expires = reserve, logins, expires
-		r.Refused = g.DialRefusal(exempt)
-		r.Direct = g.DirectPath()
+		// The path and the refusal are read together: a change of path
+		// between two reads never pairs one path with the other's refusal.
+		r.Direct, r.Refused = g.Dial(exempt)
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}

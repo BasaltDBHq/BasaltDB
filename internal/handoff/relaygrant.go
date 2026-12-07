@@ -22,13 +22,15 @@ import (
 // <stateDir>/<agent>.relay-grant.json, 0600 and written atomically
 // (handofffiles.GrantFile). Beside the grant it keeps refused, the renewal
 // refusal that ended the access (RefusedRevoked or RefusedAccountDeleted),
-// so a restart keeps the agent stopped without asking again (CONTRACT.md,
-// Accounts on the connect service, A grant for a direct access).
+// so a restart keeps the agent stopped without asking again; and with no
+// grant, the database of a grant the connect service no longer accepted,
+// so a restart keeps ACCESS_UNLINKED (CONTRACT.md, Accounts on the connect
+// service, A grant for a direct access).
 type GrantFile interface {
-	// Load is the stored token and its refusal, "" when there is none.
-	Load() (token, refused string, err error)
-	// Save replaces the file with token and refused ("" for none).
-	Save(token, refused string) error
+	// Load is what the file keeps, empty when there is none.
+	Load() (relaygrant.Stored, error)
+	// Save replaces the file with s.
+	Save(s relaygrant.Stored) error
 	// Remove deletes the file; a missing one is not an error.
 	Remove() error
 }
@@ -191,22 +193,19 @@ type RelayGrants struct {
 	// unlinked is set when the connect service stopped accepting a direct
 	// grant (GRANT_INVALID, GRANT_TOO_OLD), which the engine deleted: the
 	// agent is served unlinked (ACCESS_UNLINKED) until a new grant comes.
-	unlinked bool
+	unlinked *relaygrant.Unlinked
 	// webOnly is the web-only check of a relay grant's database (nil: the
-	// relay path, always). onDirect is set while a relay access's engine
-	// connects directly because the network is no longer web-only, as the
-	// newest check, at pathAt, found; relayLost is set when the connect
-	// service stopped accepting such a grant, for pathHost and pathPort, and
-	// webOnlyNow when the newest check found the network web-only again.
-	webOnly    func(ctx context.Context, host string) (webOnly, ok bool)
-	onDirect   bool
-	pathAt     time.Time
-	relayLost  bool
-	pathHost   string
-	pathPort   int
-	webOnlyNow bool
-	token      string
-	grant      relaygrant.Grant
+	// relay path, always). onDirect is set while the engine reaches a relay
+	// grant's database directly because the network is no longer web-only;
+	// it is kept in the grant file, so a restart or a reload builds the
+	// pool for the path the engine decided. pathAt is the newest check's
+	// start, and checking is set while one runs.
+	webOnly  func(ctx context.Context, host string) (webOnly, ok bool)
+	onDirect bool
+	pathAt   time.Time
+	checking bool
+	token    string
+	grant    relaygrant.Grant
 	// received is when this machine got the grant, by its own clock, and
 	// renewFrac where in the grant's life it renews. The engine never
 	// compares the connect service's iat or exp with its own clock: its
@@ -246,10 +245,11 @@ type RelayGrantOptions struct {
 	// Jitter is a random number in [0, 1), for the renewal's point in the
 	// grant's life and the wait after RATE_LIMITED; nil is math/rand.
 	Jitter func() float64
-	// WebOnly is the web-only check (handoff.WebOnly.Decide) that decides
-	// whether a relay grant's database is reached through the relay or,
-	// once the network is no longer web-only, directly; a check that cannot
-	// tell (ok false) keeps the path. nil always uses the relay.
+	// WebOnly is the web-only check (handoff.WebOnly.Decide) that decides,
+	// from the renewal loop, whether a relay grant's database is reached
+	// through the relay or, once the network is no longer web-only,
+	// directly; a check that cannot tell (ok false) keeps the path. nil
+	// always uses the relay.
 	WebOnly func(ctx context.Context, host string) (webOnly, ok bool)
 }
 
@@ -272,11 +272,13 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 		g.jitter = rand.Float64
 	}
 	g.stepTurn = make(chan struct{}, 1)
-	token, refused, err := o.File.Load()
+	stored, err := o.File.Load()
+	token, refused := stored.Token, stored.Refused
 	switch {
 	case err != nil:
 		g.log.Warn("read the stored database relay grant; the relay is not used", "err", err)
 	case token == "":
+		g.unlinked = stored.Unlinked
 	default:
 		gr, err := relaygrant.Parse(token)
 		if err != nil || gr.EngineID != o.EngineID || gr.Agent != o.Agent {
@@ -284,6 +286,7 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 			break
 		}
 		g.token, g.grant, g.refused = token, gr, refusalOf(refused)
+		g.onDirect = !gr.Direct && stored.Path == PathDirect
 		g.stamp(loadedAt(gr, g.now()))
 	}
 	return g
@@ -356,13 +359,7 @@ func (g *RelayGrants) adopt(token string, a setupcode.Address, onDirect bool) er
 	}
 	g.stepTurn <- struct{}{}
 	defer func() { <-g.stepTurn }()
-	if err := g.store(token, gr); err != nil {
-		return err
-	}
-	g.mu.Lock()
-	g.onDirect, g.pathAt = onDirect, g.now()
-	g.mu.Unlock()
-	return nil
+	return g.storeOn(token, gr, onDirect)
 }
 
 // ours is token parsed, once it is a grant for this engine and agent and
@@ -379,13 +376,18 @@ func (g *RelayGrants) ours(token string, a setupcode.Address) (relaygrant.Grant,
 // refusal: a new grant lifts the stop of the one it replaces. stepTurn is
 // held.
 func (g *RelayGrants) store(token string, gr relaygrant.Grant) error {
-	if err := g.file.Save(token, ""); err != nil {
+	return g.storeOn(token, gr, false)
+}
+
+// storeOn is store for a grant on the path onDirect chose at collect.
+func (g *RelayGrants) storeOn(token string, gr relaygrant.Grant, onDirect bool) error {
+	if err := g.file.Save(relaygrant.Stored{Token: token, Path: pathOf(onDirect)}); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.token, g.grant, g.refused, g.unlinked, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, false, 0, time.Time{}, RelayOutcome{}, time.Time{}
-	g.onDirect, g.pathAt, g.relayLost, g.webOnlyNow = false, time.Time{}, false, false
+	g.token, g.grant, g.refused, g.unlinked, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, nil, 0, time.Time{}, RelayOutcome{}, time.Time{}
+	g.onDirect, g.pathAt = onDirect, g.now()
 	g.stamp(g.now())
 	return nil
 }
@@ -409,7 +411,7 @@ func (g *RelayGrants) forget() error {
 	if err := g.file.Remove(); err != nil {
 		return fmt.Errorf("remove the database relay grant: %w", err)
 	}
-	g.token, g.grant, g.refused, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, 0, time.Time{}
+	g.token, g.grant, g.refused, g.unlinked, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, nil, 0, time.Time{}
 	g.onDirect, g.pathAt = false, time.Time{}
 	return nil
 }
@@ -429,8 +431,7 @@ func (g *RelayGrants) Matches(host string, port int) bool {
 // no longer web-only. mu is held.
 func (g *RelayGrants) directPath() bool { return g.grant.Direct || g.onDirect }
 
-// DirectPath is directPath for a new connection: its grant is never
-// presented to a relay.
+// DirectPath is directPath, read under the lock.
 func (g *RelayGrants) DirectPath() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -451,7 +452,10 @@ func (g *RelayGrants) Token(ctx context.Context) string {
 // never pairs one grant's token with another's expiry. Zero expiry with
 // no token.
 func (g *RelayGrants) TokenAndExpiry(ctx context.Context) (string, time.Time) {
-	if g.due(g.now()) {
+	if !g.DirectPath() && g.due(g.now()) {
+		// A grant the engine never presents (a direct access's, or a relay
+		// grant on the direct path) is renewed by Run alone, so a connect
+		// service that hangs never delays a dial.
 		g.Step(ctx)
 	}
 	g.mu.Lock()
@@ -462,9 +466,12 @@ func (g *RelayGrants) TokenAndExpiry(ctx context.Context) (string, time.Time) {
 	return g.token, g.localExpiry()
 }
 
-// Run renews the grant at half its life until ctx ends.
+// Run renews the grant at half its life until ctx ends, and decides the
+// path to a relay grant's database (StartPathCheck) on its own goroutine,
+// so a check that hangs never delays a renewal.
 func (g *RelayGrants) Run(ctx context.Context) {
 	for {
+		g.StartPathCheck(ctx)
 		t := time.NewTimer(g.Step(ctx))
 		select {
 		case <-ctx.Done():
@@ -491,7 +498,6 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	}
 	defer func() { <-g.stepTurn }()
 	g.follow()
-	g.ChoosePath(ctx)
 	now := g.now()
 	if !g.due(now) {
 		return g.wait(now)
@@ -559,7 +565,10 @@ func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Renews(old) {
 		return ErrGrantNotOurs
 	}
-	if err := g.file.Save(next, ""); err != nil {
+	g.mu.Lock()
+	path := pathOf(g.onDirect)
+	g.mu.Unlock()
+	if err := g.file.Save(relaygrant.Stored{Token: next, Path: path}); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
 	g.mu.Lock()
@@ -630,6 +639,11 @@ func (g *RelayGrants) wait(now time.Time) time.Duration {
 func (g *RelayGrants) Refusal() (problem string, err error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	return g.refusal()
+}
+
+// refusal is Refusal. mu is held.
+func (g *RelayGrants) refusal() (problem string, err error) {
 	switch {
 	case g.refused == nil:
 		return "", nil

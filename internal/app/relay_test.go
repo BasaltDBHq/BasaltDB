@@ -278,7 +278,7 @@ func TestADirectAgentWhoseAccessEndedNeverDials(t *testing.T) {
 	require.Equal(t, guidance.ReasonAccessRevoked, te.Reason)
 	require.Zero(t, dials.Load(), "no login reaches the database")
 
-	_, err = pgdial.ConnectEngine(context.Background(), dsn, env.setupLoginRelay("bot"))
+	_, err = pgdial.ConnectEngine(context.Background(), dsn, env.exemptLoginRelay("bot"))
 	require.Error(t, err, "the stand-in closes every connection")
 	require.False(t, errors.As(err, &te), "the setup login is not stopped")
 	require.Positive(t, dials.Load(), "the setup login reaches the database")

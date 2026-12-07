@@ -50,10 +50,11 @@ func (env agentEnv) agentRelay(agent string) pgdial.RelaySource {
 	return env.agentRelayFor(agent, false)
 }
 
-// setupLoginRelay is agentRelay for the finisher's login that looks for a
-// new setup: setting the agent up again needs it, so on the direct path an
-// ended access does not stop it.
-func (env agentEnv) setupLoginRelay(agent string) pgdial.RelaySource {
+// exemptLoginRelay is agentRelay for the logins an ended access does not
+// stop on the direct path, because setting the agent up again or removing
+// it needs them: the finisher's login that looks for a new setup, and the
+// removal hand-off's login that confirms the agent's role is gone.
+func (env agentEnv) exemptLoginRelay(agent string) pgdial.RelaySource {
 	return env.agentRelayFor(agent, true)
 }
 

@@ -38,8 +38,8 @@ const (
 )
 
 // endsAccess reports whether err is a renewal refusal that means the access
-// ended: for a direct grant it stops the agent, and is kept in the grant
-// file. A relay grant's refusal is RELAY_GRANT_REVOKED, as before.
+// ended: it stops the agent on either path, and is kept in the grant file.
+// A relay grant's status problem stays RELAY_GRANT_REVOKED.
 func endsAccess(err error) bool {
 	return errors.Is(err, ErrGrantRevoked) || errors.Is(err, ErrAccountDeleted)
 }
@@ -154,7 +154,10 @@ func (g *RelayGrants) follow() {
 // pool built anew: its open connections close and its new ones fail.
 // stepTurn is held.
 func (g *RelayGrants) stop(token string, err error) {
-	if serr := g.file.Save(relaygrant.Stored{Token: token, Refused: refusedCode(err)}); serr != nil {
+	g.mu.Lock()
+	path := pathOf(g.grant, g.onDirect)
+	g.mu.Unlock()
+	if serr := g.file.Save(relaygrant.Stored{Token: token, Refused: refusedCode(err), Path: path}); serr != nil {
 		g.log.Warn("keep the ended access in the grant file; the agent stays stopped until the engine restarts", "err", serr)
 	}
 	g.mu.Lock()
@@ -173,7 +176,7 @@ func (g *RelayGrants) stop(token string, err error) {
 // keeps the grant's database in its place, so a restart or a reload keeps
 // the warning. stepTurn is held.
 func (g *RelayGrants) unlink(old relaygrant.Grant, err error) {
-	u := &relaygrant.Unlinked{Host: old.Host, Port: old.Port}
+	u := &relaygrant.Unlinked{Host: old.Host, Port: old.Port, Relay: !old.Direct, Reason: unlinkReason(err)}
 	if serr := g.file.Save(relaygrant.Stored{Unlinked: u}); serr != nil {
 		g.log.Warn("delete the grant the connect service no longer accepts", "err", serr)
 		return
@@ -182,41 +185,57 @@ func (g *RelayGrants) unlink(old relaygrant.Grant, err error) {
 	defer g.mu.Unlock()
 	g.token, g.grant, g.refused, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, 0, time.Time{}
 	g.unlinked = u
+	g.onDirect, g.pathAt = false, time.Time{}
 	g.log.Warn("the connect service no longer accepts the agent's grant; the engine deletes it and serves the agent unlinked", "reason", err.Error())
 }
 
-// Stopped is the tool error of an agent whose direct access ended
-// (UNAVAILABLE reason ACCESS_REVOKED, never retried); nil while the agent
-// is served, and for a relay grant, whose refusal the relay path reports.
+// Stopped is the tool error of an agent whose access ended (UNAVAILABLE
+// reason ACCESS_REVOKED, never retried), on the direct path or the relay
+// path; nil while the agent is served.
 func (g *RelayGrants) Stopped() error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.grant.Direct || !endsAccess(g.refused) {
+	return g.stopped()
+}
+
+// stopped is Stopped. mu is held.
+func (g *RelayGrants) stopped() error {
+	if !endsAccess(g.refused) {
 		return nil
 	}
 	return &AccessRevokedError{Why: g.refused}
 }
 
-// DialRefusal is why a new connection of the agent fails before it dials:
-// the access ended (Stopped), or a relay grant is not renewed; nil when it
-// dials. exempt is a login that sets the agent up again (the finisher's
-// login that looks for a new setup): on the direct path it is never
-// stopped.
+// DialRefusal is Dial's refusal alone.
 func (g *RelayGrants) DialRefusal(exempt bool) error {
+	_, err := g.Dial(exempt)
+	return err
+}
+
+// Dial is, read together, how a new connection of the agent goes: direct
+// (a direct access's grant, or a relay grant on the direct path), and why
+// it fails before it dials: the access ended (Stopped), or a relay grant is
+// not renewed on the relay path; nil when it dials. exempt is a login that
+// sets the agent up again or removes it: on the direct path it is never
+// stopped.
+func (g *RelayGrants) Dial(exempt bool) (direct bool, refused error) {
 	g.mu.Lock()
-	direct := g.grant.Direct
-	g.mu.Unlock()
-	if exempt && direct {
-		return nil
+	defer g.mu.Unlock()
+	direct = g.directPath()
+	switch {
+	case exempt && direct:
+		return true, nil
+	case g.stopped() != nil:
+		return direct, g.stopped()
+	case direct:
+		// A relay grant that is not renewed stops no direct connection.
+		return true, nil
 	}
-	if err := g.Stopped(); err != nil {
-		return err
-	}
-	problem, err := g.Refusal()
+	problem, err := g.refusal()
 	if err == nil {
-		return nil
+		return false, nil
 	}
-	return errors.Join(errors.New(problem+": the database relay grant is not renewed, so the engine does not dial the relay"), err)
+	return false, errors.Join(errors.New(problem+": the database relay grant is not renewed, so the engine does not dial the relay"), err)
 }
 
 // AccessRevokedError is an agent whose access ended with Why (ErrGrantRevoked
@@ -262,6 +281,13 @@ func (r *RelayReport) addAccessProblem(ps *guidance.Problems) (added, decided bo
 		return true, true
 	case token != "" && gr.Direct:
 		return false, true
+	case token == "" && unlinked != nil && unlinked.Relay && unlinked.WebOnly:
+		// The relay path ended, and the network is web-only again: the
+		// database cannot be reached without the relay.
+		why := unlinkError(unlinked.Reason)
+		ps.Add(ProblemRelayGrantRevoked, "the database relay grant is not renewed: "+why.Error(),
+			func(b *guidance.Steps) string { return relayRevokedSteps(b, cmds, why) })
+		return true, true
 	case token == "" && unlinked != nil:
 		ps.Add(ProblemAccessUnlinked, "BasaltVault no longer accepts the agent's grant for its database access, so the engine deleted it and serves the agent unlinked: revoking the access in the BasaltVault account no longer stops the agent until it is set up again",
 			func(b *guidance.Steps) string { return accessUnlinkedSteps(b, cmds) })

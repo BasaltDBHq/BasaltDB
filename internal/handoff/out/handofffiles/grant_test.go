@@ -55,6 +55,17 @@ func TestGrantFile(t *testing.T) {
 	require.JSONEq(t, `{"grant":"","unlinked":{"host":"db.example.com","port":5432}}`, raw())
 	require.Equal(t, u, read(f))
 
+	// A relay grant on the direct path keeps its path, and an unlinked
+	// relay grant what status needs.
+	d := relaygrant.Stored{Token: "a.b.c", Path: "DIRECT"}
+	require.NoError(t, f.Save(d))
+	require.JSONEq(t, `{"grant":"a.b.c","path":"DIRECT"}`, raw())
+	require.Equal(t, d, read(f))
+	r := relaygrant.Stored{Unlinked: &relaygrant.Unlinked{Host: "db.example.com", Port: 5432, Relay: true, WebOnly: true, Reason: "GRANT_TOO_OLD"}}
+	require.NoError(t, f.Save(r))
+	require.JSONEq(t, `{"grant":"","unlinked":{"host":"db.example.com","port":5432,"relay":true,"webOnly":true,"reason":"GRANT_TOO_OLD"}}`, raw())
+	require.Equal(t, r, read(f))
+
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "bot.relay-grant.json"), []byte(`{"grant":"x","host":"y"}`), 0o600))
 	_, err = f.Load()
 	require.Error(t, err)

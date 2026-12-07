@@ -24,7 +24,10 @@ import (
 // Accounts on the connect service, A grant for a direct access). The grants are renewed by Run with the connect service's
 // RenewRelayGrant through renewer (handoff.Client; nil renews nothing).
 // Each agent's connections use only its own grant (agentRelay).
-func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, asRoot bool, renewer handoff.GrantRenewer, log *slog.Logger) *handoff.RelayGrantSet {
+//
+// webOnly is the web-only check that picks a relay grant's path (nil: the
+// relay, always).
+func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, asRoot bool, renewer handoff.GrantRenewer, webOnly func(context.Context, string) (bool, bool), log *slog.Logger) *handoff.RelayGrantSet {
 	if keys == nil || asRoot || !cfg.AgentOperated() {
 		return nil
 	}
@@ -36,7 +39,7 @@ func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, as
 	return handoff.NewRelayGrantSet(agents, func(agent string) *handoff.RelayGrants {
 		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
 			File: handofffiles.GrantFile{Dir: stateDir, Agent: agent}, Renewer: renewer, EngineID: engineID, Agent: agent,
-			Now: time.Now, Log: log.With("component", "db-relay", "agent", agent),
+			Now: time.Now, Log: log.With("component", "db-relay", "agent", agent), WebOnly: webOnly,
 		})
 	})
 }
@@ -68,7 +71,8 @@ func (env agentEnv) agentRelayFor(agent string, exempt bool) pgdial.RelaySource 
 }
 
 // relaySource is the relay of g's agent for a new connection; exempt is a
-// login that sets the agent up again.
+// login that sets the agent up again or removes it. It only reads the
+// path the renewal loop decided: no dial waits on the web-only check.
 func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserve *pgdial.Reserve, logins *pgdial.LoginGate, exempt bool) pgdial.RelaySource {
 	return func(ctx context.Context) *pgdial.Relay {
 		token, expires := g.TokenAndExpiry(ctx)
@@ -77,7 +81,9 @@ func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserv
 		}
 		r := pgdial.NewRelay(token, keys, url)
 		r.Reserve, r.Logins, r.Expires = reserve, logins, expires
-		r.Refused = g.DialRefusal(exempt)
+		// The path and the refusal are read together: a change of path
+		// between two reads never pairs one path with the other's refusal.
+		r.Direct, r.Refused = g.Dial(exempt)
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}

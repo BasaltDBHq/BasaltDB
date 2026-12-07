@@ -297,7 +297,7 @@ func TestADirectGrantTheServiceNoLongerAcceptsIsDeleted(t *testing.T) {
 		token, refused := f.file.stored()
 		require.Empty(t, token, refusal)
 		require.Empty(t, refused, refusal)
-		require.Equal(t, &relaygrant.Unlinked{Host: grantHost, Port: grantPort}, f.file.unlinked, "the file keeps the warning's database")
+		require.Equal(t, &relaygrant.Unlinked{Host: grantHost, Port: grantPort, Reason: unlinkReason(refusal)}, f.file.unlinked, "the file keeps the warning's database")
 
 		r := f.g.For(grantHost, grantPort)
 		ps := guidance.Problems{Cmds: guidance.NewCommands("bot", "", "/etc/basalt/engine.json", "linux", guidance.ServiceManager{
@@ -370,10 +370,11 @@ func TestAGrantFollowsTheAgentsDatabase(t *testing.T) {
 	require.NoError(t, g.g.Stopped())
 }
 
-// On the relay path a refusal stays as it was: RELAY_GRANT_REVOKED, in
-// memory only, and the relay grant's dials stop with its problem; nothing is
-// kept in the grant file, and a refused value found there stops nothing.
-func TestARelayGrantsRefusalIsNotAnEndedAccess(t *testing.T) {
+// On the relay path an ended access (REVOKED, ACCOUNT_DELETED) stops the
+// agent too: its problem stays RELAY_GRANT_REVOKED, its tools answer
+// ACCESS_REVOKED, and it is kept across restarts. PLAN stays in memory and
+// is not an ended access.
+func TestAnEndedAccessOnTheRelayPathIsKeptAcrossRestarts(t *testing.T) {
 	t.Parallel()
 	issued := time.Unix(1_800_000_000, 0)
 	f := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return "", ErrGrantRevoked })
@@ -381,14 +382,23 @@ func TestARelayGrantsRefusalIsNotAnEndedAccess(t *testing.T) {
 	f.g.Step(context.Background())
 	ps, _ := f.problemsOf(t)
 	require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps))
-	require.NoError(t, f.g.Stopped())
-	require.ErrorIs(t, f.g.DialRefusal(false), ErrGrantRevoked)
+	requireAccessRevoked(t, f.g.Stopped())
+	requireAccessRevoked(t, f.g.DialRefusal(true), "the relay refuses an ended access's grant whoever dials")
 	_, refused := f.file.stored()
-	require.Empty(t, refused)
+	require.Equal(t, RefusedRevoked, refused)
 
-	f.file.refused = RefusedRevoked
 	restarted := NewRelayGrants(RelayGrantOptions{File: f.file, Renewer: f.renewer, EngineID: grantEngine, Agent: "bot", Now: f.clock.now, Log: slog.New(slog.DiscardHandler)})
-	require.NoError(t, restarted.Stopped())
+	requireAccessRevoked(t, restarted.Stopped())
+	ps, _ = grantsFixture{g: restarted}.problemsOf(t)
+	require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps))
+
+	plan := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return "", ErrGrantPlan })
+	plan.clock.add(12 * time.Hour)
+	plan.g.Step(context.Background())
+	require.NoError(t, plan.g.Stopped())
+	require.Error(t, plan.g.DialRefusal(false))
+	_, refused = plan.file.stored()
+	require.Empty(t, refused)
 }
 
 // An unknown refused value in the file stops nothing.

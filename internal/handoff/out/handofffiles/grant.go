@@ -35,12 +35,16 @@ type grantJSON struct {
 	Grant    string        `json:"grant"`
 	Refused  string        `json:"refused,omitempty"`
 	Unlinked *unlinkedJSON `json:"unlinked,omitempty"`
+	Path     string        `json:"path,omitempty"`
 }
 
 // unlinkedJSON is an unlinked grant's database.
 type unlinkedJSON struct {
-	Host string `json:"host"`
-	Port int    `json:"port"`
+	Host    string `json:"host"`
+	Port    int    `json:"port"`
+	Relay   bool   `json:"relay,omitempty"`
+	WebOnly bool   `json:"webOnly,omitempty"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 func (f GrantFile) path() string { return filepath.Join(f.Dir, f.Agent+GrantFileSuffix) }
@@ -59,9 +63,9 @@ func (f GrantFile) Load() (relaygrant.Stored, error) {
 	if err := strictjson.Decode([]byte(raw), &g); err != nil {
 		return relaygrant.Stored{}, fmt.Errorf("%s is not a stored grant", f.path())
 	}
-	s := relaygrant.Stored{Token: g.Grant, Refused: g.Refused}
-	if g.Unlinked != nil {
-		s.Unlinked = &relaygrant.Unlinked{Host: g.Unlinked.Host, Port: g.Unlinked.Port}
+	s := relaygrant.Stored{Token: g.Grant, Refused: g.Refused, Path: g.Path}
+	if u := g.Unlinked; u != nil {
+		s.Unlinked = &relaygrant.Unlinked{Host: u.Host, Port: u.Port, Relay: u.Relay, WebOnly: u.WebOnly, Reason: u.Reason}
 	}
 	return s, nil
 }
@@ -69,9 +73,9 @@ func (f GrantFile) Load() (relaygrant.Stored, error) {
 // Save replaces the file with s, making the state directory when it is
 // missing.
 func (f GrantFile) Save(s relaygrant.Stored) error {
-	g := grantJSON{Grant: s.Token, Refused: s.Refused}
-	if s.Unlinked != nil {
-		g.Unlinked = &unlinkedJSON{Host: s.Unlinked.Host, Port: s.Unlinked.Port}
+	g := grantJSON{Grant: s.Token, Refused: s.Refused, Path: s.Path}
+	if u := s.Unlinked; u != nil {
+		g.Unlinked = &unlinkedJSON{Host: u.Host, Port: u.Port, Relay: u.Relay, WebOnly: u.WebOnly, Reason: u.Reason}
 	}
 	raw, err := json.Marshal(g)
 	if err != nil {

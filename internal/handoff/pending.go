@@ -120,9 +120,10 @@ type Options struct {
 	// Path chooses between the direct path and the relay at collect; nil is
 	// always direct.
 	Path *PathChooser
-	// Grants stores the relay grant that came with a SET_UP address when
-	// Path picks the relay, and forgets it for that address when Path picks
-	// the direct path; nil stores nothing.
+	// Grants stores the relay grant that came with a SET_UP address, on
+	// the path Path picks (a WEB_ONLY code's grant is kept on the direct path
+	// too), and forgets it for that address when no grant came; nil stores
+	// nothing.
 	Grants *RelayGrants
 	// Providers answer for a collected address's tenant: the login user and
 	// the name the person confirms (setupcode.Providers); nil knows none.
@@ -469,6 +470,14 @@ func (p *Pending) markAddressInvalid(setup config.Setup) {
 // the grant nor the address is logged.
 func (p *Pending) relayGrant(path string, setup config.Setup, got Collected) {
 	if p.o.Grants == nil {
+		return
+	}
+	if path != PathRelay && got.RelayGrant != "" && setup.Network == setupcode.NetworkWebOnly {
+		// A relay access whose network is no longer web-only: the engine
+		// connects directly, and keeps and renews the grant meanwhile.
+		if err := p.o.Grants.AdoptOnDirectPath(got.RelayGrant, got.Address); err != nil {
+			p.o.Log.Warn("the database relay grant is not kept", "setupId", setup.SetupID, "err", err)
+		}
 		return
 	}
 	if path != PathRelay {

@@ -67,6 +67,11 @@ type Relay struct {
 	// grant, which never dials the relay, every connection to the grant's
 	// host and port fails with it before it dials the database.
 	Refused error
+	// Direct is set while the engine reaches a relay grant's database
+	// directly, because the network is no longer web-only: the grant is
+	// never presented, and Refused stops the connection as for a direct
+	// access's grant.
+	Direct bool
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
 	url string
@@ -522,7 +527,7 @@ func relayFor(ctx context.Context, host string, port int, relay RelaySource) (*R
 		return nil, false
 	}
 	p, err := r.parsed()
-	if err != nil || p.grant.Direct || !p.grant.Matches(host, port) {
+	if err != nil || p.grant.Direct || p.Direct || !p.grant.Matches(host, port) {
 		return nil, false
 	}
 	return p, true

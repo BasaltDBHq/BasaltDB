@@ -32,26 +32,27 @@ type memGrantFile struct {
 	token    string
 	refused  string
 	unlinked *relaygrant.Unlinked
+	path     string
 	saves    int
 }
 
 func (f *memGrantFile) Load() (relaygrant.Stored, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return relaygrant.Stored{Token: f.token, Refused: f.refused, Unlinked: f.unlinked}, nil
+	return relaygrant.Stored{Token: f.token, Refused: f.refused, Unlinked: f.unlinked, Path: f.path}, nil
 }
 
 func (f *memGrantFile) Save(s relaygrant.Stored) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.token, f.refused, f.unlinked, f.saves = s.Token, s.Refused, s.Unlinked, f.saves+1
+	f.token, f.refused, f.unlinked, f.path, f.saves = s.Token, s.Refused, s.Unlinked, s.Path, f.saves+1
 	return nil
 }
 
 func (f *memGrantFile) Remove() error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.token, f.refused, f.unlinked = "", "", nil
+	f.token, f.refused, f.unlinked, f.path = "", "", nil, ""
 	return nil
 }
 
@@ -480,10 +481,11 @@ func TestGrantsNeverLogTheGrantOrTheHost(t *testing.T) {
 	require.NotContains(t, logs, "eyJ", "no JWT")
 }
 
-// At collect, the grant that came with the SET_UP address is stored when
-// the engine picks the relay, and forgotten for that address when a later
-// collect finds the network reaches the database directly.
-func TestCollectStoresTheGrantOnlyOnTheRelayPath(t *testing.T) {
+// At collect, the grant that came with the SET_UP address is stored on
+// either path: when the network is no longer web-only the engine connects
+// directly and keeps the grant, which carries no connection, and a collect
+// with no grant forgets the one for that address.
+func TestCollectKeepsTheGrantOnEitherPath(t *testing.T) {
 	t.Parallel()
 	c := &clock{now: fixtureMade.Add(time.Minute)}
 	f := newGrantsFixture(t, "", nil)
@@ -507,11 +509,20 @@ func TestCollectStoresTheGrantOnlyOnTheRelayPath(t *testing.T) {
 	p.Step(context.Background())
 	require.Equal(t, token, f.file.token, "a grant for another port is not stored")
 
+	require.True(t, f.g.Matches(grantAddr.Host, grantAddr.Port))
+
 	webOnly = false
 	col.relayGrant = token
 	c.advance(pathMemo)
 	p.Step(context.Background())
-	require.Empty(t, f.file.token, "the direct path forgets the grant for this address")
+	require.Equal(t, token, f.file.token, "kept on the direct path")
+	require.False(t, f.g.Matches(grantAddr.Host, grantAddr.Port), "it carries no connection")
+	require.True(t, f.g.DirectPath())
+
+	col.relayGrant = ""
+	c.advance(pathMemo)
+	p.Step(context.Background())
+	require.Empty(t, f.file.token, "a collect with no grant forgets the one for this address")
 }
 
 // A NO to the collected database forgets its relay grant with its address.

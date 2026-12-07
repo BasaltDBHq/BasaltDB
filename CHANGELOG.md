@@ -21,6 +21,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- A setup code that names an agent longer than 50 characters, which the engine never accepts, is now refused when it is read; before, it failed later at setup. The agent-name limit is 50 everywhere.
 - `basalt mcp` no longer crashes when a client sends `request_plugin` with a source and no `_meta`.
 - After a bot's computer pauses and the page relay connection goes quiet, a held write's approval link can be signed again: the engine reconnects as soon as a link registration gets no answer and the connection does not answer a ping either, and registers the link on the new connection. Before, links stayed review-only for up to two minutes, or until the engine restarted.
 

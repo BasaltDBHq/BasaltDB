@@ -44,9 +44,12 @@ var (
 	buildPattern       = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 	tablePattern       = regexp.MustCompile(`^` + PlainName + `\.` + PlainName + `$`)
 	systemTablePattern = regexp.MustCompile(`^(pg_[a-z0-9_]*|information_schema|basalt_meta)\.`)
-	agentNamePattern   = regexp.MustCompile(`^[a-z][a-z0-9_]{0,54}$`)
-	expiresAtPattern   = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`)
-	trustPinPattern    = regexp.MustCompile(`^[0-9a-f]{64}$`)
+	// agentNamePattern allows 50 characters, the most the engine's config
+	// accepts: it checks <default prefix>_agent_<name> within 63 bytes
+	// (guardmodel.ValidAgentName), whatever prefix the code carries.
+	agentNamePattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,49}$`)
+	expiresAtPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`)
+	trustPinPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
 // Validate checks p against setup-code.schema.json and the rules the

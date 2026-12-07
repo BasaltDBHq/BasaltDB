@@ -251,6 +251,10 @@ type RelayGrantOptions struct {
 	// directly; a check that cannot tell (ok false) keeps the path. nil
 	// always uses the relay.
 	WebOnly func(ctx context.Context, host string) (webOnly, ok bool)
+	// Reloaded is set when the engine serves its config again in the same
+	// process (a reload), not at process start: a saved path then counts as
+	// a check.
+	Reloaded bool
 }
 
 // NewRelayGrants reads the stored grant. A file that does not hold a grant
@@ -287,10 +291,12 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 		}
 		g.token, g.grant, g.refused = token, gr, refusalOf(refused)
 		g.onDirect = !gr.Direct && stored.Path == PathDirect
-		if !gr.Direct && stored.Path != "" {
-			// A path the engine decided counts as a check now, so a reload
-			// that follows a change of path checks again only after
-			// pathMemo: a network that flips never reloads faster.
+		if o.Reloaded && !gr.Direct && stored.Path != "" {
+			// On a reload a path the engine decided counts as a check now,
+			// so a reload that follows a change of path checks again only
+			// after pathMemo: a network that flips never reloads faster.
+			// At process start the path is checked at once: the bot may
+			// have moved to another network while the engine was down.
 			g.pathAt = g.now()
 		}
 		g.stamp(loadedAt(gr, g.now()))

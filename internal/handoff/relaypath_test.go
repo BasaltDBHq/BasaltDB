@@ -59,10 +59,13 @@ func relayPathFixture(t *testing.T, issued time.Time, path string, n *network, n
 
 // reopen is the grants read again from the file, as at a restart or a
 // reload.
-func (f grantsFixture) reopen(n *network) *RelayGrants {
+func (f grantsFixture) reopen(n *network) *RelayGrants { return f.reopenAs(n, false) }
+
+// reopenAs is reopen at process start (reloaded false) or on a reload.
+func (f grantsFixture) reopenAs(n *network, reloaded bool) *RelayGrants {
 	return NewRelayGrants(RelayGrantOptions{
 		File: f.file, Renewer: f.renewer, EngineID: grantEngine, Agent: "bot", Now: f.clock.now,
-		Log: slog.New(slog.DiscardHandler), Jitter: func() float64 { return 1 }, WebOnly: n.check,
+		Log: slog.New(slog.DiscardHandler), Jitter: func() float64 { return 1 }, WebOnly: n.check, Reloaded: reloaded,
 	})
 }
 
@@ -114,24 +117,40 @@ func TestARelayGrantFollowsTheNetworksPath(t *testing.T) {
 	require.Eventually(t, func() bool { return rebuilds.Load() == 2 }, time.Second, time.Millisecond)
 }
 
-// A restart or a reload reads the path from the grant file: the pool is
-// built for it at once, with no check, the saved path counts as a check
-// (so a network that flips never reloads faster than every pathMemo), and
-// the same path rebuilds nothing, so a change of path never makes a
-// reload loop.
-func TestTheGrantFileKeepsThePath(t *testing.T) {
+// A reload reads the path from the grant file: the pool is built for it
+// at once, with no check, the saved path counts as a check (so a network
+// that flips never reloads faster than every pathMemo), and the same path
+// rebuilds nothing, so a change of path never makes a reload loop.
+func TestAReloadKeepsThePathAsACheck(t *testing.T) {
 	t.Parallel()
 	n := &network{}
 	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), PathDirect, n, nil)
+	g := f.reopenAs(n, true)
 	var rebuilds atomic.Int32
-	f.g.OnRebuild(func() { rebuilds.Add(1) })
-	require.True(t, f.g.DirectPath(), "decided before any check")
-	require.False(t, checkPath(f.g), "the saved path counts as a check")
+	g.OnRebuild(func() { rebuilds.Add(1) })
+	require.True(t, g.DirectPath(), "decided before any check")
+	require.False(t, checkPath(g), "the saved path counts as a check")
 	f.clock.add(pathMemo)
-	require.True(t, checkPath(f.g))
-	require.True(t, f.g.DirectPath())
+	require.True(t, checkPath(g))
+	require.True(t, g.DirectPath())
 	time.Sleep(10 * time.Millisecond)
 	require.Zero(t, rebuilds.Load(), "the same path builds nothing anew")
+}
+
+// At process start the saved path is used for the pool at once, but is
+// checked at once too: a bot that moved to a web-only network while the
+// engine was down goes back to the relay without waiting pathMemo.
+func TestARestartChecksThePathAtOnce(t *testing.T) {
+	t.Parallel()
+	n := &network{webOnly: true}
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), PathDirect, n, nil)
+	var rebuilds atomic.Int32
+	f.g.OnRebuild(func() { rebuilds.Add(1) })
+	require.True(t, f.g.DirectPath(), "the saved path until the check")
+	require.True(t, checkPath(f.g), "checked at once")
+	require.False(t, f.g.DirectPath())
+	require.True(t, f.g.Matches(grantHost, grantPort))
+	require.Eventually(t, func() bool { return rebuilds.Load() == 1 }, time.Second, time.Millisecond)
 }
 
 // A first check that cannot tell leaves the pool built for the relay; a

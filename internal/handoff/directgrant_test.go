@@ -78,29 +78,61 @@ func TestADirectGrantIsTakenOnlyForTheLinkedAddress(t *testing.T) {
 	require.NoError(t, f.g.Stopped())
 }
 
-// A direct grant never replaces a relay grant for the same host and port,
-// whatever its access id (a relay access's agent that runs a code with a
-// target goes on through the relay); it replaces a grant for another
-// database.
-func TestADirectGrantKeepsTheRelayGrantOfTheSameDatabase(t *testing.T) {
+// A direct grant keeps only a relay grant of its own access. A direct
+// grant of another access for the same database replaces the relay grant:
+// BasaltVault ended the old access when the new one became active, so the
+// agent goes on directly, stoppable through the new access.
+func TestADirectGrantReplacesTheRelayGrantOfAnotherAccess(t *testing.T) {
 	t.Parallel()
 	issued := time.Unix(1_800_000_000, 0)
 	relay := grantToken(t, issued)
 	f := newGrantsFixture(t, relay, nil)
 	require.NoError(t, f.g.AdoptDirect(directToken(t, issued), grantAddr))
-	require.Equal(t, relay, f.file.token, "the same database keeps its relay grant")
+	require.Equal(t, relay, f.file.token, "the same access keeps its relay grant")
+	require.True(t, f.g.Matches(grantHost, grantPort))
 
 	another := relaygranttest.Direct(grantEngine, grantHost, grantPort)
 	another.AccessID = "acc1AAAAAAAAAAAAAAAAAA"
-	require.NoError(t, f.g.AdoptDirect(relaygranttest.Token(t, another), grantAddr))
-	require.Equal(t, relay, f.file.token, "another access id for the same database keeps it too")
-	require.True(t, f.g.Matches(grantHost, grantPort))
+	token := relaygranttest.Token(t, another)
+	require.NoError(t, f.g.AdoptDirect(token, grantAddr))
+	require.Equal(t, token, f.file.token, "a new access on the same database replaces it")
+	require.False(t, f.g.Matches(grantHost, grantPort))
+	require.True(t, f.g.DirectPath())
+}
 
-	elsewhere := relaygranttest.For(grantEngine, "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", grantPort)
-	g := newGrantsFixture(t, relaygranttest.Token(t, elsewhere), nil)
-	token := directToken(t, issued)
-	require.NoError(t, g.g.AdoptDirect(token, grantAddr))
-	require.Equal(t, token, g.file.token, "a grant for another database is replaced")
+// A link of a new access to the relay grant's database that brought no
+// direct grant forgets the relay grant, so the old access's REVOKED
+// (BasaltVault ended it) never stops the agent; a stop that came first
+// goes with it. A relay grant whose access was revoked, with no new link, still
+// stops the agent.
+func TestASupersedingLinkForgetsTheRelayGrant(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	f := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return "", ErrGrantRevoked })
+	require.NoError(t, f.g.Supersede(grantAddr))
+	require.Empty(t, f.file.token)
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	require.Zero(t, f.renewer.count(), "nothing left to renew")
+	require.NoError(t, f.g.Stopped(), "R's REVOKED after a superseding link never stops the agent")
+	require.NoError(t, f.g.DialRefusal(false))
+	ps, _ := f.problemsOf(t)
+	require.Equal(t, []string{ProblemAccessUnlinked}, codes(ps))
+	require.NoError(t, f.reopen(&network{}).Stopped(), "a restart keeps it so")
+
+	stopped := newGrantsFixture(t, grantToken(t, issued), func(string) (string, error) { return "", ErrGrantRevoked })
+	stopped.clock.add(12 * time.Hour)
+	stopped.g.Step(context.Background())
+	requireAccessRevoked(t, stopped.g.Stopped(), "a genuinely revoked relay access with no new link stops the agent")
+	require.NoError(t, stopped.g.Supersede(grantAddr))
+	require.NoError(t, stopped.g.Stopped(), "a new link to the database lifts the old access's stop")
+
+	other := newGrantsFixture(t, grantToken(t, issued), nil)
+	require.NoError(t, other.g.Supersede(setupcode.Address{Host: "db.zzzzzzzzzzzzzzzzzzzz.supabase.co", Port: grantPort}))
+	require.NotEmpty(t, other.file.token, "a link to another database changes nothing")
+	direct := newGrantsFixture(t, directToken(t, issued), nil)
+	require.NoError(t, direct.g.Supersede(grantAddr))
+	require.NotEmpty(t, direct.file.token, "a direct grant is not a relay grant")
 }
 
 // A refused relay grant does not hold its database: a direct grant for it

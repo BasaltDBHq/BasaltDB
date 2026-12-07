@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"log/slog"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
@@ -47,18 +49,41 @@ func linkCode(t *testing.T, keys *channel.EngineKeys, target *setupcode.Target) 
 
 // linkEngine is an agent-operated engine's link loop over the stand-in
 // connect service, on engine.json at path with agent a.
-func linkEngine(t *testing.T, keys *channel.EngineKeys, base string, a config.Agent) (*handoff.Linker, handofffiles.EngineLinks, handofffiles.GrantFile) {
+// linkClock is the link loop's clock, which a test moves ahead.
+type linkClock struct {
+	mu  sync.Mutex
+	off time.Duration
+}
+
+func (c *linkClock) Now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return time.Now().Add(c.off) }
+
+// advance moves the clock past the wait after a link accepted without a
+// grant (5 minutes).
+func (c *linkClock) advance() { c.mu.Lock(); defer c.mu.Unlock(); c.off += 6 * time.Minute }
+
+func linkEngine(t *testing.T, keys *channel.EngineKeys, base string, a config.Agent) (*handoff.Linker, handofffiles.EngineLinks, handofffiles.GrantFile, *linkClock) {
+	t.Helper()
+	return linkEngineHolding(t, keys, base, a, "")
+}
+
+// linkEngineHolding is linkEngine with held, a grant the agent holds
+// before the loop starts ("" for none).
+func linkEngineHolding(t *testing.T, keys *channel.EngineKeys, base string, a config.Agent, held string) (*handoff.Linker, handofffiles.EngineLinks, handofffiles.GrantFile, *linkClock) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "engine.json")
 	_, err := config.UpsertAgentVault(path, config.Settings{SocketDir: "/run/basalt", OperatedBy: "AGENT", PagesURL: links.Portal}, a)
 	require.NoError(t, err)
 	files := handofffiles.EngineLinks{ConfigPath: path}
 	grantFile := handofffiles.GrantFile{Dir: t.TempDir(), Agent: a.Name}
+	if held != "" {
+		require.NoError(t, grantFile.Save(relaygrant.Stored{Token: held, Path: "RELAY"}))
+	}
 	grants := handoff.NewRelayGrantSet([]string{a.Name}, func(agent string) *handoff.RelayGrants {
 		return handoff.NewRelayGrants(handoff.RelayGrantOptions{File: grantFile, EngineID: keys.EngineID(), Agent: agent, Now: time.Now, Log: slog.New(slog.DiscardHandler)})
 	})
 	client := handoff.NewClient(connectrpc.New(nil, base), keys, time.Now).Paced(handoff.NewSchedule(time.Millisecond, time.Now))
-	return handoff.NewLinker(handoff.LinkerOptions{Files: files, Client: client, Grants: grants, Log: slog.New(slog.DiscardHandler), Now: time.Now}), files, grantFile
+	clk := &linkClock{}
+	return handoff.NewLinker(handoff.LinkerOptions{Files: files, Client: client, Grants: grants, Log: slog.New(slog.DiscardHandler), Now: clk.Now}), files, grantFile, clk
 }
 
 // storedGrant is the agent's stored grant.
@@ -148,12 +173,15 @@ func TestLinkAfterARestartSendsTheConfirmedAddress(t *testing.T) {
 		},
 	}
 	require.NoError(t, config.WriteFile(a.Store.CredentialFile, []byte("postgres://basalt_agent_bot@elsewhere.example.com:5432/other?sslmode=verify-full\n")))
-	l, files, grantFile := linkEngine(t, keys, base, a)
+	l, files, grantFile, clk := linkEngine(t, keys, base, a)
 	l.Step(context.Background())
 	require.True(t, srv.Linked(p.SetupID))
 	require.NotNil(t, agentLink(t, files), "accepted without a grant yet: the engine asks again")
 	direct := relaygranttest.Token(t, relaygranttest.Direct(keys.EngineID(), confirmed.Host, confirmed.Port))
 	srv.GrantLinks(direct)
+	l.Step(context.Background())
+	require.NotNil(t, agentLink(t, files), "an accepted link is asked again only after 5 minutes")
+	clk.advance()
 	l.Step(context.Background())
 	require.Nil(t, agentLink(t, files))
 	require.Equal(t, direct, storedGrant(t, grantFile))
@@ -177,7 +205,7 @@ func TestLinkCollectsATargetSetupOverTheConnectProtocol(t *testing.T) {
 		Name: "bot", OSUser: "bot", Store: config.PostgresStore(filepath.Join(t.TempDir(), "bot.url")),
 		Setup: &config.Setup{SetupID: p.SetupID, Kind: guardmodel.SetupAgent, GuardVersion: 1, ExpiresAt: p.ExpiresAt, Code: code, Fingerprint: p.Fingerprint()},
 	}
-	l, _, grantFile := linkEngine(t, keys, base, a)
+	l, _, grantFile, clk := linkEngine(t, keys, base, a)
 	l.Step(context.Background())
 	require.False(t, srv.Linked(p.SetupID), "no hold yet")
 	srv.ForgeSetUp(p.SetupID, p.Engine.PublicKey, p.Fingerprint(), setup.Target(target), false)
@@ -186,6 +214,7 @@ func TestLinkCollectsATargetSetupOverTheConnectProtocol(t *testing.T) {
 	require.Empty(t, storedGrant(t, grantFile))
 	direct := relaygranttest.Token(t, relaygranttest.Direct(keys.EngineID(), target.Host, target.Port))
 	srv.GrantLinks(direct)
+	clk.advance()
 	l.Step(context.Background())
 	require.Equal(t, direct, storedGrant(t, grantFile), "the collect after the link carries the grant")
 	srv.GrantLinks("")
@@ -216,4 +245,42 @@ func TestOnlyAnAgentOperatedEngineLinks(t *testing.T) {
 	pf, ok := files.(handofffiles.PathFiles)
 	require.True(t, ok)
 	require.Nil(t, pf.Link, "a person-operated engine's finisher keeps no link")
+}
+
+// A relay access's database set up again with a target code: BasaltVault
+// ends the relay access once the new one is active. The new access's link,
+// accepted without a grant the engine takes, forgets the relay grant (so its REVOKED stops
+// nothing), and the new access's direct grant, when it comes, is kept.
+func TestANewAccessLinkReplacesTheRelayGrant(t *testing.T) {
+	t.Parallel()
+	keys, err := channel.GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	target := setupcode.Target{Host: "db.example.com", Port: 5432, Database: "shop"}
+	p, code := linkCode(t, keys, &target)
+	srv, base := connecttest.Start(t)
+	a := config.Agent{
+		Name: "bot", OSUser: "bot", Store: config.PostgresStore(filepath.Join(t.TempDir(), "bot.url")),
+		Setup: &config.Setup{SetupID: p.SetupID, Kind: guardmodel.SetupAgent, GuardVersion: 1, ExpiresAt: p.ExpiresAt, Code: code, Fingerprint: p.Fingerprint()},
+	}
+	relay := relaygranttest.Token(t, relaygranttest.For(keys.EngineID(), target.Host, target.Port))
+	l, _, grantFile, clk := linkEngineHolding(t, keys, base, a, relay)
+	l.Step(context.Background())
+	require.Equal(t, relay, storedGrant(t, grantFile), "no hold yet: the relay grant stays")
+	// The answer's grant is one the engine refuses (another engine's).
+	srv.GrantLinks(relaygranttest.Token(t, relaygranttest.Direct("AnotherEngineAAAAAAAAA", target.Host, target.Port)))
+	srv.ForgeSetUp(p.SetupID, p.Engine.PublicKey, p.Fingerprint(), setup.Target(target), false)
+	l.Step(context.Background())
+	require.True(t, srv.Linked(p.SetupID))
+	require.Empty(t, storedGrant(t, grantFile), "the new access is linked: the old access's relay grant is forgotten")
+	stored, err := grantFile.Load()
+	require.NoError(t, err)
+	require.NotNil(t, stored.Unlinked)
+
+	direct := relaygranttest.Direct(keys.EngineID(), target.Host, target.Port)
+	direct.AccessID = "acc1AAAAAAAAAAAAAAAAAA"
+	token := relaygranttest.Token(t, direct)
+	srv.GrantLinks(token)
+	clk.advance()
+	l.Step(context.Background())
+	require.Equal(t, token, storedGrant(t, grantFile), "the new access's direct grant is kept")
 }

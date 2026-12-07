@@ -10,6 +10,9 @@ import (
 )
 
 func TestTheStagingBuildIsStaging(t *testing.T) {
+	if !controlplane.DirectGrants() {
+		t.Error("a hosted build tells a direct access's grant by the connect audience")
+	}
 	want := controlplane.ControlPlane{
 		Environment:     "staging",
 		PortalOrigin:    "https://portal-staging.basaltvault.app",

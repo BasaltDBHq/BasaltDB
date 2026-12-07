@@ -93,3 +93,9 @@ func RelayHosts() []string { return slices.Clone(relayHosts[:]) }
 
 // IsRelayHost reports whether host is one of the relay hosts.
 func IsRelayHost(host string) bool { return slices.Contains(relayHosts[:], host) }
+
+// DirectGrants reports whether a grant's audience tells a direct access's
+// grant from a relay grant: false in a build whose connect audience is
+// also a relay host (the local profile, where both are localhost), where
+// every grant is read as a relay grant.
+func DirectGrants() bool { return !IsRelayHost(ConnectAudience) }

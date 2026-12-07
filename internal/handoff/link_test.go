@@ -177,6 +177,7 @@ type fakeLinkClient struct {
 	collects   []string
 	links      []setupcode.Address
 	adopted    []adoptedGrant
+	superseded []setupcode.Address
 }
 
 // adoptedGrant is one AdoptDirect call.
@@ -193,6 +194,11 @@ func (c *fakeLinkClient) Collect(_ context.Context, id, _ string) (Collected, er
 func (c *fakeLinkClient) Link(_ context.Context, _, _ string, a setupcode.Address) (string, error) {
 	c.links = append(c.links, a)
 	return c.linkGrant, c.linkErr
+}
+
+func (c *fakeLinkClient) Supersede(_ string, a setupcode.Address) error {
+	c.superseded = append(c.superseded, a)
+	return nil
 }
 
 func (c *fakeLinkClient) AdoptDirect(agent, token string, a setupcode.Address) error {
@@ -271,11 +277,16 @@ func TestLinkerSendsTheConfirmedAddress(t *testing.T) {
 	l.Step(context.Background())
 	require.NotNil(t, files.link("lead_bot"), "accepted with no grant yet: the engine asks again")
 	require.Empty(t, c.adopted)
+	require.Equal(t, []setupcode.Address{confirmed}, c.superseded, "the new access is linked: the old access's relay grant is forgotten")
+	l.Step(context.Background())
+	require.Len(t, c.links, 2, "an accepted link is asked again only after acceptedEvery")
 
+	now.advance(acceptedEvery)
 	c.linkGrant, c.adoptErr = "a.grant.refused", ErrGrantNotOurs
 	l.Step(context.Background())
 	require.NotNil(t, files.link("lead_bot"), "a grant the engine refuses: it asks again")
 
+	now.advance(acceptedEvery)
 	c.linkGrant, c.adoptErr = "a.direct.grant", nil
 	l.Step(context.Background())
 	require.Nil(t, files.link("lead_bot"), "a link whose grant was taken is deleted")
@@ -378,6 +389,8 @@ func TestLinkerCollectsATargetSetup(t *testing.T) {
 	c.collected = Collected{Address: setupcode.Address{Host: "DB.EXAMPLE.COM", Port: 5432, Database: "shop"}, Phase: HoldSetUp}
 	l.Step(context.Background())
 	require.Empty(t, c.adopted, "no grant from a hold of another address, and none yet from the target's")
+	require.Equal(t, []setupcode.Address{linkTarget}, c.superseded, "only the target's own SET_UP hold links the new access")
+	now.advance(acceptedEvery)
 	c.collected.RelayGrant = "a.direct.grant"
 	l.Step(context.Background())
 	require.Len(t, c.collects, 6)
@@ -413,4 +426,23 @@ func TestTargetLink(t *testing.T) {
 	cc.CertificateChanged = true
 	require.Nil(t, TargetLink(cc))
 	require.Nil(t, TargetLink(fixtureSetup()), "a connect-only code links by LinkAccess")
+}
+
+// An answer that carries a grant the engine refuses still links the new
+// access: the relay grant of the database's old access is forgotten, and
+// the next call waits acceptedEvery.
+func TestLinkerSupersedesOnARefusedGrant(t *testing.T) {
+	t.Parallel()
+	s := targetSetup(t)
+	files := &fakeLinkFiles{agents: []config.Agent{{Name: "lead_bot", Setup: &s}}}
+	c := &fakeLinkClient{collected: Collected{Address: linkTarget, Phase: HoldSetUp, RelayGrant: "a.grant.refused"}, adoptErr: ErrGrantNotOurs}
+	now := &clock{now: linkMade.Add(time.Minute)}
+	l := newLinkerAt(files, c, now)
+	l.Step(context.Background())
+	l.Step(context.Background())
+	require.Len(t, c.collects, 1)
+	require.Equal(t, []setupcode.Address{linkTarget}, c.superseded)
+	now.advance(acceptedEvery)
+	l.Step(context.Background())
+	require.Len(t, c.collects, 2)
 }

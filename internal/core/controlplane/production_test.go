@@ -13,6 +13,9 @@ import (
 // tag trusts the production hosts and nothing else. The values are
 // spelled out here, not read from the profile.
 func TestTheDefaultBuildIsProduction(t *testing.T) {
+	if !controlplane.DirectGrants() {
+		t.Error("a hosted build tells a direct access's grant by the connect audience")
+	}
 	want := controlplane.ControlPlane{
 		Environment:     "production",
 		PortalOrigin:    "https://portal.basaltvault.app",

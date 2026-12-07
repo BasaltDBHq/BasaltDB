@@ -352,8 +352,8 @@ func (s *RelayGrantSet) AdoptDirect(agent, token string, a setupcode.Address) er
 
 // Supersede forgets a relay grant for a's host and port once a new access
 // to that database was linked (its SET_UP hold collected, or LinkAccess
-// accepted) and the answer carried no grant at all: a new access on the
-// database ends the old one, so the old access's REVOKED must not stop
+// accepted) and the answer carried no grant the engine took: a new access
+// on the database ends the old one, so the old access's REVOKED must not stop
 // the agent. It never stops the agent: the grant's stop, if one came
 // first, goes with it, and the agent is served directly and unlinked
 // (ACCESS_UNLINKED, not a relay warning: the new access is not a relay

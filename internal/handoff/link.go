@@ -267,7 +267,7 @@ func (l *Linker) call(ctx context.Context, w linkWork) bool {
 	}
 	done := accepted && l.adopt(w, grant, at)
 	if accepted && !done {
-		l.acceptedWithoutGrant(w, grant, at)
+		l.acceptedWithoutGrant(w, at)
 	}
 	var rl *RateLimitedError
 	switch {
@@ -294,11 +294,12 @@ func (l *Linker) call(ctx context.Context, w linkWork) bool {
 		return true
 	}
 	l.o.Log.Info("the engine's signed link for the setup was taken with the access's grant", "setupId", w.id)
+	l.mu.Lock()
+	delete(l.accepted, w.id)
 	if w.target != nil {
-		l.mu.Lock()
 		l.collected[w.id] = true
-		l.mu.Unlock()
 	}
+	l.mu.Unlock()
 	if w.fromLink {
 		l.drop(w.agent, w.id)
 	}
@@ -321,17 +322,14 @@ func (l *Linker) adopt(w linkWork, grant string, at setupcode.Address) bool {
 }
 
 // acceptedWithoutGrant handles a link the service accepted with no grant
-// the engine took: it calls again only every acceptedEvery. When the
-// answer carried no grant at all, the new access to at's database is
-// linked, so a relay grant of the old access for it is forgotten
-// (Supersede). An answer with a grant the engine refused forgets nothing:
-// a relay access's own SET_UP hold carries its relay grant, which
-// AdoptDirect refuses.
-func (l *Linker) acceptedWithoutGrant(w linkWork, grant string, at setupcode.Address) {
-	if grant == "" {
-		if err := l.o.Grants.Supersede(w.agent, at); err != nil {
-			l.o.Log.Warn("forget the relay grant of the database's old access", "setupId", w.id, "err", err)
-		}
+// the engine took (none came, or one it refused): the new access to at's
+// database is linked, so a relay grant of the old access for it is
+// forgotten (Supersede), and the engine calls again only every
+// acceptedEvery. The loop never links a relay access's own setup: a
+// WEB_ONLY code has no target and keeps no link.
+func (l *Linker) acceptedWithoutGrant(w linkWork, at setupcode.Address) {
+	if err := l.o.Grants.Supersede(w.agent, at); err != nil {
+		l.o.Log.Warn("forget the relay grant of the database's old access", "setupId", w.id, "err", err)
 	}
 	l.mu.Lock()
 	l.accepted[w.id] = l.o.Now().Add(acceptedEvery)
@@ -350,6 +348,9 @@ func (l *Linker) waiting(id string) bool {
 // drop deletes agent's link for setup id, once it is done or its window
 // ended; engine.json without it is the same.
 func (l *Linker) drop(agent, id string) {
+	l.mu.Lock()
+	delete(l.accepted, id)
+	l.mu.Unlock()
 	if err := l.o.Files.DropLink(agent, id); err != nil {
 		l.o.Log.Warn("delete the finished link from engine.json", "setupId", id, "err", err)
 	}

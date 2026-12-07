@@ -428,23 +428,21 @@ func TestTargetLink(t *testing.T) {
 	require.Nil(t, TargetLink(fixtureSetup()), "a connect-only code links by LinkAccess")
 }
 
-// An answer that carries a grant the engine refuses (a relay access's own
-// SET_UP hold carries its relay grant) forgets no relay grant: only a link
-// answered with no grant at all is a new access's. It still waits
-// acceptedEvery before the next call.
-func TestLinkerKeepsTheRelayGrantOfItsOwnSetup(t *testing.T) {
+// An answer that carries a grant the engine refuses still links the new
+// access: the relay grant of the database's old access is forgotten, and
+// the next call waits acceptedEvery.
+func TestLinkerSupersedesOnARefusedGrant(t *testing.T) {
 	t.Parallel()
 	s := targetSetup(t)
 	files := &fakeLinkFiles{agents: []config.Agent{{Name: "lead_bot", Setup: &s}}}
-	c := &fakeLinkClient{collected: Collected{Address: linkTarget, Phase: HoldSetUp, RelayGrant: "a.relay.grant"}, adoptErr: ErrGrantNotOurs}
+	c := &fakeLinkClient{collected: Collected{Address: linkTarget, Phase: HoldSetUp, RelayGrant: "a.grant.refused"}, adoptErr: ErrGrantNotOurs}
 	now := &clock{now: linkMade.Add(time.Minute)}
 	l := newLinkerAt(files, c, now)
 	l.Step(context.Background())
 	l.Step(context.Background())
 	require.Len(t, c.collects, 1)
-	require.Empty(t, c.superseded)
+	require.Equal(t, []setupcode.Address{linkTarget}, c.superseded)
 	now.advance(acceptedEvery)
 	l.Step(context.Background())
 	require.Len(t, c.collects, 2)
-	require.Empty(t, c.superseded)
 }

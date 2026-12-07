@@ -249,7 +249,7 @@ func TestOnlyAnAgentOperatedEngineLinks(t *testing.T) {
 
 // A relay access's database set up again with a target code: BasaltVault
 // ends the relay access once the new one is active. The new access's link,
-// accepted without a grant, forgets the relay grant (so its REVOKED stops
+// accepted without a grant the engine takes, forgets the relay grant (so its REVOKED stops
 // nothing), and the new access's direct grant, when it comes, is kept.
 func TestANewAccessLinkReplacesTheRelayGrant(t *testing.T) {
 	t.Parallel()
@@ -266,6 +266,8 @@ func TestANewAccessLinkReplacesTheRelayGrant(t *testing.T) {
 	l, _, grantFile, clk := linkEngineHolding(t, keys, base, a, relay)
 	l.Step(context.Background())
 	require.Equal(t, relay, storedGrant(t, grantFile), "no hold yet: the relay grant stays")
+	// The answer's grant is one the engine refuses (another engine's).
+	srv.GrantLinks(relaygranttest.Token(t, relaygranttest.Direct("AnotherEngineAAAAAAAAA", target.Host, target.Port)))
 	srv.ForgeSetUp(p.SetupID, p.Engine.PublicKey, p.Fingerprint(), setup.Target(target), false)
 	l.Step(context.Background())
 	require.True(t, srv.Linked(p.SetupID))

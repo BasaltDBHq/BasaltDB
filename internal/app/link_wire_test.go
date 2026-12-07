@@ -247,7 +247,7 @@ func TestOnlyAnAgentOperatedEngineLinks(t *testing.T) {
 	require.Nil(t, pf.Link, "a person-operated engine's finisher keeps no link")
 }
 
-// A relay access's database set up again with a target code: the console
+// A relay access's database set up again with a target code: BasaltVault
 // ends the relay access once the new one is active. The new access's link,
 // accepted without a grant, forgets the relay grant (so its REVOKED stops
 // nothing), and the new access's direct grant, when it comes, is kept.

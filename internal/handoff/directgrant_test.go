@@ -80,7 +80,7 @@ func TestADirectGrantIsTakenOnlyForTheLinkedAddress(t *testing.T) {
 
 // A direct grant keeps only a relay grant of its own access. A direct
 // grant of another access for the same database replaces the relay grant:
-// the console ended the old access when the new one became active, so the
+// BasaltVault ended the old access when the new one became active, so the
 // agent goes on directly, stoppable through the new access.
 func TestADirectGrantReplacesTheRelayGrantOfAnotherAccess(t *testing.T) {
 	t.Parallel()
@@ -101,9 +101,9 @@ func TestADirectGrantReplacesTheRelayGrantOfAnotherAccess(t *testing.T) {
 }
 
 // A link of a new access to the relay grant's database that brought no
-// direct grant forgets the relay grant, so the old access's REVOKED (the
-// console ended it) never stops the agent; a stop that came first goes
-// with it. A relay grant whose access was revoked, with no new link, still
+// direct grant forgets the relay grant, so the old access's REVOKED
+// (BasaltVault ended it) never stops the agent; a stop that came first
+// goes with it. A relay grant whose access was revoked, with no new link, still
 // stops the agent.
 func TestASupersedingLinkForgetsTheRelayGrant(t *testing.T) {
 	t.Parallel()

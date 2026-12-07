@@ -72,7 +72,7 @@ func refusalOf(refused string) error {
 // the connect service's audience, this engine, this agent, a's host and
 // port (ErrGrantNotOurs otherwise, and nothing is stored). It replaces the
 // agent's earlier grant, a relay grant for the same database included:
-// a new access on the database ends the old one (the console revokes a
+// a new access on the database ends the old one (BasaltVault revokes a
 // relay access once a direct access to its database is active), so the
 // agent goes on directly, stoppable through the new access. Only a relay
 // grant of the same access, not refused, is kept. A grant of an access

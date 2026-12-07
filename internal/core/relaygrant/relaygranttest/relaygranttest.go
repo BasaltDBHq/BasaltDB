@@ -59,6 +59,14 @@ func For(engineID, host string, port int) Claims {
 	}
 }
 
+// Direct is For for a direct access's grant: its aud is the connect
+// service's own audience, which no relay accepts.
+func Direct(engineID, host string, port int) Claims {
+	c := For(engineID, host, port)
+	c.Aud = controlplane.ConnectAudience
+	return c
+}
+
 // Token is c as a grant token.
 func Token(t testing.TB, c Claims) string {
 	t.Helper()

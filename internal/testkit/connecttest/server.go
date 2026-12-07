@@ -75,6 +75,8 @@ type Server struct {
 	linkCalls atomic.Int64
 	linkMu    sync.Mutex
 	linkHow   string
+	// linkGrant is the grant an accepted LinkAccess answers (GrantLinks).
+	linkGrant string
 }
 
 // Options change how the service reaches the pasted database (tests whose

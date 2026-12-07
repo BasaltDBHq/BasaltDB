@@ -19,11 +19,13 @@ import (
 // openRelayGrants reads each agent's database relay grant from the
 // engine's state directory, one per agent of cfg. nil when the engine's
 // key file is refused or the engine runs as root (it collects nothing
-// then). The grants are renewed by Run with the connect service's
+// then), and on a person-operated engine, which never collects, renews or
+// keeps a grant and never reads a grant file it finds (CONTRACT.md,
+// Accounts on the connect service, A grant for a direct access). The grants are renewed by Run with the connect service's
 // RenewRelayGrant through renewer (handoff.Client; nil renews nothing).
 // Each agent's connections use only its own grant (agentRelay).
 func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, asRoot bool, renewer handoff.GrantRenewer, log *slog.Logger) *handoff.RelayGrantSet {
-	if keys == nil || asRoot {
+	if keys == nil || asRoot || !cfg.AgentOperated() {
 		return nil
 	}
 	engineID := channel.EngineIDOf(keys.PublicKeySPKI())
@@ -42,17 +44,32 @@ func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, as
 // agentRelay is agent's relay for its pool and its single connections:
 // its own grant, renewed first when it is past half its life, and nothing
 // when it has none. nil (always direct) when the engine has no grants.
+// Once the agent's access ended, every connection fails before it dials
+// (handoff.RelayGrants.DialRefusal).
 func (env agentEnv) agentRelay(agent string) pgdial.RelaySource {
+	return env.agentRelayFor(agent, false)
+}
+
+// exemptLoginRelay is agentRelay for the logins an ended access does not
+// stop on the direct path, because setting the agent up again or removing
+// it needs them: the finisher's login that looks for a new setup, and the
+// removal hand-off's login that confirms the agent's role is gone.
+func (env agentEnv) exemptLoginRelay(agent string) pgdial.RelaySource {
+	return env.agentRelayFor(agent, true)
+}
+
+func (env agentEnv) agentRelayFor(agent string, exempt bool) pgdial.RelaySource {
 	g := env.grants.Agent(agent)
 	if g == nil || env.keys == nil {
 		return nil
 	}
 	reserve, logins := env.reserves.of(agent)
-	return relaySource(g, env.keys, env.cfg.RelayURL, reserve, logins)
+	return relaySource(g, env.keys, env.cfg.RelayURL, reserve, logins, exempt)
 }
 
-// relaySource is the relay of g's agent for a new connection.
-func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserve *pgdial.Reserve, logins *pgdial.LoginGate) pgdial.RelaySource {
+// relaySource is the relay of g's agent for a new connection; exempt is a
+// login that sets the agent up again.
+func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserve *pgdial.Reserve, logins *pgdial.LoginGate, exempt bool) pgdial.RelaySource {
 	return func(ctx context.Context) *pgdial.Relay {
 		token, expires := g.TokenAndExpiry(ctx)
 		if token == "" {
@@ -60,9 +77,7 @@ func relaySource(g *handoff.RelayGrants, keys channel.Signer, url string, reserv
 		}
 		r := pgdial.NewRelay(token, keys, url)
 		r.Reserve, r.Logins, r.Expires = reserve, logins, expires
-		if problem, err := g.Refusal(); err != nil {
-			r.Refused = fmt.Errorf("%s: the database relay grant is not renewed, so the engine does not dial the relay: %w", problem, err)
-		}
+		r.Refused = g.DialRefusal(exempt)
 		r.Observe = func(err error) { g.Observe(relayOutcome(err)) }
 		return r
 	}
@@ -184,4 +199,39 @@ func (s *reserveSet) of(agent string) (*pgdial.Reserve, *pgdial.LoginGate) {
 		s.m[agent] = r
 	}
 	return r.reserve, r.logins
+}
+
+// maxPendingCredentialBytes bounds the .pending credential read for the
+// grant's database: a connection string is well under it.
+const maxPendingCredentialBytes = 64 << 10
+
+// agentDatabases is the databases an agent uses now, for its grant
+// (handoff.RelayGrants.Follow): the one its credential url names, and the
+// one its .pending credential names while one waits, read again at each
+// call. A credential that does not parse names none.
+func agentDatabases(url string, files handoff.AgentFiles) func() []setupcode.Address {
+	return func() []setupcode.Address {
+		var dbs []setupcode.Address
+		for _, dsn := range []string{url, pendingCredential(files)} {
+			if dsn == "" {
+				continue
+			}
+			cc, err := pgdial.ConnConfig(dsn)
+			if err != nil {
+				continue
+			}
+			dbs = append(dbs, setupcode.Address{Host: cc.Host, Port: int(cc.Port), Database: cc.Database})
+		}
+		return dbs
+	}
+}
+
+// pendingCredential is the agent's .pending credential, "" when there is
+// none or it cannot be read.
+func pendingCredential(files handoff.AgentFiles) string {
+	dsn, _, err := files.ReadPending(maxPendingCredentialBytes)
+	if err != nil {
+		return ""
+	}
+	return dsn
 }

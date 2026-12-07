@@ -478,7 +478,17 @@ message LinkAccessRequest {
   string signature = 5;
 }
 
-message LinkAccessResponse {}
+message LinkAccessResponse {
+  // The grant of the direct access this call linked (CONTRACT.md, Accounts
+  // on the connect service, A grant for a direct access), once the account
+  // service made the access active: a JWT in the relay grant's form, typ
+  // basalt-db-relay-grant.v1+jwt, whose aud is the connect service's own
+  // audience, so no relay accepts it. Empty while the account service does
+  // not answer or refuses the access; the engine keeps calling until an
+  // answer carries one or the collect window ended. Sensitive: its payload
+  // names the person's database host.
+  string relay_grant = 1 [(sensitive) = true];
+}
 
 message HandoffStatusRequest {
   string ticket = 1 [(sensitive) = true];

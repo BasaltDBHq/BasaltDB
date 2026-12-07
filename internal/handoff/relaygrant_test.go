@@ -28,21 +28,39 @@ var grantAddr = setupcode.Address{Host: grantHost, Port: grantPort, Database: "p
 
 // memGrantFile is the grant file in memory.
 type memGrantFile struct {
-	mu    sync.Mutex
-	token string
-	saves int
+	mu       sync.Mutex
+	token    string
+	refused  string
+	unlinked *relaygrant.Unlinked
+	saves    int
 }
 
-func (f *memGrantFile) Load() (string, error) { f.mu.Lock(); defer f.mu.Unlock(); return f.token, nil }
-
-func (f *memGrantFile) Save(token string) error {
+func (f *memGrantFile) Load() (relaygrant.Stored, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.token, f.saves = token, f.saves+1
+	return relaygrant.Stored{Token: f.token, Refused: f.refused, Unlinked: f.unlinked}, nil
+}
+
+func (f *memGrantFile) Save(s relaygrant.Stored) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.token, f.refused, f.unlinked, f.saves = s.Token, s.Refused, s.Unlinked, f.saves+1
 	return nil
 }
 
-func (f *memGrantFile) Remove() error { f.mu.Lock(); defer f.mu.Unlock(); f.token = ""; return nil }
+func (f *memGrantFile) Remove() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.token, f.refused, f.unlinked = "", "", nil
+	return nil
+}
+
+// stored is the file's grant and refusal.
+func (f *memGrantFile) stored() (token, refused string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.token, f.refused
+}
 
 // fakeRenewer answers each renewal with next(token), and records the
 // tokens it was sent.
@@ -538,7 +556,7 @@ func TestRenewalThatChangesTheLimitRebuildsTheAgent(t *testing.T) {
 			c.Limits.OpenConnections = tc.limit
 			next = relaygranttest.Token(t, c)
 			called := make(chan struct{}, 1)
-			f.g.OnLimitChange(func() { called <- struct{}{} })
+			f.g.OnRebuild(func() { called <- struct{}{} })
 			f.clock.add(12 * time.Hour)
 			f.g.Step(context.Background())
 			require.Equal(t, next, f.file.token)

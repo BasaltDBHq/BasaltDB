@@ -51,10 +51,13 @@ type VaultReporter interface {
 // connections (status.relay, and the problems of CONTRACT.md, Database
 // relay, Failures): handoff.RelayReport. Optional: without one, status
 // has no relay. AddProblem reports whether it added a problem; status then
-// adds no DATABASE_UNREACHABLE of its own.
+// adds no DATABASE_UNREACHABLE of its own. Stopped is the error every tool
+// but status answers once the agent's remote access ended (UNAVAILABLE
+// reason ACCESS_REVOKED), nil while the agent is served.
 type RelayReporter interface {
 	Status() *guidance.RelayStatus
 	AddProblem(ps *guidance.Problems) bool
+	Stopped() error
 }
 
 // LinkReporter is the engine's signed link of the agent's setups

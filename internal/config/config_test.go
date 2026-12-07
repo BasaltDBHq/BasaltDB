@@ -56,6 +56,19 @@ func TestLoadRefuses(t *testing.T) {
 	}
 }
 
+// The longest agent name an engine config accepts is 50 characters
+// (basalt_agent_<name> within 63 bytes), whatever the store prefix.
+func TestLoadRefusesAnAgentNameOver50Characters(t *testing.T) {
+	t.Parallel()
+	conf := func(name string) string {
+		return `{"socketDir": "/s", "agents": [{"name": "` + name + `", "osUser": "u", "store": {"kind": "POSTGRES", "credentialFile": "/c"}}]}`
+	}
+	_, err := config.Load(write(t, "engine.json", conf("a"+strings.Repeat("b", 49)), 0o600))
+	require.NoError(t, err)
+	_, err = config.Load(write(t, "engine.json", conf("a"+strings.Repeat("b", 50)), 0o600))
+	require.Error(t, err)
+}
+
 func TestCheckSocketPath(t *testing.T) {
 	t.Parallel()
 	require.NoError(t, config.CheckSocketPath("/Users/someone/basalt-m4/run/demo_bot.sock"))

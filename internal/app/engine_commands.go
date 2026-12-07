@@ -85,8 +85,10 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 	// And the shared schedule of the collect and link calls: a reload must
 	// not forget a RATE_LIMITED wait.
 	schedule := handoff.NewSchedule(handoff.ScheduleGap, time.Now)
+	runs := 0
 	run := func(ctx context.Context, r engine.Restart) error {
-		o := restartOptions{Restart: r, Removal: &selfRemoval{}, SetupMarks: marks}
+		o := restartOptions{Restart: r, Removal: &selfRemoval{}, SetupMarks: marks, Reloaded: runs > 0}
+		runs++
 		o.Handoff.Prober.Guard = guard
 		o.Handoff.Schedule = schedule
 		o.StartedBy = *startedBy

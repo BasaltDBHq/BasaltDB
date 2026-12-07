@@ -255,7 +255,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	}
 	env.handoff = wireHandoff(restart.Handoff)
 	env.linker = newLinker(env, log)
-	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), env.handoff.Prober.WebOnly.Decide, log)
+	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), env.handoff.Prober.WebOnly.Decide, restart.Reloaded, log)
 	env.reserves = &reserveSet{dir: env.stateDir}
 	env.reload = askReload
 	if restart.Removal != nil {

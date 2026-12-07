@@ -139,13 +139,13 @@ func TestOpenRelayGrantsCoversEveryAgent(t *testing.T) {
 	keys, err := channel.GenerateEngineKeys(time.Now)
 	require.NoError(t, err)
 	log := slog.New(slog.DiscardHandler)
-	set := openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, false, nil, nil, log)
+	set := openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, false, nil, nil, false, log)
 	require.NotNil(t, set.Agent("bot"))
 	require.Nil(t, set.Agent("new_bot"))
-	set = openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}, {Name: "new_bot"}}}, t.TempDir(), keys, false, nil, nil, log)
+	set = openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}, {Name: "new_bot"}}}, t.TempDir(), keys, false, nil, nil, false, log)
 	require.NotNil(t, set.Agent("new_bot"))
-	require.Nil(t, openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), nil, false, nil, nil, log), "no key: no relay")
-	require.Nil(t, openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, true, nil, nil, log), "as root: no relay")
+	require.Nil(t, openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), nil, false, nil, nil, false, log), "no key: no relay")
+	require.Nil(t, openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, true, nil, nil, false, log), "as root: no relay")
 }
 
 // A person-operated engine never collects, renews or keeps a grant, and
@@ -164,13 +164,13 @@ func TestAPersonOperatedEngineNeverReadsAGrant(t *testing.T) {
 	})
 	for _, operatedBy := range []string{"PERSON", ""} {
 		cfg := config.Config{OperatedBy: operatedBy, Agents: []config.Agent{{Name: "bot"}}}
-		set := openRelayGrants(cfg, dir, keys, false, renewer, nil, slog.New(slog.DiscardHandler))
+		set := openRelayGrants(cfg, dir, keys, false, renewer, nil, false, slog.New(slog.DiscardHandler))
 		require.Nil(t, set, "no grants on a person-operated engine")
 		env := agentEnv{keys: keys, cfg: cfg, grants: set}
 		require.Nil(t, env.agentRelay("bot"), "every connection is direct and nothing stops it")
 		require.Nil(t, newLinker(env, slog.New(slog.DiscardHandler)))
 	}
-	set := openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, dir, keys, false, nil, nil, slog.New(slog.DiscardHandler))
+	set := openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, dir, keys, false, nil, nil, false, slog.New(slog.DiscardHandler))
 	require.Error(t, set.Agent("bot").Stopped(), "the same file stops an agent-operated engine's agent")
 }
 
@@ -274,7 +274,7 @@ func TestADirectAgentWhoseAccessEndedNeverDials(t *testing.T) {
 	c := relaygranttest.Direct(keys.EngineID(), "127.0.0.1", addr.Port)
 	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c), Refused: handoff.RefusedRevoked}))
 	cfg := config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}
-	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, nil, slog.New(slog.DiscardHandler))}
+	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, nil, false, slog.New(slog.DiscardHandler))}
 	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=bot password=stand-in dbname=app sslmode=disable connect_timeout=2", addr.Port)
 
 	_, err = pgdial.ConnectEngine(context.Background(), dsn, env.agentRelay("bot"))
@@ -324,7 +324,7 @@ func TestARelayAccessOnTheDirectPathDialsDirectly(t *testing.T) {
 	require.NoError(t, file.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c)}))
 	cfg := config.Config{OperatedBy: "AGENT", RelayURL: "ws" + strings.TrimPrefix(fakeRelay.URL, "http"), Agents: []config.Agent{{Name: "bot"}}}
 	notWebOnly := func(context.Context, string) (bool, bool) { return false, true }
-	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, notWebOnly, slog.New(slog.DiscardHandler))}
+	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, notWebOnly, false, slog.New(slog.DiscardHandler))}
 	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=bot password=stand-in dbname=app sslmode=disable connect_timeout=2", addr.Port)
 	// The renewal loop decides the path; a dial only reads it.
 	done := env.grants.Agent("bot").StartPathCheck(context.Background())
@@ -338,7 +338,7 @@ func TestARelayAccessOnTheDirectPathDialsDirectly(t *testing.T) {
 
 	// A restart reads the path from the grant file, with no check.
 	require.NoError(t, file.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c), Refused: handoff.RefusedRevoked, Path: handoff.PathDirect}))
-	env.grants = openRelayGrants(cfg, dir, keys, false, nil, nil, slog.New(slog.DiscardHandler))
+	env.grants = openRelayGrants(cfg, dir, keys, false, nil, nil, false, slog.New(slog.DiscardHandler))
 	before := dials.Load()
 	_, err = pgdial.ConnectEngine(context.Background(), dsn, env.agentRelay("bot"))
 	var te *toolresult.ToolError

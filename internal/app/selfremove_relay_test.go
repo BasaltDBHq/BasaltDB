@@ -61,7 +61,7 @@ func TestAStoppedDirectAgentStillConfirmsItsRemoval(t *testing.T) {
 	c := relaygranttest.Direct(keys.EngineID(), "127.0.0.1", port)
 	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygrant.Stored{Token: relaygranttest.Token(t, c), Refused: handoff.RefusedRevoked}))
 	cfg := config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}
-	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, nil, slog.New(slog.DiscardHandler))}
+	env := agentEnv{keys: keys, cfg: cfg, grants: openRelayGrants(cfg, dir, keys, false, nil, nil, false, slog.New(slog.DiscardHandler))}
 	dsn := fmt.Sprintf("host=127.0.0.1 port=%d user=bot password=stand-in dbname=app sslmode=disable connect_timeout=2", port)
 	read := func() (string, error) { return dsn, nil }
 

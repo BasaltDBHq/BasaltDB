@@ -255,7 +255,9 @@ export function expiredText(at) {
 // the link's secret and the session to the engine, null for a long link.
 // A link the page refuses for what it says (another kind, settings that do
 // not match) comes back as refused, so no paste box offers to read another.
-async function loadRequest(hash) {
+// keep(session) is told of the session as soon as it is open, so the
+// portal's account check (account.js) can close it.
+async function loadRequest(hash, keep = (s) => s) {
   const id = pageId(window.location.pathname, "plugins");
   try {
     if (isLongLink(hash)) {
@@ -268,7 +270,7 @@ async function loadRequest(hash) {
     // On the engine's own pages the same origin; on the portal a session
     // through the Vault to an agent-operated engine (CONTRACT.md, Plugin
     // approval through the portal).
-    const session = await openSession(pageTransport(), { page: "plugins", id, secret });
+    const session = keep(await openSession(pageTransport(), { page: "plugins", id, secret }));
     const req = await checkPluginRequest(await fetchRequest(session, paths.request, secret));
     if (req.approvalId !== id) throw new CodeError("the engine sent another plugin approval than this link's");
     return { req, relay: { path: paths.relay, secret, session } };

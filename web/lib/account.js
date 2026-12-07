@@ -14,7 +14,7 @@
 // stay in this tab's sessionStorage, under one key, across the sign-in.
 
 import { b64urlDecode, PORTAL } from "./codec.js";
-import { shortLinkId } from "./local.js";
+import { linkSecret, shortLinkId } from "./local.js";
 import { $, busy } from "./page.js";
 import { browserFetch } from "./transport.js";
 
@@ -66,7 +66,10 @@ export const PAGES = Object.freeze({
 });
 
 // The request's own rules for a check (the console's CheckPortalAccess):
-// an engine id is 22 characters of base64url, an agent a setup code's name.
+// an engine id is 22 characters of base64url, an agent at most 50
+// characters of lower-case letters, digits and underscores, starting with
+// a letter. A name outside these is refused by the console, so it is not
+// sent.
 const ENGINE_ID = /^[A-Za-z0-9_-]{22}$/;
 const AGENT = /^[a-z][a-z0-9_]{0,49}$/;
 // MAX_FRAGMENT caps a stored fragment: far above any link the engine gives
@@ -240,8 +243,8 @@ export function consoleClient(fetchFn, { timeoutMs = CALL_TIMEOUT_MS } = {}) {
   };
   return {
     // check asks whether the signed-in account owns the access of this
-    // engine id and agent. A name no setup code can carry has no access,
-    // so it is not sent.
+    // engine id and agent. An engine id or agent outside the console's
+    // rules (ENGINE_ID, AGENT) is answered not linked and not sent.
     async check(engineId, agent) {
       if (!ENGINE_ID.test(String(engineId)) || !AGENT.test(String(agent))) return { reason: ACCESS_NOT_LINKED };
       return call("CheckPortalAccess", { engineId, agent });
@@ -261,7 +264,7 @@ export const ACCOUNT_TEXT = Object.freeze({
   signIn: Object.freeze({
     title: "Sign in to continue",
     text: "Approving on the BasaltVault portal needs a BasaltVault account. Your passkey still does the signing.",
-    registerText: "Registering a passkey on the BasaltVault portal needs a BasaltVault account. Your passkey stays on your device.",
+    registerText: "Registering a passkey on the BasaltVault portal needs a BasaltVault account. Your passkey is kept by your device or your password manager.",
     button: "Continue with Google",
     note: "We keep your email, your Google account id and the address of the database you connect. Nothing about what you approve here.",
   }),
@@ -333,8 +336,11 @@ const OPEN = Object.freeze({
 // page loads anything: on the portal it restores a link kept across the
 // sign-in, then asks who is signed in. A page whose gate is not open has
 // shown its screen and loads nothing. guard(load, agentOf) wraps the page's
-// loader: a short link's request (one with a session to its engine) is
-// checked against the console before the loader gives it to the page.
+// loader, load(hash, keep), which calls keep(session) when it opens a
+// session to the engine: a short link's request is checked against the
+// console before the loader gives it to the page. A short link that ends
+// with no request to check (an error, a link the page refuses) has its
+// session closed; its state may show, never its content.
 export async function accountGate(name, io = browserIO()) {
   if (!onPortal(io.location)) return OPEN;
   const gate = new Gate(name, io);
@@ -364,17 +370,30 @@ class Gate {
 
   guard(load, agentOf) {
     return async (hash) => {
+      let opened = null;
+      const keep = (s) => {
+        opened = s;
+        return s;
+      };
       let out;
       try {
-        out = await load(hash);
+        out = await load(hash, keep);
       } catch (err) {
+        opened?.close();
         // A withdrawn request's line is the engine's: it is not shown
         // before the check, which a refusal has no request to make.
         if (err?.reason === "WITHDRAWN") err.personMessage = "";
         throw err;
       }
       const session = out?.relay?.session;
-      if (!session) return out;
+      if (!session) {
+        // A short link always ends with a session and a request to check.
+        // One that does not (the plugin page refused what the engine sent)
+        // shows nothing and offers Try again.
+        if (opened === null && linkSecret(hash) === "") return out;
+        opened?.close();
+        throw new AccountRefusal(UNAVAILABLE);
+      }
       const answer = await this.client.check(session.engine?.engineId, agentOf(out.req));
       if (answer.reason === ALLOWED) {
         this.signedIn(answer.email);

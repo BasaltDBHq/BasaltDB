@@ -332,7 +332,56 @@ test("the four pages run the check before they load, and guard their loader", as
     const load = main.indexOf("loadOrPaste(");
     assert.ok(load > gate, `${file} loads after the gate`);
     if (agent === null) continue;
+    assert.match(src, /async function loadRequest\(hash, keep = \(s\) => s\)/, `${file} tells the guard of its session`);
+    assert.match(src, /const session = keep\(await openSession\(pageTransport\(\), /, `${file} hands the guard the session it opens`);
     assert.ok(main.includes(`loadOrPaste(account.guard(loadRequest, (r) => agentName(${agent})), describe)`), `${file} guards its loader`);
     assert.match(main, /if \(isAccountRefusal\(err\)\) \{\n\s+account\.refuse\(err\);\n\s+return;/, `${file} shows a refusal's screen`);
+  }
+});
+
+// A short link's session that ends with no request to check is closed,
+// whatever ended it.
+function openedSession() {
+  return { engine: { engineId: ENGINE }, closed: false, close() { this.closed = true; } };
+}
+
+test("a short link the plugin page refuses closes its session and shows nothing, not the request", async () => {
+  fakeDocument();
+  const io = portalIO({ check: { status: 200, body: { email: "ana@example.com" } } });
+  const gate = await accountGate("plugins", io);
+  const session = openedSession();
+  // The plugin page's loader answers { refused } for a link it refuses for
+  // what the engine sent (another kind, settings that do not match).
+  const load = async (_hash, keep) => {
+    keep(session);
+    return { refused: Object.assign(new Error("WRONG_KIND"), { name: "PluginLinkError" }) };
+  };
+  const err = await gate.guard(load, () => "bot")("#s=AAAAAAAAAAAAAAAAAAAAAA").then(() => assert.fail("given to the page"), (e) => e);
+  assert.ok(isAccountRefusal(err));
+  assert.equal(err.reason, UNAVAILABLE);
+  assert.equal(session.closed, true);
+  assert.equal(io.calls.length, 1, "no CheckPortalAccess without a request");
+  // A short link whose loader never opened a session is held the same way.
+  const none = await gate.guard(async () => ({ refused: new Error("x") }), () => "bot")("#s=AAAAAAAAAAAAAAAAAAAAAA").catch((e) => e);
+  assert.equal(none.reason, UNAVAILABLE);
+  // A long link the page refuses is the page's own error, as before.
+  const long = { refused: new Error("x") };
+  assert.equal(await gate.guard(async () => long, () => "bot")("#2.x"), long);
+});
+
+test("an engine answer before the check (expired, decided, not found, another id) closes the session and shows its state", async () => {
+  fakeDocument();
+  const gate = await accountGate("approvals", portalIO());
+  for (const code of ["APPROVAL_EXPIRED", "APPROVAL_INVALID", "NOT_FOUND", "ANOTHER_ID"]) {
+    const session = openedSession();
+    const sent = Object.assign(new Error("x"), { name: "RelayError", code, personMessage: "This approval expired." });
+    const load = async (_hash, keep) => {
+      keep(session);
+      throw sent;
+    };
+    const err = await gate.guard(load, () => "bot")("#s=AAAAAAAAAAAAAAAAAAAAAA").catch((e) => e);
+    assert.equal(err, sent, code);
+    assert.equal(err.personMessage, "This approval expired.", "a state's fixed words still show");
+    assert.equal(session.closed, true, code);
   }
 });

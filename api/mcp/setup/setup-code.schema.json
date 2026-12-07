@@ -237,8 +237,8 @@
     },
     "agentName": {
       "type": "string",
-      "pattern": "^[a-z][a-z0-9_]{0,54}$",
-      "description": "The agent's name (guard.Names); its role <prefix>_agent_<name> fits in 63 bytes."
+      "pattern": "^[a-z][a-z0-9_]{0,49}$",
+      "description": "The agent's name, at most 50 characters (the engine's config refuses a longer one); its role <prefix>_agent_<name> fits in 63 bytes."
     },
     "expiresAt": {
       "type": "string",

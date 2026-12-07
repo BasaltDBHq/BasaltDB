@@ -66,12 +66,12 @@ export const PAGES = Object.freeze({
 });
 
 // The request's own rules for a check (the console's CheckPortalAccess):
-// an engine id is 22 characters of base64url, an agent at most 55
+// an engine id is 22 characters of base64url, an agent at most 50
 // characters of lower-case letters, digits and underscores, starting with
-// a letter: the longest name a setup code carries. A name outside these is
+// a letter: the longest name an engine accepts and a setup code carries. A name outside these is
 // refused by the console, so it is not sent.
 const ENGINE_ID = /^[A-Za-z0-9_-]{22}$/;
-const AGENT = /^[a-z][a-z0-9_]{0,54}$/;
+const AGENT = /^[a-z][a-z0-9_]{0,49}$/;
 // MAX_FRAGMENT caps a stored fragment: far above any link the engine gives
 // (its link budget is a few kilobytes), so only a broken entry is dropped.
 const MAX_FRAGMENT = 65536;

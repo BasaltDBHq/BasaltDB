@@ -111,6 +111,12 @@ a { color: var(--ui-primary); }
 .pill.hold { background: var(--diff-hold-bg); color: var(--diff-hold-fg); }
 .pill.bad { background: var(--diff-del-bg); color: var(--diff-del-fg); }
 .pill.ok { background: var(--diff-add-bg); color: var(--diff-add-fg); }
+/* On the portal, the signed-in account (lib/account.js): its email and
+   Sign out at the bar's end, after the state pill when one shows. */
+.account-bar { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; font-size: 13px; color: var(--ui-text-2); }
+.bar .pill:not([hidden]) ~ .account-bar { margin-left: 0; }
+.account-who { overflow-wrap: anywhere; }
+.account-bar button { min-height: 28px; padding: 0 10px; font-size: 13px; }
 
 .page { max-width: 880px; margin: 0 auto; padding: 24px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
 .revert-page .page { max-width: 1180px; }

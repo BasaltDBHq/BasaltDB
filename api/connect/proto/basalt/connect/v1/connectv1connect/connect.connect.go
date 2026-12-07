@@ -69,6 +69,8 @@ const (
 	// SetupServiceReportReachProcedure is the fully-qualified name of the SetupService's ReportReach
 	// RPC.
 	SetupServiceReportReachProcedure = "/basalt.connect.v1.SetupService/ReportReach"
+	// SetupServiceLinkAccessProcedure is the fully-qualified name of the SetupService's LinkAccess RPC.
+	SetupServiceLinkAccessProcedure = "/basalt.connect.v1.SetupService/LinkAccess"
 	// SetupServiceHandoffStatusProcedure is the fully-qualified name of the SetupService's
 	// HandoffStatus RPC.
 	SetupServiceHandoffStatusProcedure = "/basalt.connect.v1.SetupService/HandoffStatus"
@@ -112,6 +114,11 @@ type SetupServiceClient interface {
 	// The engine: whether it can reach the address it collected, signed with
 	// the same engine key. No database access.
 	ReportReach(context.Context, *connect.Request[v1.ReportReachRequest]) (*connect.Response[v1.ReportReachResponse], error)
+	// The engine, after the person's Yes to a connect-only setup's database:
+	// links that setup's direct database access to the account that ran it,
+	// only when the address the person confirmed is the hold's. Signed with
+	// the same engine key. No database access.
+	LinkAccess(context.Context, *connect.Request[v1.LinkAccessRequest]) (*connect.Response[v1.LinkAccessResponse], error)
 	// The page: whether the engine has collected the address, and what it
 	// reported about reaching it. No database access.
 	HandoffStatus(context.Context, *connect.Request[v1.HandoffStatusRequest]) (*connect.Response[v1.HandoffStatusResponse], error)
@@ -183,6 +190,12 @@ func NewSetupServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(setupServiceMethods.ByName("ReportReach")),
 			connect.WithClientOptions(opts...),
 		),
+		linkAccess: connect.NewClient[v1.LinkAccessRequest, v1.LinkAccessResponse](
+			httpClient,
+			baseURL+SetupServiceLinkAccessProcedure,
+			connect.WithSchema(setupServiceMethods.ByName("LinkAccess")),
+			connect.WithClientOptions(opts...),
+		),
 		handoffStatus: connect.NewClient[v1.HandoffStatusRequest, v1.HandoffStatusResponse](
 			httpClient,
 			baseURL+SetupServiceHandoffStatusProcedure,
@@ -241,6 +254,7 @@ type setupServiceClient struct {
 	runSetup        *connect.Client[v1.RunSetupRequest, v1.RunSetupResponse]
 	collectAddress  *connect.Client[v1.CollectAddressRequest, v1.CollectAddressResponse]
 	reportReach     *connect.Client[v1.ReportReachRequest, v1.ReportReachResponse]
+	linkAccess      *connect.Client[v1.LinkAccessRequest, v1.LinkAccessResponse]
 	handoffStatus   *connect.Client[v1.HandoffStatusRequest, v1.HandoffStatusResponse]
 	offerAddress    *connect.Client[v1.OfferAddressRequest, v1.OfferAddressResponse]
 	checkRemove     *connect.Client[v1.CheckRemoveRequest, v1.CheckRemoveResponse]
@@ -274,6 +288,11 @@ func (c *setupServiceClient) CollectAddress(ctx context.Context, req *connect.Re
 // ReportReach calls basalt.connect.v1.SetupService.ReportReach.
 func (c *setupServiceClient) ReportReach(ctx context.Context, req *connect.Request[v1.ReportReachRequest]) (*connect.Response[v1.ReportReachResponse], error) {
 	return c.reportReach.CallUnary(ctx, req)
+}
+
+// LinkAccess calls basalt.connect.v1.SetupService.LinkAccess.
+func (c *setupServiceClient) LinkAccess(ctx context.Context, req *connect.Request[v1.LinkAccessRequest]) (*connect.Response[v1.LinkAccessResponse], error) {
+	return c.linkAccess.CallUnary(ctx, req)
 }
 
 // HandoffStatus calls basalt.connect.v1.SetupService.HandoffStatus.
@@ -334,6 +353,11 @@ type SetupServiceHandler interface {
 	// The engine: whether it can reach the address it collected, signed with
 	// the same engine key. No database access.
 	ReportReach(context.Context, *connect.Request[v1.ReportReachRequest]) (*connect.Response[v1.ReportReachResponse], error)
+	// The engine, after the person's Yes to a connect-only setup's database:
+	// links that setup's direct database access to the account that ran it,
+	// only when the address the person confirmed is the hold's. Signed with
+	// the same engine key. No database access.
+	LinkAccess(context.Context, *connect.Request[v1.LinkAccessRequest]) (*connect.Response[v1.LinkAccessResponse], error)
 	// The page: whether the engine has collected the address, and what it
 	// reported about reaching it. No database access.
 	HandoffStatus(context.Context, *connect.Request[v1.HandoffStatusRequest]) (*connect.Response[v1.HandoffStatusResponse], error)
@@ -401,6 +425,12 @@ func NewSetupServiceHandler(svc SetupServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(setupServiceMethods.ByName("ReportReach")),
 		connect.WithHandlerOptions(opts...),
 	)
+	setupServiceLinkAccessHandler := connect.NewUnaryHandler(
+		SetupServiceLinkAccessProcedure,
+		svc.LinkAccess,
+		connect.WithSchema(setupServiceMethods.ByName("LinkAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
 	setupServiceHandoffStatusHandler := connect.NewUnaryHandler(
 		SetupServiceHandoffStatusProcedure,
 		svc.HandoffStatus,
@@ -461,6 +491,8 @@ func NewSetupServiceHandler(svc SetupServiceHandler, opts ...connect.HandlerOpti
 			setupServiceCollectAddressHandler.ServeHTTP(w, r)
 		case SetupServiceReportReachProcedure:
 			setupServiceReportReachHandler.ServeHTTP(w, r)
+		case SetupServiceLinkAccessProcedure:
+			setupServiceLinkAccessHandler.ServeHTTP(w, r)
 		case SetupServiceHandoffStatusProcedure:
 			setupServiceHandoffStatusHandler.ServeHTTP(w, r)
 		case SetupServiceOfferAddressProcedure:
@@ -504,6 +536,10 @@ func (UnimplementedSetupServiceHandler) CollectAddress(context.Context, *connect
 
 func (UnimplementedSetupServiceHandler) ReportReach(context.Context, *connect.Request[v1.ReportReachRequest]) (*connect.Response[v1.ReportReachResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("basalt.connect.v1.SetupService.ReportReach is not implemented"))
+}
+
+func (UnimplementedSetupServiceHandler) LinkAccess(context.Context, *connect.Request[v1.LinkAccessRequest]) (*connect.Response[v1.LinkAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("basalt.connect.v1.SetupService.LinkAccess is not implemented"))
 }
 
 func (UnimplementedSetupServiceHandler) HandoffStatus(context.Context, *connect.Request[v1.HandoffStatusRequest]) (*connect.Response[v1.HandoffStatusResponse], error) {

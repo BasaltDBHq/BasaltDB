@@ -155,6 +155,9 @@ type fakeFiles struct {
 	failWrite  bool
 	pinned     []Pin
 	failPin    bool
+	// link is what the person's Yes kept, in the same write as the
+	// confirmation.
+	link *config.Link
 }
 
 func (f *fakeFiles) WritePin(_ string, top *x509.Certificate, caOnly bool) error {
@@ -201,9 +204,10 @@ func (f *fakeFiles) RemoveSecret() error {
 	return nil
 }
 
-func (f *fakeFiles) ConfirmSetup(string) error {
+func (f *fakeFiles) ConfirmSetupLinking(_ string, link *config.Link) error {
 	f.ops = append(f.ops, "confirm setup")
 	f.setup.AwaitingAddress = false
+	f.link = link
 	return nil
 }
 

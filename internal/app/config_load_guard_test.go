@@ -74,12 +74,22 @@ var plainConfigLoads = map[string]string{
 	// basalt mcp reads the socket directory and the agents from the config,
 	// as the agent's OS user.
 	"internal/engine/in/enginecli/mcp.go:RunMCPAt:Load": "basalt mcp, as the agent's user",
-	// The hand-off reads a connect-only agent's pending setup from the
-	// engine config, as the engine's own user, refusing a link at it.
-	"internal/handoff/out/handofffiles/setupfiles.go:PendingSetup:LoadNoFollow": "the engine's hand-off, as the engine's user",
+	// The hand-off reads a connect-only agent's pending setup. It is
+	// reached as root too: an engine run as root builds the connect-only
+	// runtime, whose Pending.recheckConfig reads it from step, State and
+	// Confirm. It only reads, without following a link at engine.json, and
+	// a root engine never collects, so nothing it reads is acted on beyond
+	// status.
+	"internal/handoff/out/handofffiles/setupfiles.go:PendingSetup:LoadNoFollow": "a read only, also as root (the connect-only runtime's recheck), refusing a link at engine.json; a root engine never collects",
 	// The removal watch reads the agent's pending removal; newSelfRemove
 	// never builds one for an engine that runs as root.
 	"internal/handoff/out/handofffiles/setupfiles.go:PendingRemoval:LoadNoFollow": "the engine's removal watch, never as root (newSelfRemove refuses an engine that runs as root)",
+	// The link loop reads every agent's setup and link; newLinker never
+	// builds one for an engine that runs as root.
+	"internal/handoff/out/handofffiles/setupfiles.go:Agents:LoadNoFollow": "the engine's link loop, never as root (newLinker refuses an engine that runs as root)",
+	// The link loop deletes a finished link; newLinker never builds one for
+	// an engine that runs as root.
+	"internal/handoff/out/handofffiles/setupfiles.go:DropLink:UpdateConfig": "the engine's link loop, never as root (newLinker refuses an engine that runs as root)",
 	// A confirmed removal reads engine.json again before it acts; only the
 	// removal watch confirms one, never as root, and the deletion refuses
 	// to run as root too (removeEngineFiles).
@@ -99,9 +109,12 @@ var plainConfigLoads = map[string]string{
 	"internal/setup/out/credfiles/service_install.go:UpsertedVault:UpsertedVault": "the hardened read: root opens the existing config through OpenEngineFile",
 	"internal/setup/service_install.go:agentServiceSpec:UpsertedVault":            "through setup.ServiceHost: the credfiles adapter above",
 	"internal/handoff/out/handofffiles/pathfiles.go:ClearSetup:ClearSetup":        "the engine's hand-off, as the engine's user",
-	"internal/handoff/out/handofffiles/setupfiles.go:change:UpdateConfig":         "never as root: a root engine never collects an address (ErrEngineAsRoot), so the confirm step that writes the config is never reached",
-	"internal/setup/local_agentjobs.go:forget:RemoveAgents":                       "a removal, after configuredAgent refused an engine that runs as root",
-	"internal/setup/local_run.go:writeConfig:UpsertAgentVault":                    "an engine with no config writes its first engine.json; WaitsForConfig never waits as root",
+	// The confirm, refuse and invalid-address marks of a connect-only
+	// setup, and ServesConnectOnly's finish of a confirmation the engine
+	// stopped in, which returns before it as root.
+	"internal/handoff/out/handofffiles/setupfiles.go:change:UpdateConfig": "never as root: a root engine never collects an address (ErrEngineAsRoot), so the confirm step that writes the config is never reached, and ServesConnectOnly returns before its ConfirmSetup as root",
+	"internal/setup/local_agentjobs.go:forget:RemoveAgents":               "a removal, after configuredAgent refused an engine that runs as root",
+	"internal/setup/local_run.go:writeConfig:UpsertAgentVault":            "an engine with no config writes its first engine.json; WaitsForConfig never waits as root",
 	// The setup page's engine files forward each loader for the callers
 	// listed above (setup.EngineFiles), which reach them by port.
 	"internal/setup/out/enginefiles/enginefiles.go:LoadConfig:Load":                   "a one-line forward; its callers are listed above",

@@ -7,6 +7,9 @@ Owner decisions, Decided Nov 12. Every link is built from one pages base URL (`p
 | Approve a held write | `/approvals/<approvalId>` (long link: `#2.<request>` appended) |
 | Sign a revert | `/reverts/<revertId>` (long link: `#2.<request>` appended) |
 | Approve a plugin ([The plugin approval page](plugins-approval.md#the-plugin-approval-page)) | `/plugins/<approvalId>` (long link: `#2.<request>` appended) |
+| Approve a held write: the landing address after the sign-in ([The portal's account check](approvals.md#the-portals-account-check)) | `/approvals/`, with no id: the page takes its own path back from the tab's storage. Portal only |
+| Sign a revert: the landing address after the sign-in ([The portal's account check](approvals.md#the-portals-account-check)) | `/reverts/`, with no id: the page takes its own path back from the tab's storage. Portal only |
+| Approve a plugin: the landing address after the sign-in ([The portal's account check](approvals.md#the-portals-account-check)) | `/plugins/`, with no id: the page takes its own path back from the tab's storage. Portal only |
 | Register a passkey | `/passkeys/register#1.<request>` |
 | Run a setup code through the connect service (planned, [Connect](connect.md#the-connect-page)) | `/connect#<code>`, or `/connect` with a paste box. Portal only: the local pages have no such page |
 | A run (reserved, later) | `/runs/<runId>` |

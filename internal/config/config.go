@@ -220,7 +220,40 @@ type Agent struct {
 	// hand-off); nil when none is pending. The engine collects its REMOVED
 	// hold and removes itself from this machine.
 	Removal *Removal `json:"removal,omitempty"`
+	// Link is a setup whose database access the engine still links to the
+	// person's BasaltVault account with a signed call (CONTRACT.md, Accounts
+	// on the connect service, The engine's signed link); nil when none.
+	Link *Link `json:"link,omitempty"`
 }
+
+// Link is an agent's setup that waits for the engine's signed link: a code
+// with a target whose SET_UP hold the engine has not collected yet when the
+// setup left engine.json (Target), or a connect-only code the person said
+// Yes to, whose LinkAccess the engine has not had accepted yet (Address).
+// Exactly one of Target and Address is set.
+type Link struct {
+	SetupID string `json:"setupId" validate:"required,uuid"`
+	// ExpiresAt is RFC 3339 UTC, whole seconds: the code's expiry.
+	ExpiresAt   string `json:"expiresAt" validate:"required"`
+	Fingerprint string `json:"fingerprint" validate:"required"`
+	// Target is the code's target, in the canonical form.
+	Target *LinkAddress `json:"target,omitempty" validate:"required_without=Address,excluded_with=Address"`
+	// Address is the address the person confirmed, as collected, in the
+	// canonical form; never one read back from the credential file.
+	Address *LinkAddress `json:"address,omitempty" validate:"required_without=Target"`
+}
+
+// LinkAddress is a database's address as a link keeps it: the host and the
+// tenant in lowercase, the tenant empty when there is none.
+type LinkAddress struct {
+	Host     string `json:"host" validate:"required"`
+	Port     int    `json:"port" validate:"gte=1,lte=65535"`
+	Database string `json:"database" validate:"required"`
+	Tenant   string `json:"tenant,omitempty"`
+}
+
+// Expires is when l's code expires.
+func (l Link) Expires() (time.Time, error) { return time.Parse(time.RFC3339, l.ExpiresAt) }
 
 // Removal is an agent's pending removal link: the setup code it carries
 // (an AGENT code with no change, a target and the engine's key), kept so a

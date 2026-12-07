@@ -15,6 +15,7 @@ import { b64urlDecode, b64urlEncode, sha256, utf8 } from "./codec.js";
 // Imported before any document exists, so the page's main() does not run.
 import { HOOK_LABELS, HOOK_SEES, PLUGIN_SESSION_TEXT, SENTENCES, describe, main, pluginLevel, pluginSentences, pluginView } from "./plugin.js";
 import { NO_CARRIER } from "./page.js";
+import { ACCOUNT_TEXT, CONSOLE_API } from "./account.js";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 const vectors = JSON.parse(read("../../api/plugin/approval/vectors.json")).vectors;
@@ -66,10 +67,24 @@ function fakeNode(id, attrs) {
   return node;
 }
 
+// fakeConsole answers the portal's calls to the console API: session for
+// GetPortalSession and check for CheckPortalAccess, each { status, body }.
+// calls lists every call, so a test can tell none was made.
+const SIGNED_IN = { status: 200, body: JSON.stringify({ email: "ana@example.com" }) };
+function fakeConsole({ session = SIGNED_IN, check = SIGNED_IN } = {}) {
+  const calls = [];
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    const answer = url.endsWith("/CheckPortalAccess") ? check : session;
+    return { ok: answer.status === 200, status: answer.status, text: async () => answer.body };
+  };
+  return { fetch, calls };
+}
+
 // fakePage builds the page's elements by id, in document order, and the
-// browser around them: the location, fetch for a short link's engine, and
-// the passkey prompt.
-function fakePage({ href, fetch = null, WebSocket = undefined }) {
+// browser around them: the location, fetch for a short link's engine and
+// for the console API (fakeConsole), and the passkey prompt.
+function fakePage({ href, fetch = null, WebSocket = undefined, console: consoleAPI = fakeConsole() }) {
   const nodes = new Map();
   for (const m of PAGE.matchAll(/<[a-z0-9]+(\s[^>]*?\bid="([^"]+)"[^>]*)>/g)) nodes.set(m[2], fakeNode(m[2], m[1]));
   globalThis.document = {
@@ -78,11 +93,28 @@ function fakePage({ href, fetch = null, WebSocket = undefined }) {
     querySelector: () => null,
   };
   const url = new URL(href);
+  const stored = new Map();
+  globalThis.sessionStorage = {
+    getItem: (k) => (stored.has(k) ? stored.get(k) : null),
+    setItem: (k, v) => stored.set(k, String(v)),
+    removeItem: (k) => stored.delete(k),
+  };
+  const left = [];
   globalThis.window = {
     location: { protocol: url.protocol, hostname: url.hostname, port: url.port, pathname: url.pathname, hash: url.hash, origin: url.origin },
-    fetch,
+    // Every network call of the page: the console API's go to consoleAPI,
+    // the rest to the engine's fetch.
+    fetch: (u, init) => (String(u).startsWith(CONSOLE_API) ? consoleAPI.fetch(u, init) : fetch(u, init)),
     WebSocket,
+    history: {
+      replaceState: (_s, _t, to) => {
+        const next = new URL(to, url);
+        Object.assign(globalThis.window.location, { pathname: next.pathname, hash: next.hash });
+      },
+    },
   };
+  globalThis.window.location.assign = (to) => left.push(to);
+  globalThis.window.location.reload = () => left.push("reload");
   const prompts = [];
   Object.defineProperty(globalThis, "navigator", {
     configurable: true,
@@ -103,7 +135,7 @@ function fakePage({ href, fetch = null, WebSocket = undefined }) {
       },
     },
   });
-  return { nodes, prompts, $: (id) => nodes.get(id) };
+  return { nodes, prompts, stored, left, consoleCalls: consoleAPI.calls, $: (id) => nodes.get(id) };
 }
 
 // shown are the page's sentences as a person reads them: every "say"
@@ -130,7 +162,7 @@ const SETTLE_MS = 5000;
 // the request box of a hash link.
 async function settle(page) {
   const start = Date.now();
-  while (["main", "error", "request-box"].every((id) => page.$(id).hidden)) {
+  while (["main", "error", "request-box", "account-gate"].every((id) => page.$(id).hidden)) {
     if (Date.now() - start > SETTLE_MS) throw new Error("the page showed nothing");
     await sleep(5);
   }
@@ -140,8 +172,8 @@ async function settle(page) {
 
 // open runs the page on a link and waits until it settled: a page that
 // shows a paste box waits for the person, so main is not awaited.
-async function open(href, { now = BEFORE, fetch = null, WebSocket = undefined } = {}) {
-  const page = fakePage({ href, fetch, WebSocket });
+async function open(href, { now = BEFORE, fetch = null, WebSocket = undefined, console: consoleAPI = fakeConsole() } = {}) {
+  const page = fakePage({ href, fetch, WebSocket, console: consoleAPI });
   main({ now });
   await settle(page);
   return page;
@@ -618,4 +650,82 @@ test("the approve button waits for the passkey and says so, a second press opens
   assert.equal(approve.textContent, "Approve");
   assert.equal(approve.disabled, true, "signed: the page says how it went and the button stays off");
   navigator.credentials.get = real;
+});
+
+// The portal's account check (CONTRACT.md, The portal's account check), on
+// this page's fake DOM: what each answer of the console shows.
+const refused = (reason) => ({ status: 401, body: JSON.stringify({ code: "unauthenticated", message: "x", details: [{ type: "basalt.console.v1.Refusal", value: b64urlEncode(new Uint8Array([8, reason])) }] }) });
+
+test("on localhost the page makes no call to BasaltVault", async () => {
+  const page = await open(goLinks.get("level-1-known-local").url);
+  assert.equal(page.$("main").hidden, false);
+  assert.deepEqual(page.consoleCalls, []);
+  assert.equal(page.stored.size, 0, "no storage either");
+  assert.equal(page.$("account-bar").hidden, true);
+});
+
+test("on the portal a long link with no session shows the sign-in and nothing of the request", async () => {
+  const url = goLinks.get("level-1-known-local").url.replace(ORIGIN, PORTAL_ORIGIN);
+  const page = await open(url, { console: fakeConsole({ session: refused(1) }) });
+  assert.equal(page.$("main").hidden, true);
+  assert.equal(page.$("account-gate").hidden, false);
+  assert.equal(page.$("account-title").textContent, ACCOUNT_TEXT.signIn.title);
+  assert.equal(page.$("account-signin").hidden, false);
+  assert.equal(page.$("paste-box").hidden, true);
+  assert.equal(page.$("request-box").hidden, true);
+  assert.equal(page.consoleCalls.length, 1);
+  assert.match(page.consoleCalls[0].url, /\/basalt\.console\.v1\.PortalService\/GetPortalSession$/);
+  assert.equal(page.consoleCalls[0].init.credentials, "include");
+  assert.equal(page.consoleCalls[0].init.body, "{}", "nothing of the link goes to the console");
+  await page.$("account-signin").listeners.click();
+  assert.deepEqual(page.left, [`${CONSOLE_API}/auth/google/start?return=PLUGIN_APPROVAL`]);
+  const kept = JSON.parse(page.stored.get("basalt.portal.signin"));
+  const u = new URL(url);
+  assert.deepEqual(kept, { path: u.pathname, fragment: u.hash });
+});
+
+test("on the portal a signed-in person sees a long link, with the email and Sign out in the bar", async () => {
+  const page = await open(goLinks.get("level-1-known-local").url.replace(ORIGIN, PORTAL_ORIGIN));
+  assert.equal(page.$("main").hidden, false);
+  assert.equal(page.$("account-gate").hidden, true);
+  assert.equal(page.$("account-bar").hidden, false);
+  assert.equal(page.$("account-who").textContent, "ana@example.com");
+  await page.$("account-signout").listeners.click();
+  assert.match(page.consoleCalls.at(-1).url, /\/SignOutPortal$/);
+  assert.deepEqual(page.left, ["reload"]);
+});
+
+test("on the portal a console that does not answer shows nothing of the request and offers Try again", async () => {
+  for (const session of [{ status: 503, body: "" }, { status: 403, body: JSON.stringify({ code: "permission_denied", details: [] }) }]) {
+    const page = await open(goLinks.get("level-1-known-local").url.replace(ORIGIN, PORTAL_ORIGIN), { console: fakeConsole({ session }) });
+    assert.equal(page.$("main").hidden, true);
+    assert.equal(page.$("account-title").textContent, ACCOUNT_TEXT.unavailable.title);
+    assert.equal(page.$("account-retry").hidden, false);
+    assert.equal(page.$("account-signin").hidden, true);
+  }
+});
+
+test("the landing address puts back the link kept across the sign-in, and deletes it first", async () => {
+  const link = new URL(goLinks.get("level-1-known-local").url);
+  const page = fakePage({ href: `${PORTAL_ORIGIN}/plugins/` });
+  page.stored.set("basalt.portal.signin", JSON.stringify({ path: link.pathname, fragment: link.hash }));
+  main({ now: BEFORE });
+  await settle(page);
+  assert.equal(page.stored.size, 0);
+  assert.equal(window.location.pathname, link.pathname);
+  assert.equal(window.location.hash, link.hash);
+  assert.equal(page.$("main").hidden, false);
+});
+
+test("the landing address with nothing it accepts says to open the link again", async () => {
+  for (const kept of [null, JSON.stringify({ path: "/approvals/0190a8c2-1111-7000-8000-000000000000", fragment: "#s=x" }), "not json"]) {
+    const page = fakePage({ href: `${PORTAL_ORIGIN}/plugins/` });
+    if (kept !== null) page.stored.set("basalt.portal.signin", kept);
+    main({ now: BEFORE });
+    await settle(page);
+    assert.equal(page.stored.size, 0);
+    assert.equal(page.$("main").hidden, true);
+    assert.equal(page.$("account-title").textContent, ACCOUNT_TEXT.linkLost.title);
+    assert.deepEqual(page.consoleCalls, [], "no call before a link is back");
+  }
 });

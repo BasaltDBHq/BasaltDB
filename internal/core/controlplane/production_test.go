@@ -21,7 +21,7 @@ func TestTheDefaultBuildIsProduction(t *testing.T) {
 		RelayHosts:      []string{"db-relay-us.basaltvault.app", "db-relay-eu.basaltvault.app", "db-relay-sea.basaltvault.app"},
 		PasskeyRPID:     "basaltvault.app",
 		CSP: map[string]string{
-			"portal":  "default-src 'self'; connect-src wss://relay.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+			"portal":  "default-src 'self'; connect-src wss://relay.basaltvault.app https://console-api.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 			"connect": "default-src 'self'; connect-src https://connect.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 		},
 		VaultURL: "wss://relay.basaltvault.app",

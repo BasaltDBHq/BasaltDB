@@ -57,6 +57,15 @@ type RelayReporter interface {
 	AddProblem(ps *guidance.Problems) bool
 }
 
+// LinkReporter is the engine's signed link of the agent's setups
+// (CONTRACT.md, Accounts on the connect service, The engine's signed
+// link): handoff.LinkReport. Optional. Nudge has it call at once, and
+// AddProblem adds CLOCK_SKEW while its calls are refused for the clock.
+type LinkReporter interface {
+	Nudge()
+	AddProblem(ps *guidance.Problems)
+}
+
 // PortalReporter gives the last daily portal check. Optional: without one,
 // or before the first check, status says nothing about the portal.
 type PortalReporter interface {

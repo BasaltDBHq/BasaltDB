@@ -12,7 +12,6 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
-	"github.com/basaltdbhq/basaltdb/internal/handoff/out/connectrpc"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handofffiles"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 	"github.com/basaltdbhq/basaltdb/internal/setup"
@@ -79,7 +78,7 @@ func newSelfRemove(env agentEnv, a config.Agent, cc *pgx.ConnConfig, readCredent
 	t := setupcode.ConnTarget(env.handoff.Prober.Providers, cc.Host, int(cc.Port), cc.Database, cc.User)
 	r := handoff.NewSelfRemove(handoff.SelfRemoveOptions{
 		Agent: a.Name, Credential: setupcode.Address(t),
-		Collector: handoff.NewClient(connectrpc.New(env.handoff.HTTP, env.handoff.serviceURL()), env.keys, env.handoff.now()),
+		Collector: env.collectClient(),
 		Login: func(ctx context.Context) error {
 			dsn, err := readCredential()
 			if err != nil {

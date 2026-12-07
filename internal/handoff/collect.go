@@ -3,6 +3,7 @@ package handoff
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
@@ -32,6 +33,9 @@ var (
 	// account service did not answer (ACCOUNT_SERVICE_UNAVAILABLE). Never a
 	// refusal: the engine keeps polling, or keeps its grant.
 	ErrUnavailable = connecthandoff.ErrUnavailable
+	// ErrUnimplemented is a connect service that does not serve the call:
+	// the engine ends that link.
+	ErrUnimplemented = connecthandoff.ErrUnimplemented
 )
 
 // RateLimitedError is RATE_LIMITED: wait After before the next call.
@@ -42,6 +46,32 @@ type Client struct {
 	rpc    SetupService
 	signer Signer
 	now    func() time.Time
+	// schedule is the engine's shared schedule its Collect and Link calls
+	// take turns on; nil makes them at once.
+	schedule *Schedule
+}
+
+// Paced is c with its Collect and Link calls on the engine's shared
+// schedule s (CONTRACT.md, Connect, Connect limits).
+func (c *Client) Paced(s *Schedule) *Client {
+	out := *c
+	out.schedule = s
+	return &out
+}
+
+// turn waits for the call's turn on the schedule, then makes it with call;
+// a RATE_LIMITED answer holds every call of the schedule back.
+func turn[T any](ctx context.Context, c *Client, call func() (T, error)) (T, error) {
+	var zero T
+	if err := c.schedule.Wait(ctx); err != nil {
+		return zero, err
+	}
+	out, err := call()
+	var rl *RateLimitedError
+	if errors.As(err, &rl) {
+		c.schedule.Limited(rl.After)
+	}
+	return out, err
 }
 
 // NewClient is a client of the connect service that rpc calls
@@ -79,16 +109,42 @@ type Collected = connecthandoff.Collected
 // ErrClockSkew, a *RateLimitedError, or another error for a service that
 // did not answer.
 func (c *Client) Collect(ctx context.Context, setupID, fingerprint string) (Collected, error) {
-	at := c.at()
-	sig, err := c.signer.Sign(channel.ContextConnectCollect, channel.ConnectCollectBody(setupID, fingerprint, at))
-	if err != nil {
-		return Collected{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, collectTimeout)
-	defer cancel()
-	return c.rpc.CollectAddress(ctx, connecthandoff.CollectRequest{
-		SetupID: setupID, EnginePublicKey: b64.EncodeToString(c.signer.PublicKeySPKI()), Time: at, Signature: b64.EncodeToString(sig),
+	return turn(ctx, c, func() (Collected, error) {
+		at := c.at()
+		sig, err := c.signer.Sign(channel.ContextConnectCollect, channel.ConnectCollectBody(setupID, fingerprint, at))
+		if err != nil {
+			return Collected{}, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, collectTimeout)
+		defer cancel()
+		return c.rpc.CollectAddress(ctx, connecthandoff.CollectRequest{
+			SetupID: setupID, EnginePublicKey: b64.EncodeToString(c.signer.PublicKeySPKI()), Time: at, Signature: b64.EncodeToString(sig),
+		})
 	})
+}
+
+// Link sends LinkAccess for setupID, whose code's fingerprint is
+// fingerprint, signed over a, the address the person confirmed, in its
+// canonical form (CONTRACT.md, Accounts on the connect service, The
+// engine's signed link). It answers nil when the service accepted it,
+// ErrNotHeld, ErrClockSkew, a *RateLimitedError, ErrUnimplemented,
+// ErrUnavailable, or another error for a service that did not answer.
+func (c *Client) Link(ctx context.Context, setupID, fingerprint string, a setupcode.Address) error {
+	_, err := turn(ctx, c, func() (struct{}, error) {
+		at, canon := c.at(), a.Canonical()
+		body := channel.ConnectLinkBody(setupID, fingerprint, at, canon.Host, canon.Port, canon.Database, canon.Tenant)
+		sig, err := c.signer.Sign(channel.ContextConnectLink, body)
+		if err != nil {
+			return struct{}{}, err
+		}
+		ctx, cancel := context.WithTimeout(ctx, collectTimeout)
+		defer cancel()
+		return struct{}{}, c.rpc.LinkAccess(ctx, connecthandoff.LinkRequest{
+			SetupID: setupID, EnginePublicKey: b64.EncodeToString(c.signer.PublicKeySPKI()), Time: at,
+			Address: canon, Signature: b64.EncodeToString(sig),
+		})
+	})
+	return err
 }
 
 func (c *Client) at() string { return c.now().UTC().Truncate(time.Second).Format(time.RFC3339) }

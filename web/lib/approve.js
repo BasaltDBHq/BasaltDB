@@ -18,6 +18,7 @@ import {
   storeText,
   visibleText,
 } from "./codec.js";
+import { accountGate, isAccountRefusal } from "./account.js";
 import { pageTransport } from "./transport.js";
 import { fetchRequest, isLongLink, linkSecret, pageId, postResponse, relayPaths } from "./local.js";
 import { $, APPROVE_REOPEN, busy, NO_CARRIER, el, fail, linkFailure, endSession, loadOrPaste, openSession, personText, relayFailure, setPill, showDone, showEngine, showReceipt, showRelayFailed, showWithdrawn, webauthnError, whenText, withdrawnText } from "./page.js";
@@ -145,8 +146,9 @@ function showCascadeConfirmation(summary) {
 // loadRequest reads the request: from the fragment of a long link, or from
 // the engine for a short link. relay holds the path to post the signature
 // to, the link's secret and the session to the engine (transport.js), null
-// for a long link.
-async function loadRequest(hash) {
+// for a long link. keep(session) is told of the session as soon as it is
+// open, so the portal's account check (account.js) can close it.
+async function loadRequest(hash, keep = (s) => s) {
   // Every link names its approval in the path; a long link's request must
   // name the same one.
   const id = pageId(window.location.pathname, "approvals");
@@ -161,7 +163,7 @@ async function loadRequest(hash) {
   const secret = linkSecret(hash);
   // Every later call for this link (Show values, the relay) uses the same
   // session.
-  const session = await openSession(pageTransport(), { page: "approvals", id, secret });
+  const session = keep(await openSession(pageTransport(), { page: "approvals", id, secret }));
   const req = await checkApprovalRequest(await fetchRequest(session, paths.request, secret));
   if (req.approvalId !== id) throw new Error(`the engine sent approval ${req.approvalId}, not ${id}`);
   return { req, relay: { path: paths.relay, secret, session } };
@@ -297,13 +299,21 @@ function wireReveal(rp, state) {
 }
 
 async function main() {
+  // On the portal, nothing of the request shows until the account check
+  // allows it (account.js); elsewhere the gate is open and makes no call.
+  const account = await accountGate("approvals");
+  if (!account.open) return;
   let rp;
   let req;
   let relay;
   try {
     rp = relyingParty(window.location);
-    ({ req, relay } = await loadOrPaste(loadRequest, describe));
+    ({ req, relay } = await loadOrPaste(account.guard(loadRequest, (r) => agentName(r.binding.agent)), describe));
   } catch (err) {
+    if (isAccountRefusal(err)) {
+      account.refuse(err);
+      return;
+    }
     if (withdrawnNow(null, err)) return;
     fail(describe(err));
     return;

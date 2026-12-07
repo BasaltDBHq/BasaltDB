@@ -41,6 +41,11 @@ const (
 	// itself from the bot's machine after a removal on the connect page
 	// (CONTRACT.md, Connect, The removal hand-off).
 	ContextConnectRemoved SigningContext = "basalt-connect-removed.1\n"
+	// ContextConnectLink signs the engine's request, after the person's Yes
+	// to a connect-only setup's database, to link that setup's database
+	// access to an account (CONTRACT.md, Accounts on the connect service,
+	// The engine's signed link).
+	ContextConnectLink SigningContext = "basalt-connect-link.1\n"
 	// ContextConnectRenew signs the engine's request to renew its database
 	// relay grant (CONTRACT.md, Accounts on the connect service, Renewing a
 	// relay grant).
@@ -51,8 +56,9 @@ const (
 )
 
 // ConnectAudience is the connect service's host, the audience every
-// basalt-connect-collect.1, basalt-connect-reach.1, basalt-connect-removed.1
-// and basalt-connect-renew.1 signature names: the control plane's.
+// basalt-connect-collect.1, basalt-connect-reach.1, basalt-connect-removed.1,
+// basalt-connect-link.1 and basalt-connect-renew.1 signature names: the
+// control plane's.
 const ConnectAudience = controlplane.ConnectAudience
 
 // ConnectCollectBody is what follows the basalt-connect-collect.1 line:
@@ -81,6 +87,16 @@ func ConnectRemovedBody(setupID, fingerprint, at, result, reason string) []byte 
 	return []byte(string(ConnectCollectBody(setupID, fingerprint, at)) + "\n" + result + "\n" + reason)
 }
 
+// ConnectLinkBody is what follows the basalt-connect-link.1 line: the
+// collect body's lines, then the address the person confirmed in its
+// canonical form (host, port, database, tenant; the caller lowercases the
+// host and the tenant), one per line, with nothing after the tenant. An
+// absent tenant is an empty last line.
+func ConnectLinkBody(setupID, fingerprint, at, host string, port int, database, tenant string) []byte {
+	return []byte(string(ConnectCollectBody(setupID, fingerprint, at)) + "\n" + host + "\n" + strconv.Itoa(port) + "\n" +
+		database + "\n" + tenant)
+}
+
 // ConnectRenewBody is what follows the basalt-connect-renew.1 line: the
 // audience, the grant's jti and the time (RFC 3339 UTC, whole seconds), one
 // per line, with nothing after the time.
@@ -98,7 +114,7 @@ func DBRelayAuthBody(challenge, jti, relayHost string) []byte {
 func (c SigningContext) valid() bool {
 	switch c {
 	case ContextVaultAuth, ContextSession, ContextReceipt, ContextBoxKey, ContextRotate, ContextConnectCollect, ContextConnectReach, ContextConnectRemoved,
-		ContextConnectRenew, ContextDBRelayAuth:
+		ContextConnectLink, ContextConnectRenew, ContextDBRelayAuth:
 		return true
 	default:
 		return false

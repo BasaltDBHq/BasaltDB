@@ -31,6 +31,10 @@ type handoffOptions struct {
 	Prober     handoff.Prober
 	// Now is the clock a waiting connect-only setup uses; nil is time.Now.
 	Now func() time.Time
+	// Schedule is the engine key's shared schedule of its collect and link
+	// calls. The caller makes one per process and keeps it across reloads,
+	// so a RATE_LIMITED wait outlives a reload; nil gives each run its own.
+	Schedule *handoff.Schedule
 }
 
 func (o handoffOptions) serviceURL() string {
@@ -72,7 +76,7 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 		collector = handoff.RootCollector{}
 		log.Warn("the agent waits for its database's address, which an engine started as root does not collect: start the engine as the agent's OS user")
 	case env.keys != nil:
-		collector = handoff.NewClient(connectrpc.New(env.handoff.HTTP, env.handoff.serviceURL()), env.keys, env.handoff.now())
+		collector = env.collectClient()
 	}
 	reload := env.reload
 	if reload == nil {
@@ -92,6 +96,7 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 		Changed: reload, Log: log.With("component", "connect"), Now: env.handoff.now(), Cache: cache,
 		Path: pathChooser(env.handoff), Grants: env.grants.Agent(a.Name),
 		Providers: env.handoff.Prober.Providers,
+		Link:      env.linker != nil,
 	})
 	if err != nil {
 		return agentRuntime{}, fmt.Errorf("agent %s: %w", a.Name, err)
@@ -109,6 +114,27 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 		run:   pending.Run,
 		close: func() {},
 	}, nil
+}
+
+// collectClient is the connect service's client of the engine's collect and
+// link calls, signed with its key, on the engine key's shared schedule.
+// env.keys is set.
+func (env agentEnv) collectClient() *handoff.Client {
+	return handoff.NewClient(connectrpc.New(env.handoff.HTTP, env.handoff.serviceURL()), env.keys, env.handoff.now()).Paced(env.handoff.Schedule)
+}
+
+// newLinker is the engine's link loop (CONTRACT.md, Accounts on the connect
+// service, The engine's signed link): only on an agent-operated engine
+// with its key, never run as root. nil otherwise: a person-operated engine
+// makes no call.
+func newLinker(env agentEnv, log *slog.Logger) *handoff.Linker {
+	if !env.cfg.AgentOperated() || env.asRoot || env.keys == nil {
+		return nil
+	}
+	return handoff.NewLinker(handoff.LinkerOptions{
+		Files: handofffiles.EngineLinks{ConfigPath: env.configPath}, Client: env.collectClient(),
+		Log: log.With("component", "connect"), Now: env.handoff.now(),
+	})
 }
 
 // grantRenewer renews the relay grants with the connect service's
@@ -131,7 +157,7 @@ func newRepin(env agentEnv, a config.Agent, cc *pgx.ConnConfig, log *slog.Logger
 	t := setupcode.ConnTarget(env.handoff.Prober.Providers, cc.Host, int(cc.Port), cc.Database, cc.User)
 	r, err := handoff.NewRepin(handoff.RepinOptions{
 		Setup: *a.Setup, Credential: setupcode.Address(t),
-		Collector: handoff.NewClient(connectrpc.New(env.handoff.HTTP, env.handoff.serviceURL()), env.keys, env.handoff.now()),
+		Collector: env.collectClient(),
 		Prober:    env.handoff.Prober,
 		Files:     handofffiles.RepinSetupFiles{SetupFiles: handofffiles.SetupFiles{ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Pins: trustPins{}}},
 		Log:       log.With("component", "connect"), Now: env.handoff.now(),

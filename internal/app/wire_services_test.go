@@ -1,13 +1,16 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/require"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/lib/sysdns"
 	"github.com/basaltdbhq/basaltdb/internal/setup"
@@ -60,5 +63,27 @@ func TestWireHandoffKeepsTheProbeGuard(t *testing.T) {
 	for range 2 { // a reload wires the same options again
 		o = wireHandoff(o)
 		require.Same(t, guard, o.Prober.Guard)
+	}
+}
+
+// The shared schedule of the collect and link calls is the caller's, kept
+// across reloads: a RATE_LIMITED wait the last run was told holds the next
+// run's calls back too.
+func TestWireHandoffKeepsTheSchedule(t *testing.T) {
+	t.Parallel()
+	require.NotNil(t, wireHandoff(handoffOptions{}).Schedule)
+	require.NotSame(t, wireHandoff(handoffOptions{}).Schedule, wireHandoff(handoffOptions{}).Schedule, "nil gives each run its own")
+	keys, err := channel.GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	schedule := handoff.NewSchedule(handoff.ScheduleGap, time.Now)
+	o := handoffOptions{Schedule: schedule, ServiceURL: "http://127.0.0.1:1"}
+	wireHandoff(o).Schedule.Limited(time.Hour) // the run before the reload
+	for range 2 {                              // a reload wires the same options again
+		o = wireHandoff(o)
+		require.Same(t, schedule, o.Schedule)
+		var rl *handoff.RateLimitedError
+		_, err := agentEnv{handoff: o, keys: keys}.collectClient().Collect(handoff.AtOnce(context.Background()), "0193a4c2-7d1e-7c3a-9f00-0000000000e8", "a1b2 c3d4 e5f6 0718 293a")
+		require.ErrorAs(t, err, &rl, "no call while the wait holds")
+		require.Greater(t, rl.After, 50*time.Minute)
 	}
 }

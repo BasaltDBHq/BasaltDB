@@ -116,9 +116,9 @@ func (r *remoteInit) runRemoval() (RemoteInitResult, error) {
 }
 
 // writeRemoval records rm as the agent's pending removal in engine.json,
-// keeping its pending setup.
+// keeping its pending setup and its link.
 func (r *remoteInit) writeRemoval(rm config.Removal) error {
-	a := config.Agent{Name: r.f.Agent, OSUser: r.osUser, Store: config.PostgresStore(r.credFile), Setup: r.entry.Setup, Removal: &rm}
+	a := config.Agent{Name: r.f.Agent, OSUser: r.osUser, Store: config.PostgresStore(r.credFile), Setup: r.entry.Setup, Removal: &rm, Link: r.entry.Link}
 	var err error
 	if r.configDir != nil {
 		_, err = r.configDir.Upsert(filepath.Base(r.f.ConfigPath), r.settings, a)

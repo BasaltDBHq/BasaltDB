@@ -16,7 +16,8 @@ import { PORTAL } from "./codec.js";
 import { RelayError, SECRET_HEADER } from "./local.js";
 
 // RELAY_ORIGIN is the Vault's address, compiled in as the portal's own
-// origin is, and the only one the portal's CSP lets a page connect to.
+// origin is: the one socket the portal's CSP lets a page open. (Its only
+// other connect-src, the console API, is account.js's.)
 export const RELAY_ORIGIN = "wss://relay.basaltvault.app";
 
 // linkSocketURL is the page's socket for a link token (base64url text).

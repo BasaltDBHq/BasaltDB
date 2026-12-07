@@ -6,6 +6,7 @@ import (
 	"net"
 	"runtime"
 	"slices"
+	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
@@ -81,9 +82,13 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 	// Likewise the probe guard: a reload must not forget the wrong password
 	// the last probe sent.
 	guard := handoff.NewProbeGuard()
+	// And the shared schedule of the collect and link calls: a reload must
+	// not forget a RATE_LIMITED wait.
+	schedule := handoff.NewSchedule(handoff.ScheduleGap, time.Now)
 	run := func(ctx context.Context, r engine.Restart) error {
 		o := restartOptions{Restart: r, Removal: &selfRemoval{}, SetupMarks: marks}
 		o.Handoff.Prober.Guard = guard
+		o.Handoff.Schedule = schedule
 		o.StartedBy = *startedBy
 		o.PagesListener, handed = handed, nil
 		o.Lock = lock

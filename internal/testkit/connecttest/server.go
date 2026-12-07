@@ -70,6 +70,11 @@ type Server struct {
 	// collectsRefused and reportsRefused count the CollectAddress and
 	// ReportReach calls answered HANDOFF_UNKNOWN.
 	collectsRefused, reportsRefused atomic.Int64
+	// linkCalls counts the LinkAccess calls; linkHow is the refusal
+	// RefuseLinks set.
+	linkCalls atomic.Int64
+	linkMu    sync.Mutex
+	linkHow   string
 }
 
 // Options change how the service reaches the pasted database (tests whose
@@ -336,6 +341,15 @@ func (s *Server) RunSetup(ctx context.Context, r *connect.Request[connectv1.RunS
 	switch {
 	case d.Target == nil:
 		if out.Ticket, err = s.holdFor(d, at, m.GetTrustRoot()); err != nil {
+			return nil, err
+		}
+	case m.GetSignIn() != "" && d.Agent != "" && d.EngineKey != "":
+		// A code with a target that makes a database access, run with a
+		// sign-in: a SET_UP hold of its target and a set-up ticket, so its
+		// engine's signed collect links the access (CONTRACT.md, The
+		// address hand-off). The stand-in has no account service: it takes
+		// any sign-in.
+		if out.Ticket, err = s.holdFor(d, *d.Target, m.GetTrustRoot()); err != nil {
 			return nil, err
 		}
 	case m.GetTrustRoot() != "":
@@ -724,7 +738,7 @@ var sha256Hex = regexp.MustCompile(`^[0-9a-f]{64}$`)
 // ExchangeSignIn is not served: the stand-in has no account service and
 // answers unimplemented. A real connect service with no account service
 // configured refuses it ACCOUNT_SERVICE_UNAVAILABLE instead (CONTRACT.md,
-// Sign-in for a web-only setup).
+// Sign-in for a setup).
 func (s *Server) ExchangeSignIn(context.Context, *connect.Request[connectv1.ExchangeSignInRequest]) (*connect.Response[connectv1.ExchangeSignInResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("the stand-in connect service has no sign-in"))
 }

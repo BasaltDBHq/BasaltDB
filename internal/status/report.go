@@ -34,6 +34,7 @@ type statusDeps struct {
 	connectBudget             int
 	vault                     VaultReporter
 	relay                     RelayReporter
+	link                      LinkReporter
 	portal                    PortalReporter
 	plugins                   PluginReporter
 	crashDirs                 []string
@@ -60,7 +61,7 @@ type statusDeps struct {
 func (sc *Service) statusDeps() statusDeps {
 	return statusDeps{
 		name: sc.core.Name, operatedBy: sc.deps.OperatedBy, build: sc.deps.Build, startedBy: sc.deps.StartedBy, pagesBase: sc.core.PagesBase, pagesOrigin: sc.core.PagesOrigin,
-		sameUser: sc.deps.SameUser, devLocalPages: sc.deps.DevLocalPages, connectBudget: sc.deps.ConnectBudget, engineReachable: true, vault: sc.deps.Vault, relay: sc.deps.Relay, portal: sc.deps.Portal, plugins: sc.deps.Plugins,
+		sameUser: sc.deps.SameUser, devLocalPages: sc.deps.DevLocalPages, connectBudget: sc.deps.ConnectBudget, engineReachable: true, vault: sc.deps.Vault, relay: sc.deps.Relay, link: sc.deps.Link, portal: sc.deps.Portal, plugins: sc.deps.Plugins,
 		crashDirs: sc.deps.CrashDirs, linkBudget: sc.core.LinkBudget, access: sc.deps.Access,
 		engineRecord: sc.deps.EngineRecord, trust: sc.deps.Trust, cmds: sc.core.Commands, probe: sc.deps.Probe, watch: sc.setupWatch(),
 		errs: sc.core.Errors, latestGuard: sc.deps.LatestGuardVersion, crashReports: sc.deps.CrashReports, crashFile: sc.deps.CrashFile,
@@ -100,6 +101,12 @@ func (s statusDeps) report(ctx context.Context) (guidance.StatusReport, error) {
 		setup.AddProblem(&ps)
 	}
 
+	if s.link != nil {
+		// The engine's signed link collects at once on status; only
+		// CLOCK_SKEW reaches it.
+		s.link.Nudge()
+		s.link.AddProblem(&ps)
+	}
 	viaRelay := false
 	if s.relay != nil {
 		r.Relay = s.relay.Status()

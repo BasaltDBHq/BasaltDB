@@ -3,7 +3,7 @@
 // and reads no host: it always copies web/ byte for byte. The staging Pages
 // build runs this script as its own second step, with the hosts as arguments:
 //
-//   node scripts/portal-hosts.mjs <distdir> [--portal HOST] [--connect HOST] [--relay HOST] [--google-client-id ID] [--edge FILE]
+//   node scripts/portal-hosts.mjs <distdir> [--portal HOST] [--connect HOST] [--relay HOST] [--console HOST] [--google-client-id ID] [--edge FILE]
 //
 // Each host replaces one production host in the files that name it, by exact
 // string, and the run fails unless every file names it exactly as often as
@@ -12,8 +12,8 @@
 // served files of web/, which the engine embeds and checks the production
 // portal against, are never written. --edge rewrites the edge function's
 // module (web/edge/portal.js), which Cloudflare builds from the checkout
-// rather than from <distdir>; it is required whenever --connect or --relay
-// is given, so the edge policy never keeps production's hosts. Pass it only
+// rather than from <distdir>; it is required whenever --connect, --relay or
+// --console is given, so the edge policy never keeps production's hosts. Pass it only
 // in a throwaway checkout, such as the staging Pages build.
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, normalize, resolve } from "node:path";
@@ -25,6 +25,8 @@ export const PRODUCTION = Object.freeze({
   portal: "portal.basaltvault.app",
   connect: "connect.basaltvault.app",
   relay: "relay.basaltvault.app",
+  // The console API, which the gated pages ask who is signed in.
+  console: "console-api.basaltvault.app",
 });
 // The production Google OAuth client id the connect page ships with (not a
 // secret). --google-client-id replaces it in a staging build.
@@ -33,9 +35,10 @@ export const COUNTS = Object.freeze({
   portal: { "lib/codec.js": 1, "lib/connect.js": 1, "connect/index.html": 1, _headers: 1 },
   connect: { "lib/connect.js": 1, "connect/index.html": 1 },
   relay: { "lib/plugin.js": 1, "lib/relay.js": 3, "approve/index.html": 1, "plugin/index.html": 1, "revert/index.html": 1, _headers: 2 },
+  console: { "lib/account.js": 1, "approve/index.html": 1, "plugin/index.html": 1, "register/index.html": 1, "revert/index.html": 1, _headers: 1 },
 });
 // The edge function's module: the connect page's policy and the default one.
-export const EDGE_COUNTS = Object.freeze({ connect: 2, relay: 1 });
+export const EDGE_COUNTS = Object.freeze({ connect: 2, relay: 1, console: 1 });
 
 // The portal's passkeys belong to the relying party basaltvault.app, which a
 // page can use only from that name or below it.
@@ -105,7 +108,7 @@ export function retargetEdge(file, from, to) {
 
 export function parse(argv) {
   const [dir, ...rest] = argv;
-  if (!dir || dir.startsWith("--")) throw new Error("usage: portal-hosts.mjs <distdir> [--portal HOST] [--connect HOST] [--relay HOST] [--google-client-id ID] [--edge FILE]");
+  if (!dir || dir.startsWith("--")) throw new Error("usage: portal-hosts.mjs <distdir> [--portal HOST] [--connect HOST] [--relay HOST] [--console HOST] [--google-client-id ID] [--edge FILE]");
   const to = {};
   let edge;
   let googleClientId;
@@ -115,13 +118,13 @@ export function parse(argv) {
     if (v === undefined) throw new Error(`${flag} needs a value`);
     if (flag === "--edge") edge = v;
     else if (flag === "--google-client-id" && googleClientId === undefined) googleClientId = v;
-    else if (/^--(portal|connect|relay)$/.test(flag) && !(flag.slice(2) in to)) to[flag.slice(2)] = v;
+    else if (/^--(portal|connect|relay|console)$/.test(flag) && !(flag.slice(2) in to)) to[flag.slice(2)] = v;
     else throw new Error(`unknown or repeated flag ${flag}`);
   }
   if (Object.keys(to).length === 0 && googleClientId === undefined) throw new Error("no host or client id given: a production build does not run this script");
   if (googleClientId !== undefined) checkClientId(googleClientId);
-  if ((to.connect !== undefined || to.relay !== undefined) && edge === undefined) {
-    throw new Error("--connect and --relay need --edge: the edge function's policy names those hosts too");
+  if ((to.connect !== undefined || to.relay !== undefined || to.console !== undefined) && edge === undefined) {
+    throw new Error("--connect, --relay and --console need --edge: the edge function's policy names those hosts too");
   }
   checkHosts(to);
   return { dir: resolve(dir), to, edge, googleClientId };

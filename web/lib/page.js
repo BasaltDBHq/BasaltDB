@@ -308,8 +308,10 @@ export async function loadOrPaste(load, describe) {
 
 // pasteHelps: a pasted link can only fix a link that is wrong. An answer of
 // the engine other than NOT_FOUND (unavailable, expired, used) is not about
-// the link, so the box is not shown for it.
+// the link, so the box is not shown for it, nor for the portal's account
+// check (account.js), which shows its own screen.
 function pasteHelps(err) {
+  if (err?.name === "AccountRefusal") return false;
   return err?.name !== "RelayError" || err.code === "NOT_FOUND";
 }
 
@@ -321,7 +323,7 @@ const PASTE_TOO_LONG = "That text is too long to be one message from your agent.
 function askForPaste(err, load, describe) {
   fail(describe(err));
   $("paste-box").hidden = false;
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
     $("paste-read").addEventListener("click", async () => {
       const pasted = $("paste").value;
       if (pasted.length > MAX_PASTE_CHARS) {
@@ -340,7 +342,9 @@ function askForPaste(err, load, describe) {
         $("paste-box").hidden = true;
         $("error").hidden = true;
       } catch (e) {
-        $("paste-status").textContent = describe(e);
+        // The account check refused a pasted link: its screen, not a line.
+        if (e?.name === "AccountRefusal") reject(e);
+        else $("paste-status").textContent = describe(e);
       } finally {
         done();
       }

@@ -102,7 +102,7 @@ func TestTheProfileIsConsistent(t *testing.T) {
 			t.Errorf("relay host %q is not a bare host name", h)
 		}
 	}
-	if !strings.Contains(cp.CSP["portal"], "connect-src "+cp.VaultURL+";") {
+	if !strings.Contains(cp.CSP["portal"], "connect-src "+cp.VaultURL+" "+controlplane.ConsoleAPIURL+";") {
 		t.Errorf("portal CSP %q does not name the Vault", cp.CSP["portal"])
 	}
 	if !strings.Contains(cp.CSP["connect"], "connect-src "+cp.ConnectURL+";") {

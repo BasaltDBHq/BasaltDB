@@ -15,7 +15,7 @@ const web = join(repo, "web");
 
 // Made-up hosts: the real staging names live in the staging Pages project's
 // build command, not here.
-const STAGING = Object.freeze({ portal: "portal-x.basaltvault.app", connect: "connect-x.example.test", relay: "relay-x.example.test" });
+const STAGING = Object.freeze({ portal: "portal-x.basaltvault.app", connect: "connect-x.example.test", relay: "relay-x.example.test", console: "console-x.example.test" });
 
 function tmp(t) {
   const d = mkdtempSync(join(tmpdir(), "portal-hosts-"));
@@ -69,7 +69,8 @@ test("TestAProductionBuildIsUnchanged", (t) => {
   assert.match(text("lib/codec.js"), /export const PORTAL = "https:\/\/portal\.basaltvault\.app";/);
   assert.match(text("lib/connect.js"), /export const CONNECT_SERVICE = "https:\/\/connect\.basaltvault\.app";/);
   assert.match(text("lib/relay.js"), /export const RELAY_ORIGIN = "wss:\/\/relay\.basaltvault\.app";/);
-  assert.match(text("_headers"), /connect-src wss:\/\/relay\.basaltvault\.app;/);
+  assert.match(text("lib/account.js"), /export const CONSOLE_API = "https:\/\/console-api\.basaltvault\.app";/);
+  assert.match(text("_headers"), /connect-src wss:\/\/relay\.basaltvault\.app https:\/\/console-api\.basaltvault\.app;/);
   assert.match(text("connect/index.html"), /connect-src https:\/\/connect\.basaltvault\.app;/);
 });
 
@@ -89,6 +90,8 @@ test("TestStagingConfigurationChangesOnlyTheListedValues", (t) => {
   assert.match(codec, /export const PORTAL = "https:\/\/portal-x\.basaltvault\.app";/);
   assert.match(codec, /export const PROD_RP_ID = "basaltvault\.app";/);
   assert.match(stg.get("connect/index.html").toString("utf8"), /connect-src https:\/\/connect-x\.example\.test;/);
+  assert.match(stg.get("lib/account.js").toString("utf8"), /export const CONSOLE_API = "https:\/\/console-x\.example\.test";/);
+  assert.match(stg.get("register/index.html").toString("utf8"), /connect-src 'self' https:\/\/console-x\.example\.test;/);
 
   retarget(stgDir, embedded(web), STAGING, PRODUCTION);
   const back = tree(stgDir);
@@ -105,14 +108,14 @@ test("one host changes only its own files", (t) => {
     [...prod.keys()].filter((f) => /^[^/]+\/index\.html$/.test(f) && f !== "connect/index.html" && prod.get(f).includes("lib/connect.js"))).sort());
 });
 
-test("the edge function's policy follows the connect and relay hosts", (t) => {
+test("the edge function's policy follows the connect, relay and console hosts", (t) => {
   const d = tmp(t);
   const file = join(d, "portal.js");
   cpSync(join(web, "edge", "portal.js"), file);
   retargetEdge(file, PRODUCTION, STAGING);
   const text = readFileSync(file, "utf8");
   assert.match(text, /export const CONNECT_CSP = "default-src 'self'; connect-src https:\/\/connect-x\.example\.test;/);
-  assert.match(text, /export const DEFAULT_CSP = "default-src 'self'; connect-src wss:\/\/relay-x\.example\.test;/);
+  assert.match(text, /export const DEFAULT_CSP = "default-src 'self'; connect-src wss:\/\/relay-x\.example\.test https:\/\/console-x\.example\.test;/);
   assert.ok(!text.includes("basaltvault.app"));
 });
 
@@ -176,8 +179,8 @@ test("staging integrity attributes match the staging files", (t) => {
   assert.ok(!files.get("connect/index.html").equals(prod.get("connect/index.html")));
 });
 
-test("--connect and --relay need --edge", () => {
-  for (const argv of [["d", "--connect", STAGING.connect], ["d", "--relay", STAGING.relay], ["d", "--portal", STAGING.portal, "--connect", STAGING.connect]]) {
+test("--connect, --relay and --console need --edge", () => {
+  for (const argv of [["d", "--connect", STAGING.connect], ["d", "--relay", STAGING.relay], ["d", "--console", STAGING.console], ["d", "--portal", STAGING.portal, "--connect", STAGING.connect]]) {
     assert.throws(() => parse(argv), /need --edge/, argv.join(" "));
   }
   parse(["d", "--portal", STAGING.portal]);

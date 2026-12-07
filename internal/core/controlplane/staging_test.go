@@ -18,7 +18,7 @@ func TestTheStagingBuildIsStaging(t *testing.T) {
 		RelayHosts:      []string{"db-relay-staging.basaltvault.app"},
 		PasskeyRPID:     "basaltvault.app",
 		CSP: map[string]string{
-			"portal":  "default-src 'self'; connect-src wss://relay-staging.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+			"portal":  "default-src 'self'; connect-src wss://relay-staging.basaltvault.app https://console-api-staging.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 			"connect": "default-src 'self'; connect-src https://connect-staging.basaltvault.app; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 		},
 		VaultURL: "wss://relay-staging.basaltvault.app",

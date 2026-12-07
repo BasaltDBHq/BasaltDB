@@ -14,6 +14,7 @@ const (
 	connectAudience = "connect-staging.basaltvault.app"
 	passkeyRPID     = "basaltvault.app" //nolint:gosec // a relying party id, not a credential
 	vaultURL        = "wss://relay-staging.basaltvault.app"
+	consoleAPIURL   = "https://console-api-staging.basaltvault.app"
 )
 
 // Staging has one relay and no regions.

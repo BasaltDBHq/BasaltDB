@@ -185,9 +185,18 @@ test("only the connect page may name the connect service, and it names nothing e
 });
 
 test("only the approval, revert and plugin approval pages may name the Vault, and nothing broader", () => {
-  const relay = "connect-src 'self' wss://relay.basaltvault.app;";
+  const relay = "connect-src 'self' wss://relay.basaltvault.app https://console-api.basaltvault.app;";
   for (const page of [join("approve", "index.html"), join("revert", "index.html"), join("plugin", "index.html")]) {
-    for (const repl of ["connect-src 'self';", "connect-src wss://relay.basaltvault.app;", "connect-src 'self' wss:;", "connect-src 'self' wss://*.basaltvault.app;", "connect-src 'self' wss://relay.basaltvault.app https:;"]) {
+    for (const repl of [
+      "connect-src 'self';",
+      "connect-src 'self' wss://relay.basaltvault.app;",
+      "connect-src wss://relay.basaltvault.app https://console-api.basaltvault.app;",
+      "connect-src 'self' wss: https://console-api.basaltvault.app;",
+      "connect-src 'self' wss://*.basaltvault.app https://console-api.basaltvault.app;",
+      "connect-src 'self' wss://relay.basaltvault.app https:;",
+      "connect-src 'self' wss://relay.basaltvault.app https://*.basaltvault.app;",
+      "connect-src 'self' wss://relay.basaltvault.app https://console-api.basaltvault.app https:;",
+    ]) {
       const r = check((h) => {
         assert.ok(h.includes(relay), page);
         return h.replace(relay, repl);
@@ -196,9 +205,24 @@ test("only the approval, revert and plugin approval pages may name the Vault, an
       assert.match(r.out, /meta CSP line/, repl);
     }
   }
-  const register = check((h) => h.replace("connect-src 'self';", "connect-src 'self' wss://relay.basaltvault.app;"), join("register", "index.html"));
-  assert.equal(register.code, 1);
-  assert.match(register.out, /meta CSP line/);
+  const own = "connect-src 'self' https://console-api.basaltvault.app;";
+  for (const repl of ["connect-src 'self' https://console-api.basaltvault.app wss://relay.basaltvault.app;", "connect-src 'self' wss://relay.basaltvault.app;", "connect-src 'self' https:;"]) {
+    const register = check((h) => {
+      assert.ok(h.includes(own));
+      return h.replace(own, repl);
+    }, join("register", "index.html"));
+    assert.equal(register.code, 1, repl);
+    assert.match(register.out, /meta CSP line/);
+  }
+});
+
+// Only the four pages of the account check may reach the console API.
+test("no other page may name the console API", () => {
+  for (const page of [join("setup", "index.html"), join("home", "index.html")]) {
+    const r = check((h) => h.replace("connect-src 'self';", "connect-src 'self' https://console-api.basaltvault.app;"), page);
+    assert.equal(r.code, 1, page);
+    assert.match(r.out, /meta CSP line/, page);
+  }
 });
 
 test("an iframe, object, embed or frame in the body fails", () => {

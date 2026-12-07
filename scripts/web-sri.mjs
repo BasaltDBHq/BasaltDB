@@ -190,17 +190,22 @@ const HEAD_LINE = new RegExp("^(?:" + [
 // 'self'). It does not block workers or script elements (script-src 'self').
 // Only connect-src may differ: 'self' or 'none', except on the connect page,
 // whose one source is the connect service (CONTRACT.md, The connect page),
-// and on the approval and revert pages, which add the Vault to 'self' for
-// a short link's session on the portal (CONTRACT.md, The page's socket).
-// No other page may name either.
+// on the approval, revert and plugin approval pages, which add the Vault to
+// 'self' for a short link's session on the portal (CONTRACT.md, The page's
+// socket) and the console API for the portal's account check (CONTRACT.md,
+// The portal's account check), and on the passkey registration page, which
+// adds the console API alone. No other page may name any of them.
 export const CONNECT_PAGE = "connect/index.html";
 export const CONNECT_SERVICE = "https://connect.basaltvault.app";
 export const RELAY_PAGES = Object.freeze(["approve/index.html", "revert/index.html", "plugin/index.html"]);
 export const RELAY_ORIGIN = "wss://relay.basaltvault.app";
+export const ACCOUNT_PAGES = Object.freeze(["register/index.html"]);
+export const CONSOLE_API = "https://console-api.basaltvault.app";
 const cspLine = (connectSrc) => new RegExp(`^<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src ${connectSrc}; base-uri 'none'; form-action 'none'">$`);
 const CSP_LINE = cspLine("'(?:self|none)'");
 const CONNECT_CSP_LINE = cspLine(CONNECT_SERVICE.replace(/[.]/g, "\\."));
-const RELAY_CSP_LINE = cspLine(`'self' ${RELAY_ORIGIN.replace(/[.]/g, "\\.")}`);
+const RELAY_CSP_LINE = cspLine(`'self' ${RELAY_ORIGIN.replace(/[.]/g, "\\.")} ${CONSOLE_API.replace(/[.]/g, "\\.")}`);
+const ACCOUNT_CSP_LINE = cspLine(`'self' ${CONSOLE_API.replace(/[.]/g, "\\.")}`);
 const CSP_PREFIX = '<meta http-equiv="Content-Security-Policy"';
 // A tag the body may not hold: one that loads a script, sets page metadata,
 // or frames or embeds another document (an <iframe srcdoc> would run markup
@@ -226,7 +231,10 @@ function pageHead(page, html) {
 // one sri block (the preloads, then one module script), and no BODY_TAG
 // after </head>.
 function pageShape(page, html, rel) {
-  const want = rel === CONNECT_PAGE ? CONNECT_CSP_LINE : RELAY_PAGES.includes(rel) ? RELAY_CSP_LINE : CSP_LINE;
+  let want = CSP_LINE;
+  if (rel === CONNECT_PAGE) want = CONNECT_CSP_LINE;
+  if (RELAY_PAGES.includes(rel)) want = RELAY_CSP_LINE;
+  if (ACCOUNT_PAGES.includes(rel)) want = ACCOUNT_CSP_LINE;
   let state = "before";
   let csp = 0;
   for (let line of pageHead(page, html).split("\n")) {

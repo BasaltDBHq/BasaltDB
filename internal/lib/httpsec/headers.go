@@ -29,8 +29,8 @@ func Headers() func(http.Handler) http.Handler {
 // ExpectedPortal is the header set the portal must serve its pages with:
 // Expected's, with the portal's policy csp (web/_headers; a test fails on
 // drift). That policy is the engine's own plus connect-src naming the Vault
-// (CONTRACT.md, Page relay channel, The page's socket) and, planned, the
-// console API, which the approval, revert, plugin approval and passkey
+// (CONTRACT.md, Page relay channel, The page's socket) and the console
+// API, which the approval, revert, plugin approval and passkey
 // registration pages ask whether the signed-in account owns the request's
 // access (CONTRACT.md, Approvals, The portal's account check); each page's
 // <meta> policy decides which page may. The portal pages never fetch their

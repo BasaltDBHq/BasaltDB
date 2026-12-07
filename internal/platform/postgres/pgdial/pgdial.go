@@ -192,7 +192,16 @@ func route(ctx context.Context, cfg *pgconn.Config, set *trustprofile.Set, relay
 		if err != nil {
 			return nil, err
 		}
-		if p.grant.Matches(cfg.Host, int(cfg.Port)) {
+		switch {
+		case p.grant.Direct && p.Refused != nil && p.grant.Matches(cfg.Host, int(cfg.Port)):
+			// A direct access's grant was refused because the access
+			// ended: the agent's connection fails here, before any login
+			// reaches the database (CONTRACT.md, Accounts on the connect
+			// service, A grant for a direct access).
+			return nil, p.Refused
+		case p.grant.Direct:
+			// No relay accepts a direct grant: the connection is direct.
+		case p.grant.Matches(cfg.Host, int(cfg.Port)):
 			err = p.relayConfig(cfg, set)
 			return p, err
 		}

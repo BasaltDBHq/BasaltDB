@@ -20,11 +20,15 @@ import (
 // GrantFile keeps one agent's database relay grant, as the connect
 // service issued it (CONTRACT.md, Database relay, The grant):
 // <stateDir>/<agent>.relay-grant.json, 0600 and written atomically
-// (handofffiles.GrantFile).
+// (handofffiles.GrantFile). Beside the grant it keeps refused, the renewal
+// refusal that ended the access (RefusedRevoked or RefusedAccountDeleted),
+// so a restart keeps the agent stopped without asking again (CONTRACT.md,
+// Accounts on the connect service, A grant for a direct access).
 type GrantFile interface {
-	// Load is the stored token, "" when there is none.
-	Load() (string, error)
-	Save(token string) error
+	// Load is the stored token and its refusal, "" when there is none.
+	Load() (token, refused string, err error)
+	// Save replaces the file with token and refused ("" for none).
+	Save(token, refused string) error
 	// Remove deletes the file; a missing one is not an error.
 	Remove() error
 }
@@ -174,11 +178,22 @@ type RelayGrants struct {
 	stepTurn chan struct{}
 
 	mu sync.Mutex
-	// limitChanged is told, on its own goroutine, when a renewal changes
-	// the open-connection limit the agent's pool was sized for.
-	limitChanged func()
-	token        string
-	grant        relaygrant.Grant
+	// rebuild is told, on its own goroutine, when the agent's pool must
+	// be built anew: a renewal changed the open-connection limit the pool
+	// was sized for, or a refusal stopped the agent, whose open
+	// connections then close.
+	rebuild func()
+	// databases are the databases the agent's credential names now (and
+	// its .pending credential while one waits); nil while the agent has no
+	// credential (a connect-only setup that waits for its address), when
+	// the grant is not checked against them (Follow).
+	databases func() []setupcode.Address
+	// unlinked is set when the connect service stopped accepting a direct
+	// grant (GRANT_INVALID, GRANT_TOO_OLD), which the engine deleted: the
+	// agent is served unlinked (ACCESS_UNLINKED) until a new grant comes.
+	unlinked bool
+	token    string
+	grant    relaygrant.Grant
 	// received is when this machine got the grant, by its own clock, and
 	// renewFrac where in the grant's life it renews. The engine never
 	// compares the connect service's iat or exp with its own clock: its
@@ -239,7 +254,7 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 		g.jitter = rand.Float64
 	}
 	g.stepTurn = make(chan struct{}, 1)
-	token, err := o.File.Load()
+	token, refused, err := o.File.Load()
 	switch {
 	case err != nil:
 		g.log.Warn("read the stored database relay grant; the relay is not used", "err", err)
@@ -250,7 +265,7 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 			g.log.Warn("the stored database relay grant is not one for this engine and agent; the relay is not used")
 			break
 		}
-		g.token, g.grant = token, gr
+		g.token, g.grant, g.refused = token, gr, refusalOf(refused)
 		g.stamp(loadedAt(gr, g.now()))
 	}
 	return g
@@ -299,22 +314,40 @@ func (g *RelayGrants) Expires() time.Time {
 	return g.localExpiry()
 }
 
-// Adopt stores token, the grant that came with the collected address a,
-// once it passes the engine's own checks (ErrGrantNotOurs otherwise, and
-// nothing is stored). It replaces any grant stored before.
+// Adopt stores token, the relay grant that came with the collected address
+// a, once it passes the engine's own checks (ErrGrantNotOurs otherwise, and
+// nothing is stored; a direct access's grant is AdoptDirect's). It replaces
+// any grant stored before.
 func (g *RelayGrants) Adopt(token string, a setupcode.Address) error {
-	gr, err := relaygrant.Parse(token)
-	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Matches(a.Host, a.Port) {
+	gr, err := g.ours(token, a)
+	if err != nil || gr.Direct {
 		return ErrGrantNotOurs
 	}
 	g.stepTurn <- struct{}{}
 	defer func() { <-g.stepTurn }()
-	if err := g.file.Save(token); err != nil {
+	return g.store(token, gr)
+}
+
+// ours is token parsed, once it is a grant for this engine and agent and
+// for a's host and port; ErrGrantNotOurs otherwise.
+func (g *RelayGrants) ours(token string, a setupcode.Address) (relaygrant.Grant, error) {
+	gr, err := relaygrant.Parse(token)
+	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Matches(a.Host, a.Port) {
+		return relaygrant.Grant{}, ErrGrantNotOurs
+	}
+	return gr, nil
+}
+
+// store saves token, a new grant, in place of the agent's grant, with no
+// refusal: a new grant lifts the stop of the one it replaces. stepTurn is
+// held.
+func (g *RelayGrants) store(token string, gr relaygrant.Grant) error {
+	if err := g.file.Save(token, ""); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.token, g.grant, g.refused, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, 0, time.Time{}, RelayOutcome{}, time.Time{}
+	g.token, g.grant, g.refused, g.unlinked, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, false, 0, time.Time{}, RelayOutcome{}, time.Time{}
 	g.stamp(g.now())
 	return nil
 }
@@ -329,18 +362,25 @@ func (g *RelayGrants) DropFor(a setupcode.Address) error {
 	if g.token == "" || !g.grant.Matches(a.Host, a.Port) {
 		return nil
 	}
+	return g.forget()
+}
+
+// forget deletes the stored grant, with any refusal kept with it. mu is
+// held.
+func (g *RelayGrants) forget() error {
 	if err := g.file.Remove(); err != nil {
 		return fmt.Errorf("remove the database relay grant: %w", err)
 	}
-	g.token, g.grant = "", relaygrant.Grant{}
+	g.token, g.grant, g.refused, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, 0, time.Time{}
 	return nil
 }
 
-// Matches reports whether the stored grant names host and port.
+// Matches reports whether the stored grant is a relay grant that names host
+// and port: a direct access's grant never carries a connection.
 func (g *RelayGrants) Matches(host string, port int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.token != "" && g.grant.Matches(host, port)
+	return g.token != "" && !g.grant.Direct && g.grant.Matches(host, port)
 }
 
 // Token is the grant a new connection presents, "" when there is none.
@@ -396,16 +436,19 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 		return g.wait(g.now())
 	}
 	defer func() { <-g.stepTurn }()
+	g.follow()
 	now := g.now()
 	if !g.due(now) {
 		return g.wait(now)
 	}
 	g.mu.Lock()
 	// The 7 days run from the grant's expiry by this machine's clock
-	// (received plus its life), never from its signed exp.
+	// (received plus its life), never from its signed exp. A direct
+	// access's grant renews at any age: the connect service skips the
+	// check for it.
 	token, old, expired := g.token, g.grant, g.localExpiry()
 	g.mu.Unlock()
-	if now.After(expired.Add(grantRenewWindow)) {
+	if !old.Direct && now.After(expired.Add(grantRenewWindow)) {
 		g.refuse(ErrGrantTooOld)
 		return grantRecheck
 	}
@@ -420,7 +463,11 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	switch {
 	case err == nil:
 		g.log.Info("renewed the database relay grant")
-	case renewalRefused(err):
+	case endsAccess(err):
+		g.stop(token, err)
+	case old.Direct && (errors.Is(err, ErrGrantTooOld) || errors.Is(err, ErrGrantInvalid)):
+		g.unlink(err)
+	case !old.Direct && renewalRefused(err):
 		g.refuse(err)
 	case errors.As(err, &rl):
 		// The engine's agents share one renewal rate at the connect
@@ -455,12 +502,12 @@ func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 	if err != nil || gr.EngineID != g.engineID || gr.Agent != g.agent || !gr.Renews(old) {
 		return ErrGrantNotOurs
 	}
-	if err := g.file.Save(next); err != nil {
+	if err := g.file.Save(next, ""); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
 	g.mu.Lock()
-	changed := g.limitChanged
-	if gr.Limits.OpenConnections == old.Limits.OpenConnections {
+	changed := g.rebuild
+	if gr.Direct || gr.Limits.OpenConnections == old.Limits.OpenConnections {
 		changed = nil
 	}
 	g.token, g.grant, g.failures, g.retryAt = next, gr, 0, time.Time{}
@@ -472,14 +519,15 @@ func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 	return nil
 }
 
-// OnLimitChange has f called when a renewal changes the grant's
-// open-connection limit: the agent's pool is sized once, so the engine
-// builds the agent anew. A grant adopted with a collected address needs no
-// such call: that happens only while the agent is connect-only, which has
-// no pool, and its setup then ends in a rebuild (Pending's Changed).
-func (g *RelayGrants) OnLimitChange(f func()) {
+// OnRebuild has f called when the agent's pool must be built anew: a
+// renewal changed the grant's open-connection limit (the pool is sized
+// once), or a refusal stopped the agent, whose open connections then close
+// and whose new ones fail. A grant adopted with a collected address needs
+// no such call: that happens only while the agent is connect-only, which
+// has no pool, and its setup then ends in a rebuild (Pending's Changed).
+func (g *RelayGrants) OnRebuild(f func()) {
 	g.mu.Lock()
-	g.limitChanged = f
+	g.rebuild = f
 	g.mu.Unlock()
 }
 
@@ -528,6 +576,8 @@ func (g *RelayGrants) Refusal() (problem string, err error) {
 	switch {
 	case g.refused == nil:
 		return "", nil
+	case g.grant.Direct:
+		return ProblemAccessRevoked, g.refused
 	case errors.Is(g.refused, ErrGrantPlan):
 		return ProblemRelayPlanLimit, g.refused
 	}
@@ -578,7 +628,7 @@ func (r *RelayReport) view() (relayView, bool) {
 	g := r.g
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.token == "" || !g.grant.Matches(r.host, r.port) {
+	if g.token == "" || g.grant.Direct || !g.grant.Matches(r.host, r.port) {
 		return relayView{}, false
 	}
 	return relayView{grant: g.grant, expires: g.localExpiry(), refused: g.refused, last: g.last, lastAt: g.lastAt, now: g.now()}, true
@@ -620,6 +670,9 @@ func (v relayView) problem() string {
 // AddProblem adds the relay's problem to ps and reports whether it added
 // one: the caller then adds no DATABASE_UNREACHABLE of its own.
 func (r *RelayReport) AddProblem(ps *guidance.Problems) bool {
+	if added, decided := r.addAccessProblem(ps); decided {
+		return added
+	}
 	v, ok := r.view()
 	if !ok {
 		return false

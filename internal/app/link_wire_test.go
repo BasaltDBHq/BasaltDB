@@ -14,6 +14,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
+	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/connectrpc"
@@ -46,14 +47,27 @@ func linkCode(t *testing.T, keys *channel.EngineKeys, target *setupcode.Target) 
 
 // linkEngine is an agent-operated engine's link loop over the stand-in
 // connect service, on engine.json at path with agent a.
-func linkEngine(t *testing.T, keys *channel.EngineKeys, base string, a config.Agent) (*handoff.Linker, handofffiles.EngineLinks) {
+func linkEngine(t *testing.T, keys *channel.EngineKeys, base string, a config.Agent) (*handoff.Linker, handofffiles.EngineLinks, handofffiles.GrantFile) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "engine.json")
 	_, err := config.UpsertAgentVault(path, config.Settings{SocketDir: "/run/basalt", OperatedBy: "AGENT", PagesURL: links.Portal}, a)
 	require.NoError(t, err)
 	files := handofffiles.EngineLinks{ConfigPath: path}
+	grantFile := handofffiles.GrantFile{Dir: t.TempDir(), Agent: a.Name}
+	grants := handoff.NewRelayGrantSet([]string{a.Name}, func(agent string) *handoff.RelayGrants {
+		return handoff.NewRelayGrants(handoff.RelayGrantOptions{File: grantFile, EngineID: keys.EngineID(), Agent: agent, Now: time.Now, Log: slog.New(slog.DiscardHandler)})
+	})
 	client := handoff.NewClient(connectrpc.New(nil, base), keys, time.Now).Paced(handoff.NewSchedule(time.Millisecond, time.Now))
-	return handoff.NewLinker(handoff.LinkerOptions{Files: files, Client: client, Log: slog.New(slog.DiscardHandler), Now: time.Now}), files
+	return handoff.NewLinker(handoff.LinkerOptions{Files: files, Client: client, Grants: grants, Log: slog.New(slog.DiscardHandler), Now: time.Now}), files, grantFile
+}
+
+// storedGrant is the agent's stored grant.
+func storedGrant(t *testing.T, f handofffiles.GrantFile) string {
+	t.Helper()
+	token, refused, err := f.Load()
+	require.NoError(t, err)
+	require.Empty(t, refused)
+	return token
 }
 
 func agentLink(t *testing.T, files handofffiles.EngineLinks) *config.Link {
@@ -76,34 +90,48 @@ func TestLinkAccessOverTheConnectProtocol(t *testing.T) {
 	srv, base := connecttest.Start(t)
 	c := handoff.NewClient(connectrpc.New(nil, base), keys, time.Now)
 	ctx := context.Background()
+	link := func(a setupcode.Address) error {
+		_, err := c.Link(ctx, p.SetupID, p.Fingerprint(), a)
+		return err
+	}
 
-	require.ErrorIs(t, c.Link(ctx, p.SetupID, p.Fingerprint(), setupcode.Address(confirmed)), handoff.ErrNotHeld, "no hold")
+	require.ErrorIs(t, link(setupcode.Address(confirmed)), handoff.ErrNotHeld, "no hold")
 	srv.ForgeSetUp(p.SetupID, p.Engine.PublicKey, p.Fingerprint(), confirmed, true)
 	other := setupcode.Address(confirmed)
 	other.Database = "other"
-	require.ErrorIs(t, c.Link(ctx, p.SetupID, p.Fingerprint(), other), handoff.ErrNotHeld, "another database than the hold's")
+	require.ErrorIs(t, link(other), handoff.ErrNotHeld, "another database than the hold's")
 	require.False(t, srv.Linked(p.SetupID))
 
 	var rl *handoff.RateLimitedError
 	srv.RefuseLinks(connecttest.LinkRateLimited)
-	require.ErrorAs(t, c.Link(ctx, p.SetupID, p.Fingerprint(), setupcode.Address(confirmed)), &rl)
+	require.ErrorAs(t, link(setupcode.Address(confirmed)), &rl)
 	srv.RefuseLinks(connecttest.LinkUnavailable)
-	require.ErrorIs(t, c.Link(ctx, p.SetupID, p.Fingerprint(), setupcode.Address(confirmed)), handoff.ErrUnavailable)
+	require.ErrorIs(t, link(setupcode.Address(confirmed)), handoff.ErrUnavailable)
 	srv.RefuseLinks(connecttest.LinkUnimplemented)
-	require.ErrorIs(t, c.Link(ctx, p.SetupID, p.Fingerprint(), setupcode.Address(confirmed)), handoff.ErrUnimplemented)
+	require.ErrorIs(t, link(setupcode.Address(confirmed)), handoff.ErrUnimplemented)
 	srv.RefuseLinks("")
 	require.False(t, srv.Linked(p.SetupID))
 
 	upper := setupcode.Address(confirmed)
 	upper.Host = "DB.Example.COM"
-	require.NoError(t, c.Link(ctx, p.SetupID, p.Fingerprint(), upper), "the address is compared and signed in its canonical form")
+	grant, err := c.Link(ctx, p.SetupID, p.Fingerprint(), upper)
+	require.NoError(t, err, "the address is compared and signed in its canonical form")
+	require.Empty(t, grant, "no grant while the access is not active")
 	require.True(t, srv.Linked(p.SetupID))
+
+	// Once the account service made the access active, the answer carries
+	// its grant.
+	direct := relaygranttest.Token(t, relaygranttest.Direct(keys.EngineID(), "db.example.com", 5432))
+	srv.GrantLinks(direct)
+	grant, err = c.Link(ctx, p.SetupID, p.Fingerprint(), setupcode.Address(confirmed))
+	require.NoError(t, err)
+	require.Equal(t, direct, grant)
 }
 
 // A restart between the Yes and the call: the link in engine.json keeps
 // the address the person confirmed, and the loop sends that one, never the
-// credential file's (which names another database here). Once accepted,
-// the link is deleted.
+// credential file's (which names another database here). Once an answer
+// carries the access's grant, the engine keeps it and deletes the link.
 func TestLinkAfterARestartSendsTheConfirmedAddress(t *testing.T) {
 	t.Parallel()
 	keys, err := channel.GenerateEngineKeys(time.Now)
@@ -120,17 +148,23 @@ func TestLinkAfterARestartSendsTheConfirmedAddress(t *testing.T) {
 		},
 	}
 	require.NoError(t, config.WriteFile(a.Store.CredentialFile, []byte("postgres://basalt_agent_bot@elsewhere.example.com:5432/other?sslmode=verify-full\n")))
-	l, files := linkEngine(t, keys, base, a)
+	l, files, grantFile := linkEngine(t, keys, base, a)
 	l.Step(context.Background())
 	require.True(t, srv.Linked(p.SetupID))
+	require.NotNil(t, agentLink(t, files), "accepted without a grant yet: the engine asks again")
+	direct := relaygranttest.Token(t, relaygranttest.Direct(keys.EngineID(), confirmed.Host, confirmed.Port))
+	srv.GrantLinks(direct)
+	l.Step(context.Background())
 	require.Nil(t, agentLink(t, files))
+	require.Equal(t, direct, storedGrant(t, grantFile))
 	calls := srv.LinkCalls()
 	l.Step(context.Background())
 	require.Equal(t, calls, srv.LinkCalls(), "no call once the link is gone")
 }
 
 // A setup with a target: the loop collects its SET_UP hold, which the
-// stand-in records as the call that links. A collect does not link a
+// stand-in records as the call that links, until a collect carries the
+// access's grant, which the engine keeps. A collect does not link a
 // connect-only direct access: only its LinkAccess does.
 func TestLinkCollectsATargetSetupOverTheConnectProtocol(t *testing.T) {
 	t.Parallel()
@@ -143,12 +177,18 @@ func TestLinkCollectsATargetSetupOverTheConnectProtocol(t *testing.T) {
 		Name: "bot", OSUser: "bot", Store: config.PostgresStore(filepath.Join(t.TempDir(), "bot.url")),
 		Setup: &config.Setup{SetupID: p.SetupID, Kind: guardmodel.SetupAgent, GuardVersion: 1, ExpiresAt: p.ExpiresAt, Code: code, Fingerprint: p.Fingerprint()},
 	}
-	l, _ := linkEngine(t, keys, base, a)
+	l, _, grantFile := linkEngine(t, keys, base, a)
 	l.Step(context.Background())
 	require.False(t, srv.Linked(p.SetupID), "no hold yet")
 	srv.ForgeSetUp(p.SetupID, p.Engine.PublicKey, p.Fingerprint(), setup.Target(target), false)
 	l.Step(context.Background())
 	require.True(t, srv.Linked(p.SetupID))
+	require.Empty(t, storedGrant(t, grantFile))
+	direct := relaygranttest.Token(t, relaygranttest.Direct(keys.EngineID(), target.Host, target.Port))
+	srv.GrantLinks(direct)
+	l.Step(context.Background())
+	require.Equal(t, direct, storedGrant(t, grantFile), "the collect after the link carries the grant")
+	srv.GrantLinks("")
 
 	q, _ := linkCode(t, keys, nil)
 	srv.ForgeSetUp(q.SetupID, q.Engine.PublicKey, q.Fingerprint(), setup.Target(target), true)

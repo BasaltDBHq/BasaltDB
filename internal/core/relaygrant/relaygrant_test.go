@@ -133,6 +133,22 @@ func shortSig(t *testing.T) string {
 	return strings.Join(parts, ".")
 }
 
+// A grant whose aud is the connect service's own audience is a direct
+// access's grant: it names no relay, so the engine dials nothing with it.
+func TestParseReadsADirectGrant(t *testing.T) {
+	t.Parallel()
+	g, err := relaygrant.Parse(relaygranttest.Token(t, relaygranttest.Direct(engineID, host, 5432)))
+	require.NoError(t, err)
+	require.True(t, g.Direct)
+	require.Empty(t, g.RelayHost)
+	require.True(t, g.Matches(host, 5432))
+
+	relay, err := relaygrant.Parse(relaygranttest.Token(t, relaygranttest.For(engineID, host, 5432)))
+	require.NoError(t, err)
+	require.False(t, relay.Direct)
+	require.Equal(t, controlplane.RelayHosts()[0], relay.RelayHost)
+}
+
 func TestMatchesComparesTheCanonicalHostAndThePort(t *testing.T) {
 	t.Parallel()
 	g := relaygranttest.Grant(t, relaygranttest.For(engineID, host, 5432))
@@ -158,9 +174,13 @@ func TestRenewsKeepsTheAccess(t *testing.T) {
 		"another agent":     func(c *relaygranttest.Claims) { c.Agent = "other_bot" },
 		"another host":      func(c *relaygranttest.Claims) { c.Host = "db.zzzzzzzzzzzzzzzzzzzz.supabase.co" },
 		"another port":      func(c *relaygranttest.Claims) { c.Port = 6543 },
+		"a direct grant":    func(c *relaygranttest.Claims) { c.Aud = controlplane.ConnectAudience },
 	} {
 		c := relaygranttest.For(engineID, host, 5432)
 		f(&c)
 		require.False(t, relaygranttest.Grant(t, c).Renews(old), name)
 	}
+	direct := relaygranttest.Grant(t, relaygranttest.Direct(engineID, host, 5432))
+	require.False(t, old.Renews(direct), "a relay grant never renews a direct one")
+	require.True(t, relaygranttest.Grant(t, relaygranttest.Direct(engineID, host, 5432)).Renews(direct))
 }

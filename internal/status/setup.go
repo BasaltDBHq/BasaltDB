@@ -22,6 +22,10 @@ func (s statusDeps) addUnreachable(ctx context.Context, ps *guidance.Problems, e
 	}
 	te := s.errs.ToolError(err)
 	switch te.Reason {
+	case guidance.ReasonAccessRevoked:
+		// The relay's report already says the access ended
+		// (ACCESS_REVOKED, or RELAY_GRANT_REVOKED on the relay path).
+		return
 	case guidance.ReasonCredentialRejected:
 		ps.Add(problemCredentialRejected, "the database refuses the access's credential",
 			func(b *guidance.Steps) string { return guidance.FixSteps(b, s.cmds, guidance.ReasonCredentialRejected) })
@@ -80,11 +84,17 @@ func versions(vs []int) string {
 // --- admission ---
 
 // Admit refuses a tool call the agent cannot be served yet (CONTRACT.md,
-// Next steps, Startup failures): its INSTALL setup code has not run, or
-// the guard is not installed or misses a breaking migration. It reads the
+// Next steps, Startup failures): its remote access ended (CONTRACT.md, A
+// grant for a direct access), its INSTALL setup code has not run, or the
+// guard is not installed or misses a breaking migration. It reads the
 // guard on every call, so a guard update needs no engine restart. status is
 // never refused.
 func (sc *Service) Admit(ctx context.Context) error {
+	if sc.deps.Relay != nil {
+		if err := sc.deps.Relay.Stopped(); err != nil {
+			return err
+		}
+	}
 	if v, known := sc.setupWatch().Gate(ctx); known && v.Blocks() {
 		return &guidance.SetupError{Code: v.Code, Fingerprint: v.Fingerprint, Expired: v.Status.State == handoff.SetupExpired, ConnectOnly: v.Status.ConnectOnly}
 	}

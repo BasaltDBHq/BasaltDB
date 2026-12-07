@@ -46,6 +46,13 @@ func (sc *Service) UnavailableSteps(b *guidance.Steps, te *toolresult.ToolError,
 			return ""
 		}
 		return handoff.ConfirmDatabaseSteps(b, dn.SetupID, dn.Database, dn.Name)
+	case guidance.ReasonAccessRevoked:
+		var ar *handoff.AccessRevokedError
+		if !errors.As(f.Err, &ar) {
+			b.Fail(errors.New("an ended access needs why it ended"))
+			return ""
+		}
+		return handoff.AccessRevokedSteps(b, sc.core.Commands, ar.Why)
 	case guidance.ReasonPagesOff:
 		b.CallTool(guidance.ToolListPending, map[string]any{}, "Read the held writes: each has the link the person opens, since this engine serves no pages.")
 		return ""

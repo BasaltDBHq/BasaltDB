@@ -143,18 +143,19 @@ func (c *Client) ReportRemoved(ctx context.Context, req connecthandoff.RemovedRe
 }
 
 // LinkAccess sends the engine's signed link for req's setup. The service
-// answers nothing but its refusals.
-func (c *Client) LinkAccess(ctx context.Context, req connecthandoff.LinkRequest) error {
+// answers the direct access's grant once the account service made the
+// access active ("" until then), or its refusals.
+func (c *Client) LinkAccess(ctx context.Context, req connecthandoff.LinkRequest) (string, error) {
 	a := req.Address
-	_, err := c.rpc.LinkAccess(ctx, connect.NewRequest(&connectv1.LinkAccessRequest{
+	resp, err := c.rpc.LinkAccess(ctx, connect.NewRequest(&connectv1.LinkAccessRequest{
 		SetupId: req.SetupID, EnginePublicKey: req.EnginePublicKey, Time: req.Time,
 		Address:   &connectv1.Target{Host: a.Host, Port: int32(a.Port), Database: a.Database, Tenant: a.Tenant},
 		Signature: req.Signature,
 	}))
 	if err != nil {
-		return refusal(err)
+		return "", refusal(err)
 	}
-	return nil
+	return resp.Msg.GetRelayGrant(), nil
 }
 
 // RenewRelayGrant asks for a new relay grant for req.RelayGrant. No grant

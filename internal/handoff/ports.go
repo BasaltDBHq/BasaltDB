@@ -104,9 +104,10 @@ type SetupService interface {
 	CollectAddress(ctx context.Context, req connecthandoff.CollectRequest) (connecthandoff.Collected, error)
 	ReportReach(ctx context.Context, req connecthandoff.ReachReport) error
 	ReportRemoved(ctx context.Context, req connecthandoff.RemovedReport) error
-	// LinkAccess sends the engine's signed link; it answers nothing but its
-	// refusals.
-	LinkAccess(ctx context.Context, req connecthandoff.LinkRequest) error
+	// LinkAccess sends the engine's signed link; it answers the direct
+	// access's grant once the account service made the access active, ""
+	// until then, or its refusals.
+	LinkAccess(ctx context.Context, req connecthandoff.LinkRequest) (string, error)
 	// RenewRelayGrant answers the new grant.
 	RenewRelayGrant(ctx context.Context, req connecthandoff.RenewRequest) (string, error)
 }

@@ -974,3 +974,38 @@ func TestRelayCloseReasonsMapToReachReasons(t *testing.T) {
 		require.NotContains(t, err.Error(), "1.2.3.4", name)
 	}
 }
+
+// A direct access's grant names no relay: a connection to its host and
+// port is direct, on the direct path's rules, the relay is never dialed,
+// and the pool is not fitted to it. Once the grant was refused because the
+// access ended, that connection fails before it dials the database, while
+// a connection to another database is still made.
+func TestADirectGrantNeverDialsTheRelayAndStopsItsDatabaseOnceRefused(t *testing.T) {
+	t.Parallel()
+	f := newRelayFixture(t)
+	url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(f.ca.leaf(t, relayDirect)))
+	token := relaygranttest.Token(t, relaygranttest.Direct(f.keys.EngineID(), relayDirect, 5432))
+	r := &Relay{Token: token, Signer: f.keys, url: url}
+	source := func(context.Context) *Relay { return r }
+	dsn := relayDSN(relayDirect, 5432, "sslmode=verify-full")
+
+	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, source)
+	require.NoError(t, err)
+	cc := cfg.ConnConfig.Copy()
+	require.NoError(t, cfg.BeforeConnect(context.Background(), cc))
+	require.Equal(t, "prefer", cc.ChannelBinding, "pgx's default, not the relay's")
+	require.False(t, ApplyRelayPool(context.Background(), cfg, source), "a direct grant leaves the pool as it is")
+	require.False(t, OnRelayPath(context.Background(), cfg.ConnConfig, source))
+	_, err = relayHandshake(context.Background(), f.set, source, relayDirect, 5432)
+	require.ErrorIs(t, err, ErrRelayNotGranted, "nothing probes through the relay with a direct grant")
+
+	stopped := errors.New("the access ended")
+	r = &Relay{Token: token, Signer: f.keys, url: url, Refused: stopped}
+	cc = cfg.ConnConfig.Copy()
+	require.ErrorIs(t, cfg.BeforeConnect(context.Background(), cc), stopped, "the pool's connection fails before it dials")
+	_, err = engineConfig(context.Background(), dsn, f.set, source, true)
+	require.ErrorIs(t, err, stopped, "a single connection fails too")
+	_, err = engineConfig(context.Background(), relayDSN("db.zzzzzzzzzzzzzzzzzzzz.supabase.co", 5432, "sslmode=verify-full"), f.set, source, true)
+	require.NoError(t, err, "a connection to another database is not the grant's")
+	require.Zero(t, s.get().sockets, "the relay was never dialed")
+}

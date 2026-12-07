@@ -94,10 +94,11 @@ func TestPacedClientSharesRateLimited(t *testing.T) {
 	s := NewSchedule(time.Millisecond, time.Now)
 	c := NewClient(svc, &recordingSigner{}, time.Now).Paced(s)
 	var rl *RateLimitedError
-	require.ErrorAs(t, c.Link(context.Background(), fixtureID, fixtureFingerprint, db), &rl)
+	_, err := c.Link(context.Background(), fixtureID, fixtureFingerprint, db)
+	require.ErrorAs(t, err, &rl)
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	_, err := c.Collect(ctx, fixtureID, fixtureFingerprint)
+	_, err = c.Collect(ctx, fixtureID, fixtureFingerprint)
 	require.ErrorIs(t, err, context.DeadlineExceeded, "no collect while RATE_LIMITED holds")
 	require.Len(t, svc.got, 1)
 }

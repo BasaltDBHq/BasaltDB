@@ -37,7 +37,7 @@ func relayStatusOf(operatedBy string, renewer handoff.GrantRenewer, seen *handof
 		c := relaygranttest.For(testEngineID, relayCaseHost, relayCasePort)
 		c.Iat, c.Exp = statusNow.Add(-12*time.Hour).Unix(), statusNow.Add(12*time.Hour).Unix()
 		file := handofffiles.GrantFile{Dir: t.TempDir(), Agent: "bot"}
-		require.NoError(t, file.Save(relaygranttest.Token(t, c)))
+		require.NoError(t, file.Save(relaygranttest.Token(t, c), ""))
 		g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
 			File: file, Renewer: renewer, EngineID: testEngineID, Agent: "bot", Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
 		})
@@ -70,7 +70,71 @@ func relayStatusCases(operatedBy string) map[string]statusCase {
 			&handoff.RelayOutcome{Close: handoff.RelayCloseByteLimit})},
 		handoff.ProblemRelayDatabaseUnreachable: {state: guardmodel.GuardOK, report: relayStatusOf(operatedBy, nil,
 			&handoff.RelayOutcome{Close: handoff.RelayCloseUnreachable, Address: "203.0.113.7:5432", Reach: handoff.ReasonNoRoute})},
+		handoff.ProblemAccessRevoked:  {state: guardmodel.GuardOK, report: directStatusOf(operatedBy, renewWith{handoff.ErrGrantRevoked})},
+		handoff.ProblemAccessUnlinked: {state: guardmodel.GuardOK, report: directStatusOf(operatedBy, renewWith{handoff.ErrGrantInvalid})},
 	}
+}
+
+// directStatusOf is status for an agent whose direct access's grant,
+// issued 12 hours before statusNow, was renewed once with renewer. A
+// direct grant never gives status.relay.
+func directStatusOf(operatedBy string, renewer handoff.GrantRenewer) func(t *testing.T) guidance.StatusReport {
+	return func(t *testing.T) guidance.StatusReport {
+		t.Helper()
+		c := relaygranttest.Direct(testEngineID, relayCaseHost, relayCasePort)
+		c.Iat, c.Exp = statusNow.Add(-12*time.Hour).Unix(), statusNow.Add(12*time.Hour).Unix()
+		file := handofffiles.GrantFile{Dir: t.TempDir(), Agent: "bot"}
+		require.NoError(t, file.Save(relaygranttest.Token(t, c), ""))
+		g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
+			File: file, Renewer: renewer, EngineID: testEngineID, Agent: "bot", Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
+		})
+		g.Step(context.Background())
+		d := deps()
+		d.Status.OperatedBy = operatedBy
+		d.Status.Probe = &fakeProbe{st: guardAt(guardmodel.GuardOK, nil, nil)}
+		setApprovals(&d, keys{n: 1})
+		d.Core.Now = func() time.Time { return statusNow }
+		d.Status.Relay = g.For(relayCaseHost, relayCasePort)
+		cmds, err := newCommands("bot", "", "linux", osservice.Manager())
+		require.NoError(t, err)
+		d.Core.Commands = cmds
+		r, err := NewService(d).status.Status(context.Background())
+		require.NoError(t, err)
+		require.Nil(t, r.Relay, "a direct grant never gives status.relay")
+		return r
+	}
+}
+
+// Once a direct agent's access ended, every tool but status answers
+// UNAVAILABLE reason ACCESS_REVOKED, with its steps and the person's
+// message, and status still answers.
+func TestADirectAgentWhoseAccessEndedAnswersOnlyStatus(t *testing.T) {
+	t.Parallel()
+	c := relaygranttest.Direct(testEngineID, relayCaseHost, relayCasePort)
+	c.Iat, c.Exp = statusNow.Add(-12*time.Hour).Unix(), statusNow.Add(12*time.Hour).Unix()
+	file := handofffiles.GrantFile{Dir: t.TempDir(), Agent: "bot"}
+	require.NoError(t, file.Save(relaygranttest.Token(t, c), handoff.RefusedAccountDeleted))
+	g := handoff.NewRelayGrants(handoff.RelayGrantOptions{
+		File: file, EngineID: testEngineID, Agent: "bot", Now: func() time.Time { return statusNow }, Log: slog.New(slog.DiscardHandler),
+	})
+	d := deps()
+	d.Status.OperatedBy = "AGENT"
+	d.Status.Probe = &fakeProbe{st: guardAt(guardmodel.GuardOK, nil, nil)}
+	setApprovals(&d, keys{n: 1})
+	d.Status.Relay = g.For(relayCaseHost, relayCasePort)
+	cmds, err := newCommands("bot", "", "linux", osservice.Manager())
+	require.NoError(t, err)
+	d.Core.Commands = cmds
+	s := NewService(d)
+	err = s.status.Admit(context.Background())
+	te := s.Failure("query", map[string]any{"sql": "SELECT 1"}, err)
+	require.Equal(t, guidance.CodeUnavailable, te.Code)
+	require.Equal(t, guidance.ReasonAccessRevoked, te.Reason)
+	require.Contains(t, te.PersonMessage, "account was deleted")
+	require.NotEmpty(t, te.NextSteps)
+	r, err := s.status.Status(context.Background())
+	require.NoError(t, err)
+	require.Contains(t, findProblem(t, r, handoff.ProblemAccessRevoked).PersonMessage, "account was deleted")
 }
 
 // status.relay names the grant's region and expiry; a refused renewal

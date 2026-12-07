@@ -27,6 +27,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/revert"
 	"github.com/basaltdbhq/basaltdb/internal/core/revertstore"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
+	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/lib/pagination"
 	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
@@ -260,6 +261,9 @@ func catalogCases() map[string]catalogCase {
 		stepcatalogtest.CaseKey("UNAVAILABLE", "DATABASE_NOT_CONFIRMED", ""): {"query", queryArgs0, plain(&guidance.DatabaseNotConfirmedError{
 			SetupID: caseSetupID, Database: caseDatabase, Name: caseDatabaseName,
 		})},
+		// The agent's remote access ended: as the dial of a stopped
+		// agent's connection, or its admission, gives it.
+		stepcatalogtest.CaseKey("UNAVAILABLE", "ACCESS_REVOKED", ""): {"query", queryArgs0, plain(store.MapError(fmt.Errorf("failed to connect: %w", &handoff.AccessRevokedError{Why: handoff.ErrGrantRevoked})))},
 
 		stepcatalogtest.CaseKey("INTERNAL", "", ""): {"query", queryArgs0, plain(errors.New("boom"))},
 	}

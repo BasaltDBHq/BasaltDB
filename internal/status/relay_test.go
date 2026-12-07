@@ -8,16 +8,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
+	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 )
 
 // fakeRelay is a RelayReporter with a fixed state and, when code is set,
 // one problem.
 type fakeRelay struct {
-	st   guidance.RelayStatus
-	code string
+	st      guidance.RelayStatus
+	code    string
+	stopped error
 }
 
 func (f fakeRelay) Status() *guidance.RelayStatus { st := f.st; return &st }
+
+func (f fakeRelay) Stopped() error { return f.stopped }
 
 func (f fakeRelay) AddProblem(ps *guidance.Problems) bool {
 	if f.code == "" {
@@ -57,4 +61,28 @@ func TestStatusRelay(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, r.Relay)
 	findProblem(t, r, "DATABASE_UNREACHABLE")
+}
+
+// Once the agent's remote access ended, every tool but status is refused
+// with the relay's error (UNAVAILABLE reason ACCESS_REVOKED), before the
+// guard is read; status still answers, with the relay's problem in place of
+// DATABASE_UNREACHABLE.
+func TestAdmitRefusesAnAgentWhoseAccessEnded(t *testing.T) {
+	t.Parallel()
+	stopped := &toolresult.ToolError{Code: guidance.CodeUnavailable, Reason: guidance.ReasonAccessRevoked, Message: "the access ended"}
+	probe := &fakeProbe{err: stopped}
+	sc := newService(func(s *settings) {
+		s.deps.Probe = probe
+		s.deps.Relay = fakeRelay{code: "ACCESS_REVOKED", stopped: stopped}
+	})
+	require.Same(t, error(stopped), sc.Admit(context.Background()))
+	r, err := sc.Status(context.Background())
+	require.NoError(t, err)
+	findProblem(t, r, "ACCESS_REVOKED")
+	for _, p := range r.Problems {
+		require.NotEqual(t, "DATABASE_UNREACHABLE", p.Code)
+	}
+
+	served := newService(func(s *settings) { s.deps.Relay = fakeRelay{} })
+	require.NoError(t, served.Admit(context.Background()))
 }

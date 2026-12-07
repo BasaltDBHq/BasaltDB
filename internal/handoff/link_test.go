@@ -33,16 +33,17 @@ func (s *recordingSigner) Sign(c channel.SigningContext, body []byte) ([]byte, e
 
 func (s *recordingSigner) PublicKeySPKI() []byte { return []byte("spki") }
 
-// linkService records the LinkAccess requests and answers err.
+// linkService records the LinkAccess requests and answers grant and err.
 type linkService struct {
 	SetupService
-	got []connecthandoff.LinkRequest
-	err error
+	got   []connecthandoff.LinkRequest
+	grant string
+	err   error
 }
 
-func (s *linkService) LinkAccess(_ context.Context, req connecthandoff.LinkRequest) error {
+func (s *linkService) LinkAccess(_ context.Context, req connecthandoff.LinkRequest) (string, error) {
 	s.got = append(s.got, req)
-	return s.err
+	return s.grant, s.err
 }
 
 // The contract's test vector (CONTRACT.md, Accounts on the connect
@@ -55,9 +56,11 @@ func TestLinkSignsTheContractVector(t *testing.T) {
 	signer, svc := &recordingSigner{}, &linkService{}
 	at := time.Date(2026, 11, 20, 6, 12, 0, 0, time.UTC)
 	c := NewClient(svc, signer, func() time.Time { return at })
-	err := c.Link(context.Background(), fixtureID, fixtureFingerprint,
+	svc.grant = "the.direct.grant"
+	grant, err := c.Link(context.Background(), fixtureID, fixtureFingerprint,
 		setupcode.Address{Host: "AWS-0-EU-CENTRAL-1.pooler.supabase.com", Port: 5432, Database: "postgres", Tenant: "ABCDEFGHIJKLMNOPQRST"})
 	require.NoError(t, err)
+	require.Equal(t, "the.direct.grant", grant, "the answer's grant is returned as it came")
 	require.Equal(t, "basalt-connect-link.1\n", string(signer.context))
 	require.Equal(t, strings.Join([]string{
 		"basalt-connect-link.1", "connect.basaltvault.app", "01a1f78c-52b8-7c3a-9f00-0000000000e1", "734b aaea 804e 1065 4148",
@@ -68,7 +71,8 @@ func TestLinkSignsTheContractVector(t *testing.T) {
 	require.Equal(t, "2026-11-20T06:12:00Z", svc.got[0].Time)
 	require.Equal(t, fixtureID, svc.got[0].SetupID)
 
-	require.NoError(t, c.Link(context.Background(), fixtureID, fixtureFingerprint, setupcode.Address{Host: "db.example.com", Port: 6543, Database: "app"}))
+	_, err = c.Link(context.Background(), fixtureID, fixtureFingerprint, setupcode.Address{Host: "db.example.com", Port: 6543, Database: "app"})
+	require.NoError(t, err)
 	require.True(t, strings.HasSuffix(string(signer.body), "\ndb.example.com\n6543\napp\n"), "an absent tenant is an empty last line")
 }
 
@@ -161,13 +165,24 @@ func (f *fakeLinkFiles) link(agent string) *config.Link {
 	return nil
 }
 
-// fakeLinkClient answers every call with its answer, and records them.
+// fakeLinkClient answers every call with its answer, and records them. It
+// also keeps the grants the linker takes (DirectGrants), refusing them with
+// adoptErr.
 type fakeLinkClient struct {
 	collected  Collected
 	collectErr error
+	linkGrant  string
 	linkErr    error
+	adoptErr   error
 	collects   []string
 	links      []setupcode.Address
+	adopted    []adoptedGrant
+}
+
+// adoptedGrant is one AdoptDirect call.
+type adoptedGrant struct {
+	agent, token string
+	address      setupcode.Address
 }
 
 func (c *fakeLinkClient) Collect(_ context.Context, id, _ string) (Collected, error) {
@@ -175,9 +190,14 @@ func (c *fakeLinkClient) Collect(_ context.Context, id, _ string) (Collected, er
 	return c.collected, c.collectErr
 }
 
-func (c *fakeLinkClient) Link(_ context.Context, _, _ string, a setupcode.Address) error {
+func (c *fakeLinkClient) Link(_ context.Context, _, _ string, a setupcode.Address) (string, error) {
 	c.links = append(c.links, a)
-	return c.linkErr
+	return c.linkGrant, c.linkErr
+}
+
+func (c *fakeLinkClient) AdoptDirect(agent, token string, a setupcode.Address) error {
+	c.adopted = append(c.adopted, adoptedGrant{agent: agent, token: token, address: a})
+	return c.adoptErr
 }
 
 // A target code made by the fixture's engine: setupId ...f1 made at
@@ -212,7 +232,7 @@ func addressLink() *config.Link {
 }
 
 func newLinkerAt(files *fakeLinkFiles, c *fakeLinkClient, now *clock) *Linker {
-	return NewLinker(LinkerOptions{Files: files, Client: c, Log: slog.New(slog.DiscardHandler), Now: now.Now})
+	return NewLinker(LinkerOptions{Files: files, Client: c, Grants: c, Log: slog.New(slog.DiscardHandler), Now: now.Now})
 }
 
 func problemsOf(l *Linker, agent string) []string {
@@ -231,24 +251,37 @@ func problemsOf(l *Linker, agent string) []string {
 
 // After the Yes, the link loop sends LinkAccess for the address the link
 // keeps, which is not the credential file's (a restart before the call
-// sends the confirmed address), until a call is accepted; it then deletes
-// the link and calls no more.
+// sends the confirmed address), until an answer carries the access's grant
+// the engine takes: an accepted call without one (the account service has
+// not made the access active yet) keeps calling. It then deletes the link
+// and calls no more.
 func TestLinkerSendsTheConfirmedAddress(t *testing.T) {
 	t.Parallel()
+	confirmed := setupcode.Address{Host: "db.example.com", Port: 5432, Database: "app"}
 	files := &fakeLinkFiles{agents: []config.Agent{{Name: "lead_bot", Link: addressLink()}}}
 	c := &fakeLinkClient{linkErr: ErrNotHeld}
 	now := &clock{now: linkMade.Add(time.Minute)}
 	l := newLinkerAt(files, c, now)
 	l.Step(context.Background())
-	require.Equal(t, []setupcode.Address{{Host: "db.example.com", Port: 5432, Database: "app"}}, c.links)
+	require.Equal(t, []setupcode.Address{confirmed}, c.links)
 	require.NotNil(t, files.link("lead_bot"), "HANDOFF_UNKNOWN keeps trying")
 	require.Empty(t, problemsOf(l, "lead_bot"))
 
 	c.linkErr = nil
 	l.Step(context.Background())
-	require.Nil(t, files.link("lead_bot"), "an accepted link is deleted")
+	require.NotNil(t, files.link("lead_bot"), "accepted with no grant yet: the engine asks again")
+	require.Empty(t, c.adopted)
+
+	c.linkGrant, c.adoptErr = "a.grant.refused", ErrGrantNotOurs
 	l.Step(context.Background())
-	require.Len(t, c.links, 2, "no call once the link is gone")
+	require.NotNil(t, files.link("lead_bot"), "a grant the engine refuses: it asks again")
+
+	c.linkGrant, c.adoptErr = "a.direct.grant", nil
+	l.Step(context.Background())
+	require.Nil(t, files.link("lead_bot"), "a link whose grant was taken is deleted")
+	require.Equal(t, adoptedGrant{agent: "lead_bot", token: "a.direct.grant", address: confirmed}, c.adopted[len(c.adopted)-1])
+	l.Step(context.Background())
+	require.Len(t, c.links, 4, "no call once the link is gone")
 	require.Empty(t, c.collects)
 }
 
@@ -320,10 +353,11 @@ func TestLinkerEndsALink(t *testing.T) {
 }
 
 // A pending setup with a target is collected until its SET_UP hold of the
-// code's own target comes; a PREVIEW hold, or a hold of another address,
-// does not count. A link the finisher writes after the hold was collected
-// is deleted without a call; a link for a hold not yet collected is
-// collected the same way.
+// code's own target comes with the access's grant; a PREVIEW hold, a hold
+// of another address, or the SET_UP hold without a grant yet, does not
+// count. A link the finisher writes after the hold was collected is
+// deleted without a call; a link for a hold not yet collected is collected
+// the same way.
 func TestLinkerCollectsATargetSetup(t *testing.T) {
 	t.Parallel()
 	s := targetSetup(t)
@@ -339,23 +373,29 @@ func TestLinkerCollectsATargetSetup(t *testing.T) {
 	l.Step(context.Background())
 	c.collected = Collected{Address: setupcode.Address{Host: "db.example.com", Port: 5432, Database: "other"}, Phase: HoldSetUp}
 	l.Step(context.Background())
+	c.collected = Collected{Address: setupcode.Address{Host: "db.example.com", Port: 5432, Database: "other"}, Phase: HoldSetUp, RelayGrant: "a.direct.grant"}
+	l.Step(context.Background())
 	c.collected = Collected{Address: setupcode.Address{Host: "DB.EXAMPLE.COM", Port: 5432, Database: "shop"}, Phase: HoldSetUp}
 	l.Step(context.Background())
-	require.Len(t, c.collects, 4)
+	require.Empty(t, c.adopted, "no grant from a hold of another address, and none yet from the target's")
+	c.collected.RelayGrant = "a.direct.grant"
 	l.Step(context.Background())
-	require.Len(t, c.collects, 4, "a collected hold is not collected again")
+	require.Len(t, c.collects, 6)
+	require.Equal(t, []adoptedGrant{{agent: "lead_bot", token: "a.direct.grant", address: linkTarget}}, c.adopted)
+	l.Step(context.Background())
+	require.Len(t, c.collects, 6, "a hold collected with its grant is not collected again")
 
 	// The setup finished: the finisher keeps it as a link; it is done.
 	files.agents[0].Setup, files.agents[0].Link = nil, TargetLink(s)
 	l.Step(context.Background())
 	require.Nil(t, files.link("lead_bot"))
-	require.Len(t, c.collects, 4)
+	require.Len(t, c.collects, 6)
 
 	// A link whose hold this run has not collected (a restart).
 	l = newLinkerAt(files, c, now)
 	files.agents[0].Link = TargetLink(s)
 	l.Step(context.Background())
-	require.Len(t, c.collects, 5)
+	require.Len(t, c.collects, 7)
 	require.Nil(t, files.link("lead_bot"))
 	require.Empty(t, c.links, "a target is never sent to LinkAccess")
 }

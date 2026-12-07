@@ -63,7 +63,9 @@ type Relay struct {
 	Logins *LoginGate
 	// Refused, when set, is why the grant is final: every dial fails with
 	// it at once and no byte reaches the relay (a renewal the connect
-	// service refused: no new grant will come).
+	// service refused: no new grant will come). For a direct access's
+	// grant, which never dials the relay, every connection to the grant's
+	// host and port fails with it before it dials the database.
 	Refused error
 	// url replaces wss://<relayHost>/v1/engines/<engineId>/database, for
 	// development and tests: a ws:// URL on a loopback address only.
@@ -520,7 +522,7 @@ func relayFor(ctx context.Context, host string, port int, relay RelaySource) (*R
 		return nil, false
 	}
 	p, err := r.parsed()
-	if err != nil || !p.grant.Matches(host, port) {
+	if err != nil || p.grant.Direct || !p.grant.Matches(host, port) {
 		return nil, false
 	}
 	return p, true

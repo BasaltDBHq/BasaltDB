@@ -19,6 +19,7 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/relaygrant/relaygranttest"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
+	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handofffiles"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
@@ -100,7 +101,7 @@ func TestAgentRelayPresentsTheRenewedGrantAfterARenewal(t *testing.T) {
 		return freshToken, nil
 	})
 	dir := t.TempDir()
-	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(oldToken))
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(oldToken, ""))
 	env := agentEnv{keys: keys, cfg: config.Config{}}
 	env.grants = handoff.NewRelayGrantSet([]string{"bot"}, func(agent string) *handoff.RelayGrants {
 		return handoff.NewRelayGrants(handoff.RelayGrantOptions{
@@ -136,13 +137,39 @@ func TestOpenRelayGrantsCoversEveryAgent(t *testing.T) {
 	keys, err := channel.GenerateEngineKeys(time.Now)
 	require.NoError(t, err)
 	log := slog.New(slog.DiscardHandler)
-	set := openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, false, nil, log)
+	set := openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, false, nil, log)
 	require.NotNil(t, set.Agent("bot"))
 	require.Nil(t, set.Agent("new_bot"))
-	set = openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}, {Name: "new_bot"}}}, t.TempDir(), keys, false, nil, log)
+	set = openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}, {Name: "new_bot"}}}, t.TempDir(), keys, false, nil, log)
 	require.NotNil(t, set.Agent("new_bot"))
-	require.Nil(t, openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), nil, false, nil, log), "no key: no relay")
-	require.Nil(t, openRelayGrants(config.Config{Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, true, nil, log), "as root: no relay")
+	require.Nil(t, openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), nil, false, nil, log), "no key: no relay")
+	require.Nil(t, openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, t.TempDir(), keys, true, nil, log), "as root: no relay")
+}
+
+// A person-operated engine never collects, renews or keeps a grant, and
+// never reads a grant file it finds in its state directory: a grant whose
+// access ended there stops nothing, and nothing asks the connect service.
+func TestAPersonOperatedEngineNeverReadsAGrant(t *testing.T) {
+	t.Parallel()
+	keys, err := channel.GenerateEngineKeys(time.Now)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	c := relaygranttest.Direct(keys.EngineID(), relayCaseHost, relayCasePort)
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c), handoff.RefusedRevoked))
+	renewer := renewerFunc(func(context.Context, string) (string, error) {
+		t.Error("a person-operated engine never renews")
+		return "", handoff.ErrGrantRevoked
+	})
+	for _, operatedBy := range []string{"PERSON", ""} {
+		cfg := config.Config{OperatedBy: operatedBy, Agents: []config.Agent{{Name: "bot"}}}
+		set := openRelayGrants(cfg, dir, keys, false, renewer, slog.New(slog.DiscardHandler))
+		require.Nil(t, set, "no grants on a person-operated engine")
+		env := agentEnv{keys: keys, cfg: cfg, grants: set}
+		require.Nil(t, env.agentRelay("bot"), "every connection is direct and nothing stops it")
+		require.Nil(t, newLinker(env, slog.New(slog.DiscardHandler)))
+	}
+	set := openRelayGrants(config.Config{OperatedBy: "AGENT", Agents: []config.Agent{{Name: "bot"}}}, dir, keys, false, nil, slog.New(slog.DiscardHandler))
+	require.Error(t, set.Agent("bot").Stopped(), "the same file stops an agent-operated engine's agent")
 }
 
 func TestRelayOutcome(t *testing.T) {
@@ -189,7 +216,7 @@ func TestAgentRelayStopsDialingOnceRenewalIsRefused(t *testing.T) {
 	c := relaygranttest.For(keys.EngineID(), relayCaseHost, relayCasePort)
 	c.Iat, c.Exp = now.Add(-6*time.Minute).Unix(), now.Add(-time.Minute).Unix() // expired
 	dir := t.TempDir()
-	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c)))
+	require.NoError(t, handofffiles.GrantFile{Dir: dir, Agent: "bot"}.Save(relaygranttest.Token(t, c), ""))
 	renewer := renewerFunc(func(context.Context, string) (string, error) { return "", handoff.ErrGrantRevoked })
 	env := agentEnv{keys: keys, cfg: config.Config{RelayURL: "ws" + strings.TrimPrefix(fakeRelay.URL, "http")}}
 	env.grants = handoff.NewRelayGrantSet([]string{"bot"}, func(agent string) *handoff.RelayGrants {
@@ -203,7 +230,11 @@ func TestAgentRelayStopsDialingOnceRenewalIsRefused(t *testing.T) {
 	for range 3 {
 		_, err = pgdial.RelayHandshake(context.Background(), relay, relayCaseHost, relayCasePort)
 		require.ErrorIs(t, err, handoff.ErrGrantRevoked)
-		require.ErrorContains(t, err, handoff.ProblemRelayGrantRevoked)
+		// The access ended: a tool answers UNAVAILABLE reason ACCESS_REVOKED,
+		// never retried, on the relay path too.
+		var te *toolresult.ToolError
+		require.ErrorAs(t, err, &te)
+		require.Equal(t, guidance.ReasonAccessRevoked, te.Reason)
 	}
 	require.Zero(t, dials.Load(), "no dial reaches the relay")
 

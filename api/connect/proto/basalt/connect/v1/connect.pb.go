@@ -2175,7 +2175,16 @@ func (x *LinkAccessRequest) GetSignature() string {
 }
 
 type LinkAccessResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The grant of the direct access this call linked (CONTRACT.md, Accounts
+	// on the connect service, A grant for a direct access), once the account
+	// service made the access active: a JWT in the relay grant's form, typ
+	// basalt-db-relay-grant.v1+jwt, whose aud is the connect service's own
+	// audience, so no relay accepts it. Empty while the account service does
+	// not answer or refuses the access; the engine keeps calling until an
+	// answer carries one or the collect window ended. Sensitive: its payload
+	// names the person's database host.
+	RelayGrant    string `protobuf:"bytes,1,opt,name=relay_grant,json=relayGrant,proto3" json:"relay_grant,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2208,6 +2217,13 @@ func (x *LinkAccessResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use LinkAccessResponse.ProtoReflect.Descriptor instead.
 func (*LinkAccessResponse) Descriptor() ([]byte, []int) {
 	return file_basalt_connect_v1_connect_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *LinkAccessResponse) GetRelayGrant() string {
+	if x != nil {
+		return x.RelayGrant
+	}
+	return ""
 }
 
 type HandoffStatusRequest struct {
@@ -3755,8 +3771,10 @@ const file_basalt_connect_v1_connect_proto_rawDesc = "" +
 	"\x11engine_public_key\x18\x02 \x01(\tR\x0fenginePublicKey\x12\x12\n" +
 	"\x04time\x18\x03 \x01(\tR\x04time\x129\n" +
 	"\aaddress\x18\x04 \x01(\v2\x19.basalt.connect.v1.TargetB\x04\x88\xaa\x19\x01R\aaddress\x12\x1c\n" +
-	"\tsignature\x18\x05 \x01(\tR\tsignature\"\x14\n" +
-	"\x12LinkAccessResponse\"4\n" +
+	"\tsignature\x18\x05 \x01(\tR\tsignature\";\n" +
+	"\x12LinkAccessResponse\x12%\n" +
+	"\vrelay_grant\x18\x01 \x01(\tB\x04\x88\xaa\x19\x01R\n" +
+	"relayGrant\"4\n" +
 	"\x14HandoffStatusRequest\x12\x1c\n" +
 	"\x06ticket\x18\x01 \x01(\tB\x04\x88\xaa\x19\x01R\x06ticket\"\xaf\x02\n" +
 	"\x15HandoffStatusResponse\x12\x14\n" +

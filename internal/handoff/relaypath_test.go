@@ -110,13 +110,15 @@ func TestARelayGrantFollowsTheNetworksPath(t *testing.T) {
 	require.True(t, checkPath(f.g))
 	require.False(t, f.g.DirectPath())
 	require.True(t, f.g.Matches(grantHost, grantPort))
-	require.Empty(t, f.file.path)
+	require.Equal(t, PathRelay, f.file.path)
 	require.Eventually(t, func() bool { return rebuilds.Load() == 2 }, time.Second, time.Millisecond)
 }
 
 // A restart or a reload reads the path from the grant file: the pool is
-// built for it at once, with no check, and the same path rebuilds nothing,
-// so a change of path never makes a reload loop.
+// built for it at once, with no check, the saved path counts as a check
+// (so a network that flips never reloads faster than every pathMemo), and
+// the same path rebuilds nothing, so a change of path never makes a
+// reload loop.
 func TestTheGrantFileKeepsThePath(t *testing.T) {
 	t.Parallel()
 	n := &network{}
@@ -124,6 +126,8 @@ func TestTheGrantFileKeepsThePath(t *testing.T) {
 	var rebuilds atomic.Int32
 	f.g.OnRebuild(func() { rebuilds.Add(1) })
 	require.True(t, f.g.DirectPath(), "decided before any check")
+	require.False(t, checkPath(f.g), "the saved path counts as a check")
+	f.clock.add(pathMemo)
 	require.True(t, checkPath(f.g))
 	require.True(t, f.g.DirectPath())
 	time.Sleep(10 * time.Millisecond)
@@ -222,7 +226,7 @@ func TestACheckForAnOldGrantChangesNothing(t *testing.T) {
 	close(hang)
 	<-done
 	require.False(t, f.g.DirectPath(), "the old grant's check does not move the new one")
-	require.Empty(t, f.file.path)
+	require.Equal(t, PathRelay, f.file.path)
 	require.Equal(t, token, f.file.token)
 }
 
@@ -350,4 +354,80 @@ func TestARelayGrantTheServiceNoLongerAcceptsOnTheRelayPath(t *testing.T) {
 	require.ErrorIs(t, f.g.DialRefusal(false), ErrGrantInvalid)
 	ps, _ := f.problemsOf(t)
 	require.Equal(t, []string{ProblemRelayGrantRevoked}, codes(ps))
+}
+
+// A check's result is dropped while a renewal, an adopt or a stop holds
+// the grant: it never overwrites the file another writer is writing.
+func TestACheckDropsItsResultWhileTheGrantIsBeingWritten(t *testing.T) {
+	t.Parallel()
+	hang := make(chan struct{})
+	n := &network{hang: hang}
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), "", n, nil)
+	done := f.g.StartPathCheck(context.Background())
+	require.NotNil(t, done)
+	f.g.stepTurn <- struct{}{} // a writer holds the grant
+	close(hang)
+	<-done
+	<-f.g.stepTurn
+	require.False(t, f.g.DirectPath(), "dropped")
+	require.Empty(t, f.file.path)
+	f.clock.add(pathMemo)
+	require.True(t, checkPath(f.g), "the next check comes after pathMemo")
+	require.True(t, f.g.DirectPath())
+}
+
+// A stop and a change of path that land together keep the stop: the
+// refusal is never erased from the grant file.
+func TestAChangeOfPathNeverErasesAStop(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	for range 50 {
+		f := relayPathFixture(t, issued, "", &network{}, func(string) (string, error) { return "", ErrGrantRevoked })
+		f.clock.add(12 * time.Hour)
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); checkPath(f.g) }()
+		go func() { defer wg.Done(); f.g.Step(context.Background()) }()
+		wg.Wait()
+		require.Equal(t, RefusedRevoked, f.file.refused)
+		requireAccessRevoked(t, f.g.Stopped())
+		requireAccessRevoked(t, f.reopen(&network{}).Stopped(), "a restart keeps the stop")
+	}
+}
+
+// An adopt and a check of the old grant that land together keep the
+// adopted grant.
+func TestACheckNeverWipesAnAdoptedGrant(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	for range 50 {
+		f := relayPathFixture(t, issued, "", &network{}, nil)
+		token := grantToken(t, issued.Add(time.Minute))
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() { defer wg.Done(); checkPath(f.g) }()
+		go func() { defer wg.Done(); require.NoError(t, f.g.Adopt(token, grantAddr)) }()
+		wg.Wait()
+		require.Equal(t, token, f.file.token)
+		require.Equal(t, token, f.reopen(&network{}).token)
+	}
+}
+
+// Once the renewal loop's context ended (the engine stops or reloads), a
+// check that returns afterwards writes nothing: a new instance owns the
+// grant file.
+func TestACheckThatOutlivesTheRenewalLoopWritesNothing(t *testing.T) {
+	t.Parallel()
+	hang := make(chan struct{})
+	n := &network{hang: hang}
+	f := relayPathFixture(t, time.Unix(1_800_000_000, 0), "", n, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := f.g.StartPathCheck(ctx)
+	require.NotNil(t, done)
+	cancel()
+	<-done
+	close(hang)
+	require.False(t, f.g.DirectPath())
+	require.Empty(t, f.file.path)
+	require.Equal(t, 0, f.file.saves)
 }

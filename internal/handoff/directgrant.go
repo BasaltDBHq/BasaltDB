@@ -155,7 +155,7 @@ func (g *RelayGrants) follow() {
 // stepTurn is held.
 func (g *RelayGrants) stop(token string, err error) {
 	g.mu.Lock()
-	path := pathOf(g.onDirect)
+	path := pathOf(g.grant, g.onDirect)
 	g.mu.Unlock()
 	if serr := g.file.Save(relaygrant.Stored{Token: token, Refused: refusedCode(err), Path: path}); serr != nil {
 		g.log.Warn("keep the ended access in the grant file; the agent stays stopped until the engine restarts", "err", serr)

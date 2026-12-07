@@ -18,12 +18,16 @@ import (
 // HTTPS request, whose own timeout is 10 seconds.
 const pathCheckTimeout = 30 * time.Second
 
-// pathOf is the grant file's path value for onDirect.
-func pathOf(onDirect bool) string {
-	if onDirect {
+// pathOf is the grant file's path value for gr on the path onDirect
+// decided: none for a direct access's grant, which never uses the relay.
+func pathOf(gr relaygrant.Grant, onDirect bool) string {
+	switch {
+	case gr.Direct:
+		return ""
+	case onDirect:
 		return PathDirect
 	}
-	return ""
+	return PathRelay
 }
 
 // unlinkReason is the grant file's reason for err, an unlink refusal.
@@ -67,9 +71,17 @@ func (g *RelayGrants) StartPathCheck(ctx context.Context) <-chan struct{} {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pathCheckTimeout)
+		cctx, cancel := context.WithTimeout(ctx, pathCheckTimeout)
 		defer cancel()
-		web, ok := check(ctx, host)
+		web, ok := check(cctx, host)
+		if ctx.Err() != nil {
+			// The renewal loop ended (the engine stops or reloads): a new
+			// instance owns the grant file now.
+			g.mu.Lock()
+			g.checking = false
+			g.mu.Unlock()
+			return
+		}
 		g.decidePath(token, unlinked, web, ok)
 	}()
 	return done
@@ -82,7 +94,20 @@ func (g *RelayGrants) StartPathCheck(ctx context.Context) <-chan struct{} {
 // relay path's refusals that did not end the access (PLAN, GRANT_TOO_OLD,
 // GRANT_INVALID, and the engine's own 7-day limit), which apply to the
 // relay alone.
+//
+// It writes the grant file as every other writer does, holding stepTurn
+// then mu; when a renewal, an adopt or a stop holds stepTurn, the result
+// is dropped, and the next check comes after pathMemo.
 func (g *RelayGrants) decidePath(token string, unlinked *relaygrant.Unlinked, web, ok bool) {
+	select {
+	case g.stepTurn <- struct{}{}:
+	default:
+		g.mu.Lock()
+		g.checking = false
+		g.mu.Unlock()
+		return
+	}
+	defer func() { <-g.stepTurn }()
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.checking = false
@@ -110,7 +135,7 @@ func (g *RelayGrants) decidePath(token string, unlinked *relaygrant.Unlinked, we
 	if endsAccess(g.refused) {
 		refused = refusedCode(g.refused)
 	}
-	if err := g.file.Save(relaygrant.Stored{Token: token, Refused: refused, Path: pathOf(onDirect)}); err != nil {
+	if err := g.file.Save(relaygrant.Stored{Token: token, Refused: refused, Path: pathOf(g.grant, onDirect)}); err != nil {
 		g.log.Warn("keep the path to the database in the grant file; the engine keeps the path it has", "err", err)
 		return
 	}

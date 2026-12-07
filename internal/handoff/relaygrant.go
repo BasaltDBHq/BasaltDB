@@ -287,6 +287,12 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 		}
 		g.token, g.grant, g.refused = token, gr, refusalOf(refused)
 		g.onDirect = !gr.Direct && stored.Path == PathDirect
+		if !gr.Direct && stored.Path != "" {
+			// A path the engine decided counts as a check now, so a reload
+			// that follows a change of path checks again only after
+			// pathMemo: a network that flips never reloads faster.
+			g.pathAt = g.now()
+		}
 		g.stamp(loadedAt(gr, g.now()))
 	}
 	return g
@@ -381,7 +387,7 @@ func (g *RelayGrants) store(token string, gr relaygrant.Grant) error {
 
 // storeOn is store for a grant on the path onDirect chose at collect.
 func (g *RelayGrants) storeOn(token string, gr relaygrant.Grant, onDirect bool) error {
-	if err := g.file.Save(relaygrant.Stored{Token: token, Path: pathOf(onDirect)}); err != nil {
+	if err := g.file.Save(relaygrant.Stored{Token: token, Path: pathOf(gr, onDirect)}); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)
 	}
 	g.mu.Lock()
@@ -566,7 +572,7 @@ func (g *RelayGrants) renewed(next string, old relaygrant.Grant) error {
 		return ErrGrantNotOurs
 	}
 	g.mu.Lock()
-	path := pathOf(g.onDirect)
+	path := pathOf(old, g.onDirect)
 	g.mu.Unlock()
 	if err := g.file.Save(relaygrant.Stored{Token: next, Path: path}); err != nil {
 		return fmt.Errorf("store the database relay grant: %w", err)

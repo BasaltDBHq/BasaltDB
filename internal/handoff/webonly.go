@@ -57,6 +57,31 @@ func (w WebOnly) Check(ctx context.Context, dbHost string) bool {
 	return w.HTTPS != nil && w.HTTPS(ctx, control)
 }
 
+// Decide is Check for a database the engine already reaches, which tells a
+// network that changed from a check that failed: ok is false when the
+// check cannot tell (the host does not resolve, or it resolves into the
+// fake range but the rest of the check fails), and the caller then keeps
+// the path it has. A host that resolves outside the fake range is not
+// web-only.
+func (w WebOnly) Decide(ctx context.Context, host string) (webOnly, ok bool) {
+	if w.Resolver == nil {
+		return false, false
+	}
+	addrs, err := w.Resolver.LookupNetIP(ctx, "ip", host)
+	if err != nil || len(addrs) == 0 {
+		return false, false
+	}
+	for _, a := range addrs {
+		if !fakeIPs.Contains(a.Unmap()) {
+			return false, true
+		}
+	}
+	if !w.Check(ctx, host) {
+		return false, false
+	}
+	return true, true
+}
+
 // fake reports whether host is a name that resolves, and only into
 // 198.18.0.0/15.
 func (w WebOnly) fake(ctx context.Context, host string) bool {

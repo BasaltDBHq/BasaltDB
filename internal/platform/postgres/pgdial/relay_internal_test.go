@@ -982,30 +982,43 @@ func TestRelayCloseReasonsMapToReachReasons(t *testing.T) {
 // a connection to another database is still made.
 func TestADirectGrantNeverDialsTheRelayAndStopsItsDatabaseOnceRefused(t *testing.T) {
 	t.Parallel()
-	f := newRelayFixture(t)
-	url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(f.ca.leaf(t, relayDirect)))
-	token := relaygranttest.Token(t, relaygranttest.Direct(f.keys.EngineID(), relayDirect, 5432))
-	r := &Relay{Token: token, Signer: f.keys, url: url}
-	source := func(context.Context) *Relay { return r }
-	dsn := relayDSN(relayDirect, 5432, "sslmode=verify-full")
+	for name, kase := range map[string]struct {
+		claims relaygranttest.Claims
+		direct bool
+	}{
+		"a direct access's grant":          {claims: relaygranttest.Direct("", relayDirect, 5432)},
+		"a relay grant on the direct path": {claims: relaygranttest.For("", relayDirect, 5432), direct: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newRelayFixture(t)
+			url, s := fakeRelay(t, f.keys, honestOpening, tlsDatabase(f.ca.leaf(t, relayDirect)))
+			c := kase.claims
+			c.Sub = f.keys.EngineID()
+			token := relaygranttest.Token(t, c)
+			r := &Relay{Token: token, Signer: f.keys, url: url, Direct: kase.direct}
+			source := func(context.Context) *Relay { return r }
+			dsn := relayDSN(relayDirect, 5432, "sslmode=verify-full")
 
-	cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, source)
-	require.NoError(t, err)
-	cc := cfg.ConnConfig.Copy()
-	require.NoError(t, cfg.BeforeConnect(context.Background(), cc))
-	require.Equal(t, "prefer", cc.ChannelBinding, "pgx's default, not the relay's")
-	require.False(t, ApplyRelayPool(context.Background(), cfg, source), "a direct grant leaves the pool as it is")
-	require.False(t, OnRelayPath(context.Background(), cfg.ConnConfig, source))
-	_, err = relayHandshake(context.Background(), f.set, source, relayDirect, 5432)
-	require.ErrorIs(t, err, ErrRelayNotGranted, "nothing probes through the relay with a direct grant")
+			cfg, err := poolConfig(dsn, func() *trustprofile.Set { return f.set }, source)
+			require.NoError(t, err)
+			cc := cfg.ConnConfig.Copy()
+			require.NoError(t, cfg.BeforeConnect(context.Background(), cc))
+			require.Equal(t, "prefer", cc.ChannelBinding, "pgx's default, not the relay's")
+			require.False(t, ApplyRelayPool(context.Background(), cfg, source), "the pool stays as it is")
+			require.False(t, OnRelayPath(context.Background(), cfg.ConnConfig, source))
+			_, err = relayHandshake(context.Background(), f.set, source, relayDirect, 5432)
+			require.ErrorIs(t, err, ErrRelayNotGranted, "nothing probes through the relay")
 
-	stopped := errors.New("the access ended")
-	r = &Relay{Token: token, Signer: f.keys, url: url, Refused: stopped}
-	cc = cfg.ConnConfig.Copy()
-	require.ErrorIs(t, cfg.BeforeConnect(context.Background(), cc), stopped, "the pool's connection fails before it dials")
-	_, err = engineConfig(context.Background(), dsn, f.set, source, true)
-	require.ErrorIs(t, err, stopped, "a single connection fails too")
-	_, err = engineConfig(context.Background(), relayDSN("db.zzzzzzzzzzzzzzzzzzzz.supabase.co", 5432, "sslmode=verify-full"), f.set, source, true)
-	require.NoError(t, err, "a connection to another database is not the grant's")
-	require.Zero(t, s.get().sockets, "the relay was never dialed")
+			stopped := errors.New("the access ended")
+			r = &Relay{Token: token, Signer: f.keys, url: url, Refused: stopped, Direct: kase.direct}
+			cc = cfg.ConnConfig.Copy()
+			require.ErrorIs(t, cfg.BeforeConnect(context.Background(), cc), stopped, "the pool's connection fails before it dials")
+			_, err = engineConfig(context.Background(), dsn, f.set, source, true)
+			require.ErrorIs(t, err, stopped, "a single connection fails too")
+			_, err = engineConfig(context.Background(), relayDSN("db.zzzzzzzzzzzzzzzzzzzz.supabase.co", 5432, "sslmode=verify-full"), f.set, source, true)
+			require.NoError(t, err, "a connection to another database is not the grant's")
+			require.Zero(t, s.get().sockets, "the relay was never dialed")
+		})
+	}
 }

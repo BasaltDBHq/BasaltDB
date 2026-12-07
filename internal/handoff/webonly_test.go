@@ -108,3 +108,27 @@ func TestPathChooser(t *testing.T) {
 	require.Equal(t, PathDirect, none.Choose(ctx, "db.example.com", true, true))
 	require.False(t, none.Relay())
 }
+
+// Decide tells a network that changed from a check that failed: only a
+// database host that resolves outside the fake range is not web-only, and
+// a lookup or HTTPS failure cannot tell.
+func TestWebOnlyDecide(t *testing.T) {
+	t.Parallel()
+	httpsDown := func(context.Context, string) bool { return false }
+	for name, c := range map[string]struct {
+		dns         map[string]string
+		https       func(context.Context, string) bool
+		webOnly, ok bool
+	}{
+		"web-only":                 {map[string]string{"db.example.com": "198.18.0.1", relayControlHost(): "198.18.0.1"}, httpsOK, true, true},
+		"no longer web-only":       {map[string]string{"db.example.com": "203.0.113.7", relayControlHost(): "203.0.113.9"}, httpsOK, false, true},
+		"the lookup fails":         {map[string]string{relayControlHost(): "198.18.0.1"}, httpsOK, false, false},
+		"HTTPS to the relay fails": {map[string]string{"db.example.com": "198.18.0.1", relayControlHost(): "198.18.0.1"}, httpsDown, false, false},
+		"the control name is gone": {map[string]string{"db.example.com": "198.18.0.1"}, httpsOK, false, false},
+	} {
+		w := WebOnly{Resolver: resolve(c.dns), HTTPS: c.https}
+		webOnly, ok := w.Decide(context.Background(), "db.example.com")
+		require.Equal(t, c.webOnly, webOnly, name)
+		require.Equal(t, c.ok, ok, name)
+	}
+}

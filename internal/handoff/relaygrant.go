@@ -192,8 +192,21 @@ type RelayGrants struct {
 	// grant (GRANT_INVALID, GRANT_TOO_OLD), which the engine deleted: the
 	// agent is served unlinked (ACCESS_UNLINKED) until a new grant comes.
 	unlinked bool
-	token    string
-	grant    relaygrant.Grant
+	// webOnly is the web-only check of a relay grant's database (nil: the
+	// relay path, always). onDirect is set while a relay access's engine
+	// connects directly because the network is no longer web-only, as the
+	// newest check, at pathAt, found; relayLost is set when the connect
+	// service stopped accepting such a grant, for pathHost and pathPort, and
+	// webOnlyNow when the newest check found the network web-only again.
+	webOnly    func(ctx context.Context, host string) (webOnly, ok bool)
+	onDirect   bool
+	pathAt     time.Time
+	relayLost  bool
+	pathHost   string
+	pathPort   int
+	webOnlyNow bool
+	token      string
+	grant      relaygrant.Grant
 	// received is when this machine got the grant, by its own clock, and
 	// renewFrac where in the grant's life it renews. The engine never
 	// compares the connect service's iat or exp with its own clock: its
@@ -233,6 +246,11 @@ type RelayGrantOptions struct {
 	// Jitter is a random number in [0, 1), for the renewal's point in the
 	// grant's life and the wait after RATE_LIMITED; nil is math/rand.
 	Jitter func() float64
+	// WebOnly is the web-only check (handoff.WebOnly.Decide) that decides
+	// whether a relay grant's database is reached through the relay or,
+	// once the network is no longer web-only, directly; a check that cannot
+	// tell (ok false) keeps the path. nil always uses the relay.
+	WebOnly func(ctx context.Context, host string) (webOnly, ok bool)
 }
 
 // NewRelayGrants reads the stored grant. A file that does not hold a grant
@@ -249,7 +267,7 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 	// decision reads this clock.
 	clock := o.Now
 	now := func() time.Time { return clock().Round(0) }
-	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: now, log: o.Log, jitter: o.Jitter}
+	g := &RelayGrants{file: o.File, renewer: o.Renewer, engineID: o.EngineID, agent: o.Agent, now: now, log: o.Log, jitter: o.Jitter, webOnly: o.WebOnly}
 	if g.jitter == nil {
 		g.jitter = rand.Float64
 	}
@@ -265,11 +283,7 @@ func NewRelayGrants(o RelayGrantOptions) *RelayGrants {
 			g.log.Warn("the stored database relay grant is not one for this engine and agent; the relay is not used")
 			break
 		}
-		g.token, g.grant = token, gr
-		if gr.Direct {
-			// Only a direct access's ended access is kept across restarts.
-			g.refused = refusalOf(refused)
-		}
+		g.token, g.grant, g.refused = token, gr, refusalOf(refused)
 		g.stamp(loadedAt(gr, g.now()))
 	}
 	return g
@@ -323,13 +337,32 @@ func (g *RelayGrants) Expires() time.Time {
 // nothing is stored; a direct access's grant is AdoptDirect's). It replaces
 // any grant stored before.
 func (g *RelayGrants) Adopt(token string, a setupcode.Address) error {
+	return g.adopt(token, a, false)
+}
+
+// AdoptOnDirectPath is Adopt for a relay grant whose collect found the
+// network no longer web-only: the engine connects directly, and keeps and
+// renews the grant meanwhile (CONTRACT.md, A relay access on the direct
+// path).
+func (g *RelayGrants) AdoptOnDirectPath(token string, a setupcode.Address) error {
+	return g.adopt(token, a, true)
+}
+
+// adopt stores token, a relay grant, on the path the collect chose.
+func (g *RelayGrants) adopt(token string, a setupcode.Address, onDirect bool) error {
 	gr, err := g.ours(token, a)
 	if err != nil || gr.Direct {
 		return ErrGrantNotOurs
 	}
 	g.stepTurn <- struct{}{}
 	defer func() { <-g.stepTurn }()
-	return g.store(token, gr)
+	if err := g.store(token, gr); err != nil {
+		return err
+	}
+	g.mu.Lock()
+	g.onDirect, g.pathAt = onDirect, g.now()
+	g.mu.Unlock()
+	return nil
 }
 
 // ours is token parsed, once it is a grant for this engine and agent and
@@ -352,6 +385,7 @@ func (g *RelayGrants) store(token string, gr relaygrant.Grant) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.token, g.grant, g.refused, g.unlinked, g.failures, g.retryAt, g.last, g.lastAt = token, gr, nil, false, 0, time.Time{}, RelayOutcome{}, time.Time{}
+	g.onDirect, g.pathAt, g.relayLost, g.webOnlyNow = false, time.Time{}, false, false
 	g.stamp(g.now())
 	return nil
 }
@@ -376,15 +410,31 @@ func (g *RelayGrants) forget() error {
 		return fmt.Errorf("remove the database relay grant: %w", err)
 	}
 	g.token, g.grant, g.refused, g.failures, g.retryAt = "", relaygrant.Grant{}, nil, 0, time.Time{}
+	g.onDirect, g.pathAt = false, time.Time{}
 	return nil
 }
 
 // Matches reports whether the stored grant is a relay grant that names host
-// and port: a direct access's grant never carries a connection.
+// and port and the engine uses the relay for it: a direct access's grant,
+// and a relay grant while the network is no longer web-only, never carry a
+// connection.
 func (g *RelayGrants) Matches(host string, port int) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.token != "" && !g.grant.Direct && g.grant.Matches(host, port)
+	return g.token != "" && !g.directPath() && g.grant.Matches(host, port)
+}
+
+// directPath reports whether the engine reaches the grant's database
+// directly: a direct access's grant, or a relay grant while the network is
+// no longer web-only. mu is held.
+func (g *RelayGrants) directPath() bool { return g.grant.Direct || g.onDirect }
+
+// DirectPath is directPath for a new connection: its grant is never
+// presented to a relay.
+func (g *RelayGrants) DirectPath() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.directPath()
 }
 
 // Token is the grant a new connection presents, "" when there is none.
@@ -441,6 +491,7 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	}
 	defer func() { <-g.stepTurn }()
 	g.follow()
+	g.ChoosePath(ctx)
 	now := g.now()
 	if !g.due(now) {
 		return g.wait(now)
@@ -450,9 +501,9 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	// (received plus its life), never from its signed exp. A direct
 	// access's grant renews at any age: the connect service skips the
 	// check for it.
-	token, old, expired := g.token, g.grant, g.localExpiry()
+	token, old, expired, onDirect := g.token, g.grant, g.localExpiry(), g.onDirect
 	g.mu.Unlock()
-	if !old.Direct && now.After(expired.Add(grantRenewWindow)) {
+	if !old.Direct && !onDirect && now.After(expired.Add(grantRenewWindow)) {
 		g.refuse(ErrGrantTooOld)
 		return grantRecheck
 	}
@@ -467,11 +518,13 @@ func (g *RelayGrants) Step(ctx context.Context) time.Duration {
 	switch {
 	case err == nil:
 		g.log.Info("renewed the database relay grant")
-	case old.Direct && endsAccess(err):
+	case endsAccess(err):
 		g.stop(token, err)
-	case old.Direct && (errors.Is(err, ErrGrantTooOld) || errors.Is(err, ErrGrantInvalid)):
-		g.unlink(err)
-	case !old.Direct && renewalRefused(err):
+	case (old.Direct || onDirect) && (errors.Is(err, ErrGrantTooOld) || errors.Is(err, ErrGrantInvalid)):
+		g.unlink(old, err)
+	case !old.Direct && !onDirect && renewalRefused(err):
+		// On the direct path PLAN stops nothing: the engine keeps renewing,
+		// as for a direct grant, with the backoff below.
 		g.refuse(err)
 	case errors.As(err, &rl):
 		// The engine's agents share one renewal rate at the connect
@@ -626,6 +679,9 @@ type relayView struct {
 	last    RelayOutcome
 	lastAt  time.Time
 	now     time.Time
+	// onDirect: the engine connects directly; only an ended access is a
+	// problem then.
+	onDirect bool
 }
 
 func (r *RelayReport) view() (relayView, bool) {
@@ -635,14 +691,14 @@ func (r *RelayReport) view() (relayView, bool) {
 	if g.token == "" || g.grant.Direct || !g.grant.Matches(r.host, r.port) {
 		return relayView{}, false
 	}
-	return relayView{grant: g.grant, expires: g.localExpiry(), refused: g.refused, last: g.last, lastAt: g.lastAt, now: g.now()}, true
+	return relayView{grant: g.grant, expires: g.localExpiry(), refused: g.refused, last: g.last, lastAt: g.lastAt, now: g.now(), onDirect: g.onDirect}, true
 }
 
 // Status is status.relay, nil when the agent's database is not reached
 // through the relay.
 func (r *RelayReport) Status() *guidance.RelayStatus {
 	v, ok := r.view()
-	if !ok {
+	if !ok || v.onDirect {
 		return nil
 	}
 	state := RelayConnected
@@ -655,6 +711,12 @@ func (r *RelayReport) Status() *guidance.RelayStatus {
 // problem is the status problem the view calls for, "" for none.
 func (v relayView) problem() string {
 	switch {
+	case v.onDirect && endsAccess(v.refused):
+		return ProblemRelayGrantRevoked
+	case v.onDirect:
+		// The relay's limits and dials do not apply to a direct
+		// connection.
+		return ""
 	case errors.Is(v.refused, ErrGrantPlan):
 		return ProblemRelayPlanLimit
 	case v.refused != nil:

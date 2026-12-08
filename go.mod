@@ -56,6 +56,6 @@ require (
 // Release candidates sort above their release in Go module order, so
 // go install ...@latest would pick one. They are test builds: retract them.
 retract (
-	[v0.1.0-alpha-rc.1, v0.1.0-alpha-rc.99]
 	[v0.2.0-alpha-rc.1, v0.2.0-alpha-rc.99]
+	[v0.1.0-alpha-rc.1, v0.1.0-alpha-rc.99]
 )

@@ -70,6 +70,7 @@ func TestInitRemotePinsBeforeLogin(t *testing.T) {
 	var out, errb bytes.Buffer
 	c := newIO(context.Background(), cli.Stdio{In: strings.NewReader(""), Out: &out, Err: &errb}, func(string) string { return "" })
 	c.Probe, c.Host = noNetworkProbe, systemSocketHost(t)
+	c.StartEngine = nil // the starter would run the test binary
 	c.AgentLogin = func(ctx context.Context, dsn string) (cli.AgentConn, error) {
 		events = append(events, "login")
 		return nil, handoff.ErrLoginRefused

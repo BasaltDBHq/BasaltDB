@@ -354,7 +354,7 @@ func (r *remoteInit) sameLogin(c *Credential) bool {
 // directly (loginDirect). A refused login is not an error: the role cannot
 // log in. A database no path reaches is a ReachError, and changes nothing.
 func (r *remoteInit) login(pending, cred *Credential) error {
-	a, ok, note := r.engineCheck()
+	a, ok, note := r.engineCheck(cred)
 	if ok {
 		return r.takeEngineAccess(a, pending, cred)
 	}

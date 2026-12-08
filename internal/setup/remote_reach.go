@@ -102,10 +102,14 @@ func reachError(cause error, engineNote string) error {
 
 // engineCheck asks the engine to check the access, starting it when none
 // runs and this run may start it. ok is false when no engine checked it;
-// note then says why, for the error when the direct login fails too.
-func (r *remoteInit) engineCheck() (a EngineAccess, ok bool, note string) {
-	if r.entry == nil {
-		return EngineAccess{}, false, "" // the engine serves no such agent yet
+// note then says why, for the error when the direct login fails too. The
+// engine checks its own credential, so it is asked only when the credential
+// file names this run's database and role (cred), and not while a
+// connect-only setup waits (an engine finishing a confirmation it stopped
+// in takes the agent's lock, which this run holds).
+func (r *remoteInit) engineCheck(cred *Credential) (a EngineAccess, ok bool, note string) {
+	if r.entry == nil || cred == nil || (r.entry.Setup != nil && r.entry.Setup.ConnectOnly()) {
+		return EngineAccess{}, false, ""
 	}
 	socket := config.SocketPath(r.settings.SocketDir, r.f.Agent)
 	setupID := ""

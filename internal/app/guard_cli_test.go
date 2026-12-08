@@ -26,6 +26,7 @@ func cliOn(t *testing.T, h *fakeHost, env map[string]string, stdin string, args 
 	c := newIO(context.Background(), cli.Stdio{In: strings.NewReader(stdin), Out: &stdout, Err: &stderr},
 		func(k string) string { return env[k] })
 	c.Host = h
+	c.StartEngine = nil // the starter would run the test binary
 	code := runGuard(c, args)
 	return result{code, stdout.String(), stderr.String()}
 }

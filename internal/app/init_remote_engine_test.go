@@ -336,3 +336,27 @@ func TestInitRemoteDoesNotAskTheEngineAboutAnotherRole(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []string{string(bytes.TrimSpace(pending))}, dialed, "only .pending logs in")
 }
+
+// An access ended in the BasaltVault account stops the agent, and status
+// sends the agent to basalt init --remote for a new link: init takes the
+// engine's ACCESS_REVOKED as a role that cannot log in and makes the new
+// code, with no direct login and no unreachable error.
+func TestInitRemoteMakesANewLinkForARevokedAccess(t *testing.T) {
+	t.Parallel()
+	cfg, credFile := installedBot(t)
+	cred, err := os.ReadFile(credFile)
+	require.NoError(t, err)
+	r := runWithEngine(t, cfg, func(string) (cli.AccessCheck, error) {
+		return cli.AccessCheck{}, &toolresult.ToolError{Code: "UNAVAILABLE", Reason: "ACCESS_REVOKED", Message: "The database access was ended in the BasaltVault account."}
+	})
+	require.NoError(t, r.err, r.stderr)
+	require.Empty(t, r.dialed, "no direct login")
+	p := decoded(t, r.res.Code)
+	require.Equal(t, setupcode.KindAgent, p.Kind)
+	require.True(t, p.HasVerifier(), "a new password, as for a refused login")
+	require.NotEmpty(t, r.res.ConnectURL, "the connect link")
+	got, err := os.ReadFile(credFile)
+	require.NoError(t, err)
+	require.Equal(t, string(cred), string(got), "the credential file is unchanged")
+	require.FileExists(t, credFile+config.PendingSuffix, "the new password waits in .pending")
+}

@@ -129,9 +129,16 @@ func (r *remoteInit) engineCheck(cred *Credential) (a EngineAccess, ok bool, not
 			a, err = r.askEngine(socket, setupID)
 		}
 	}
+	var te *toolresult.ToolError
 	switch {
 	case err == nil:
 		return a, true, ""
+	case errors.As(err, &te) && te.Reason == guidance.ReasonAccessRevoked:
+		// The access was ended in the BasaltVault account and the engine
+		// stopped the agent: status tells the agent to run init for a new
+		// link, so the role counts as one that cannot log in, as a refused
+		// login does, with no direct login.
+		return EngineAccess{Login: EngineLoginRefused}, true, ""
 	case errors.Is(err, ErrEngineNotRunning), errors.Is(err, ErrNoEngineCheck):
 		return EngineAccess{}, false, ""
 	}

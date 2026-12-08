@@ -38,6 +38,9 @@ func InitRemote(ctx context.Context, env RemoteEnv, h RemoteHost, f RemoteFlags)
 	}
 	res, err := r.run()
 	r.unlock()
+	if err != nil {
+		r.discard()
+	}
 	return res, err
 }
 
@@ -126,16 +129,61 @@ type remoteInit struct {
 	// this run makes an AGENT code with no change, marked
 	// certificateChanged, never a new password.
 	certChanged bool
+	// made are the paths a root run created (made before it opened them):
+	// a run that fails before writing engine.json removes them again.
+	made madePaths
+	// wroteConfig: engine.json was written, so nothing is removed.
+	wroteConfig bool
+}
+
+// madePaths is what a root run found missing and then created: the config
+// directory, agents/ and the credential's lock file.
+type madePaths struct {
+	configDir, agentsDir, lock string
+}
+
+// noteMissing records the paths of dir, agentsDir and lock that do not
+// exist yet.
+func noteMissing(dir, agentsDir, lock string) madePaths {
+	var m madePaths
+	for _, e := range []struct {
+		path string
+		to   *string
+	}{{dir, &m.configDir}, {agentsDir, &m.agentsDir}, {lock, &m.lock}} {
+		if _, err := os.Lstat(e.path); errors.Is(err, fs.ErrNotExist) {
+			*e.to = e.path
+		}
+	}
+	return m
+}
+
+// discard removes what a root run created when it failed before writing
+// engine.json, so a later init as a user does not meet a leftover config
+// directory. Directories go only while empty. Call it after the files are
+// closed.
+func (r *remoteInit) discard() {
+	if r.wroteConfig {
+		return
+	}
+	// Lock file, then agents/, then the config directory: each only if this
+	// run made it, and a directory only while it is empty.
+	for _, p := range []string{r.made.lock, r.made.agentsDir, r.made.configDir} {
+		if p != "" {
+			_ = os.Remove(p)
+		}
+	}
 }
 
 func newRemoteInit(ctx context.Context, env RemoteEnv, h RemoteHost, f RemoteFlags) (*remoteInit, error) {
 	r := &remoteInit{ctx: ctx, env: env, host: h, f: f}
 	if err := r.paths(); err != nil {
+		r.discard()
 		return nil, err
 	}
 	unlock, err := r.files.Lock(r.credFile + config.LockSuffix)
 	if err != nil {
 		r.files.Close()
+		r.discard()
 		return nil, err
 	}
 	r.unlock = func() {
@@ -147,6 +195,7 @@ func newRemoteInit(ctx context.Context, env RemoteEnv, h RemoteHost, f RemoteFla
 	}
 	if err := r.connection(); err != nil {
 		r.unlock()
+		r.discard()
 		return nil, err
 	}
 	return r, nil
@@ -276,6 +325,7 @@ func (r *remoteInit) paths() error {
 				"The engine runs as uid %d and records you as its person; restart its service after this run\n",
 				dir, trusted, r.settings.PersonUIDs[0], config.ModeService, trusted)
 		}
+		r.made = noteMissing(dir, filepath.Dir(r.credFile), r.credFile+config.LockSuffix)
 		files, err := r.host.OpenRootCredFiles(filepath.Dir(r.credFile), trusted)
 		if err != nil {
 			return err
@@ -696,6 +746,7 @@ func (r *remoteInit) writeConfig(s *config.Setup) error {
 	if err != nil {
 		return err
 	}
+	r.wroteConfig = true
 	fmt.Fprint(r.env.Stderr(), r.serviceNote)
 	fmt.Fprint(r.env.Stderr(), remoteVaultLine(v))
 	r.connectBudget = 0

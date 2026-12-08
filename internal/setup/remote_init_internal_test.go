@@ -164,3 +164,39 @@ func TestRootWriteConfigUsesTheOpenedConfigDir(t *testing.T) {
 	require.Equal(t, "/run/basalt", d.settings[0].SocketDir)
 	require.NoFileExists(t, filepath.Join(dir, "engine.json"), "nothing is written by path")
 }
+
+// A root run that failed before writing engine.json removes the config
+// directory, agents/ and the lock file it made, and nothing it did not.
+func TestInitRemoteDiscardRemovesWhatTheRunMade(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	dir := filepath.Join(root, "basalt")
+	agents := filepath.Join(dir, "agents")
+	lock := filepath.Join(agents, "bot.url.lock")
+
+	made := noteMissing(dir, agents, lock)
+	require.NoError(t, os.MkdirAll(agents, 0o700))
+	require.NoError(t, os.WriteFile(lock, nil, 0o600))
+	(&remoteInit{made: made}).discard()
+	_, err := os.Lstat(dir)
+	require.ErrorIs(t, err, os.ErrNotExist)
+
+	// A directory that existed before the run stays, with its files.
+	require.NoError(t, os.MkdirAll(agents, 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "engine.json"), []byte("{}"), 0o600))
+	made = noteMissing(dir, agents, lock)
+	require.NoError(t, os.WriteFile(lock, nil, 0o600))
+	(&remoteInit{made: made}).discard()
+	_, err = os.Lstat(lock)
+	require.ErrorIs(t, err, os.ErrNotExist, "the lock this run made goes")
+	_, err = os.Lstat(filepath.Join(dir, "engine.json"))
+	require.NoError(t, err, "the config stays")
+	_, err = os.Lstat(agents)
+	require.NoError(t, err, "a directory that existed stays")
+
+	// Nothing goes once engine.json is written.
+	require.NoError(t, os.WriteFile(lock, nil, 0o600))
+	(&remoteInit{made: madePaths{lock: lock}, wroteConfig: true}).discard()
+	_, err = os.Lstat(lock)
+	require.NoError(t, err)
+}

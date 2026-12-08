@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- A setup code whose agent role already exists on the database (`ROLE_EXISTS`) now says the name is already used there, maybe by another computer, and to set up again with a different access name. It no longer says to ask for a new code, which meets the same refusal.
+- `basalt init` as a user no longer refuses with "the engine config exists already" when it cannot read the system config path (permission denied): it says it cannot tell and how to check. An init that fails before writing `engine.json` removes the config directory and lock file it created.
+- The engine's restart log line says whether a new binary or a changed config caused it, and its start line says it watches its binary for an upgrade instead of saying it restarts onto one.
+
 ## [0.2.0-alpha] - 2026-12-08
 
 ### Added

@@ -268,6 +268,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 		env.removal = restart.Removal
 	}
 	restart.Upgrade = engine.UpgradeOrReload(restart.Upgrade, reload, reloading)
+	restart.Reloading = reloading
 	if ev.Client != nil {
 		env.relay, env.relayLinks = ev.Client, relay
 	}

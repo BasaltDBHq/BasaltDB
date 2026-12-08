@@ -39,7 +39,7 @@ func osRestart(log *slog.Logger) engine.BinaryRestart {
 		return engine.BinaryRestart{}
 	}
 	path = w.Path()
-	log.Info("the engine restarts onto an upgraded binary installed at its path", "path", path)
+	log.Info("the engine watches its binary for an upgrade and restarts onto it when one is installed", "path", path)
 	argv := slices.Clone(os.Args)
 	return engine.BinaryRestart{Upgrade: w.Wait, Exec: func() error {
 		if err := w.Recheck(); err != nil {

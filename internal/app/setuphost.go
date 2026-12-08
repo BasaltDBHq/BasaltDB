@@ -2,9 +2,7 @@ package app
 
 import (
 	"context"
-	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"time"
 
@@ -127,21 +125,9 @@ func (h setupHost) OpenRootCredFiles(dir string, trusted int) (setup.CredFiles, 
 	return credfiles.OpenRootCredFiles(h, dir, trusted)
 }
 
-func (setupHost) MissingPaths(paths []string) []string {
-	var missing []string
-	for _, p := range paths {
-		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
-			missing = append(missing, p)
-		}
-	}
-	return missing
-}
+func (setupHost) MissingPaths(paths []string) []string { return credfiles.MissingPaths(paths) }
 
-func (setupHost) RemoveMade(paths []string) {
-	for _, p := range paths {
-		_ = os.Remove(p)
-	}
-}
+func (setupHost) RemoveMade(paths []string) { credfiles.RemoveMade(paths) }
 
 func (setupHost) RootTrustedOwner(dir string) (int, error) { return credfiles.RootTrustedOwner(dir) }
 

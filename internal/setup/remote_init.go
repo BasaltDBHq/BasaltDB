@@ -131,30 +131,9 @@ type remoteInit struct {
 	certChanged bool
 	// made are the paths a root run created (made before it opened them):
 	// a run that fails before writing engine.json removes them again.
-	made madePaths
+	made []string
 	// wroteConfig: engine.json was written, so nothing is removed.
 	wroteConfig bool
-}
-
-// madePaths is what a root run found missing and then created: the config
-// directory, agents/ and the credential's lock file.
-type madePaths struct {
-	configDir, agentsDir, lock string
-}
-
-// noteMissing records the paths of dir, agentsDir and lock that do not
-// exist yet.
-func noteMissing(dir, agentsDir, lock string) madePaths {
-	var m madePaths
-	for _, e := range []struct {
-		path string
-		to   *string
-	}{{dir, &m.configDir}, {agentsDir, &m.agentsDir}, {lock, &m.lock}} {
-		if _, err := os.Lstat(e.path); errors.Is(err, fs.ErrNotExist) {
-			*e.to = e.path
-		}
-	}
-	return m
 }
 
 // discard removes what a root run created when it failed before writing
@@ -166,12 +145,8 @@ func (r *remoteInit) discard() {
 		return
 	}
 	// Lock file, then agents/, then the config directory: each only if this
-	// run made it, and a directory only while it is empty.
-	for _, p := range []string{r.made.lock, r.made.agentsDir, r.made.configDir} {
-		if p != "" {
-			_ = os.Remove(p)
-		}
-	}
+	// run made it.
+	r.host.RemoveMade(r.made)
 }
 
 func newRemoteInit(ctx context.Context, env RemoteEnv, h RemoteHost, f RemoteFlags) (*remoteInit, error) {
@@ -325,7 +300,8 @@ func (r *remoteInit) paths() error {
 				"The engine runs as uid %d and records you as its person; restart its service after this run\n",
 				dir, trusted, r.settings.PersonUIDs[0], config.ModeService, trusted)
 		}
-		r.made = noteMissing(dir, filepath.Dir(r.credFile), r.credFile+config.LockSuffix)
+		// Lock file first, then agents/, then the config directory.
+		r.made = r.host.MissingPaths([]string{r.credFile + config.LockSuffix, filepath.Dir(r.credFile), dir})
 		files, err := r.host.OpenRootCredFiles(filepath.Dir(r.credFile), trusted)
 		if err != nil {
 			return err

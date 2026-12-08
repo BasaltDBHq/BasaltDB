@@ -165,6 +165,25 @@ func TestRootWriteConfigUsesTheOpenedConfigDir(t *testing.T) {
 	require.NoFileExists(t, filepath.Join(dir, "engine.json"), "nothing is written by path")
 }
 
+// fsHost is the two path ports of RemoteHost on the real files of a test.
+type fsHost struct{ RemoteHost }
+
+func (fsHost) MissingPaths(paths []string) []string {
+	var m []string
+	for _, p := range paths {
+		if _, err := os.Lstat(p); os.IsNotExist(err) {
+			m = append(m, p)
+		}
+	}
+	return m
+}
+
+func (fsHost) RemoveMade(paths []string) {
+	for _, p := range paths {
+		_ = os.Remove(p)
+	}
+}
+
 // A root run that failed before writing engine.json removes the config
 // directory, agents/ and the lock file it made, and nothing it did not.
 func TestInitRemoteDiscardRemovesWhatTheRunMade(t *testing.T) {
@@ -173,20 +192,21 @@ func TestInitRemoteDiscardRemovesWhatTheRunMade(t *testing.T) {
 	dir := filepath.Join(root, "basalt")
 	agents := filepath.Join(dir, "agents")
 	lock := filepath.Join(agents, "bot.url.lock")
+	h := fsHost{}
 
-	made := noteMissing(dir, agents, lock)
+	made := h.MissingPaths([]string{lock, agents, dir})
 	require.NoError(t, os.MkdirAll(agents, 0o700))
 	require.NoError(t, os.WriteFile(lock, nil, 0o600))
-	(&remoteInit{made: made}).discard()
+	(&remoteInit{host: h, made: made}).discard()
 	_, err := os.Lstat(dir)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
 	// A directory that existed before the run stays, with its files.
 	require.NoError(t, os.MkdirAll(agents, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "engine.json"), []byte("{}"), 0o600))
-	made = noteMissing(dir, agents, lock)
+	made = h.MissingPaths([]string{lock, agents, dir})
 	require.NoError(t, os.WriteFile(lock, nil, 0o600))
-	(&remoteInit{made: made}).discard()
+	(&remoteInit{host: h, made: made}).discard()
 	_, err = os.Lstat(lock)
 	require.ErrorIs(t, err, os.ErrNotExist, "the lock this run made goes")
 	_, err = os.Lstat(filepath.Join(dir, "engine.json"))
@@ -196,7 +216,7 @@ func TestInitRemoteDiscardRemovesWhatTheRunMade(t *testing.T) {
 
 	// Nothing goes once engine.json is written.
 	require.NoError(t, os.WriteFile(lock, nil, 0o600))
-	(&remoteInit{made: madePaths{lock: lock}, wroteConfig: true}).discard()
+	(&remoteInit{host: h, made: []string{lock}, wroteConfig: true}).discard()
 	_, err = os.Lstat(lock)
 	require.NoError(t, err)
 }

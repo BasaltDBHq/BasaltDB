@@ -30,6 +30,7 @@ func (p *recordingPassword) Set(pw string) { p.set = append(p.set, pw) }
 type recordedLogin struct{}
 
 func (recordedLogin) SetupRecorded(context.Context, uuid.UUID) (bool, error) { return true, nil }
+func (recordedLogin) GuardVersion(context.Context) (int, error)              { return 0, nil }
 func (recordedLogin) Close(context.Context) error                            { return nil }
 
 // rootLayout is a config directory as basalt init writes it: engine.json

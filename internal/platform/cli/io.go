@@ -102,7 +102,39 @@ type IO struct {
 	// reaches the web but not a database (basalt init --remote marks a
 	// connect-only code with it). nil is false.
 	WebOnly func(ctx context.Context) bool
+	// CheckAccess asks the engine at the agent's socket to check the
+	// access's role on its own database path (basalt init --remote;
+	// shim.CheckAccess outside tests). Its errors wrap ErrEngineNotRunning
+	// or ErrNoAccessCheck, or are the engine's tool error. nil asks no
+	// engine.
+	CheckAccess func(ctx context.Context, socket, setupID string) (AccessCheck, error)
+	// StartEngine starts the engine of the config at configPath as basalt
+	// mcp does, and returns once the agent's socket answers; ErrNoStart when
+	// this run may not start it (a service config, root, a config another
+	// user owns). nil starts none.
+	StartEngine func(ctx context.Context, configPath, socket string, cfg *config.Config) error
 }
+
+// AccessCheck is the engine's answer to basalt init --remote's check of the
+// access's role (CONTRACT.md, Setup, basalt init --remote).
+type AccessCheck struct {
+	Login         string
+	GuardVersion  int
+	SetupRecorded bool
+}
+
+// ErrEngineNotRunning: no engine answered on the agent's socket, so nothing
+// was checked.
+var ErrEngineNotRunning = errors.New("no engine answers on the database access's socket")
+
+// ErrNoAccessCheck: an engine answered but did not check the access (it is
+// older, restarting, has no database for the agent yet, or the socket is
+// another OS user's), so nothing was checked.
+var ErrNoAccessCheck = errors.New("the engine did not check the access")
+
+// ErrNoStart: this run may not start the engine (a service config, root,
+// or a config another user owns).
+var ErrNoStart = errors.New("basalt does not start this engine itself")
 
 // Fail prints err and returns its exit code. An error can carry database
 // text (a Postgres detail quotes the values an agent wrote), so it is

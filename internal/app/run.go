@@ -430,7 +430,8 @@ func startAgents(ctx context.Context, cfg config.Config, env agentEnv, uids map[
 			Name:       a.Name,
 			UID:        uids[a.Name],
 			SocketPath: cfg.SocketPath(a.Name),
-			Server:     mcpServer{mcpserver.NewServer(env.serverInfo(rt.svc.UpdateNotice, log.With("agent", a.Name)), AgentTools(rt.svc)...).WithUploads(env.requests.uploads(a.Name, rt.svc.PluginUploadsServed))},
+			Server: mcpServer{mcpserver.NewServer(env.serverInfo(rt.svc.UpdateNotice, log.With("agent", a.Name)), AgentTools(rt.svc)...).
+				WithUploads(env.requests.uploads(a.Name, rt.svc.PluginUploadsServed)).WithAccessCheck(rt.access)},
 		})
 	}
 	return out, nil
@@ -538,6 +539,9 @@ type agentRuntime struct {
 	run   func(context.Context)
 	// home is the database the agent uses, for the home page.
 	home homeDB
+	// access is basalt init --remote's check of the agent's role on the
+	// agent's own database path; nil for a connect-only agent.
+	access mcpserver.AccessChecker
 }
 
 // agentEnv is what every agent's runtime shares.
@@ -794,9 +798,10 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 	svc := NewService(deps)
 	runs := bothRuns(newRepin(env, a, pool.Config().ConnConfig, log), newSelfRemove(env, a, pool.Config().ConnConfig, files.ReadCredential, log))
 	return agentRuntime{
-		svc:  svc,
-		run:  runs,
-		home: homeDBOf(cc),
+		svc:    svc,
+		run:    runs,
+		home:   homeDBOf(cc),
+		access: accessServer{handoff.AccessCheck{Own: probe, Pending: finisher}},
 		upkeep: ledger.New(a.Name, buildinfo.Version, ledger.StoreSet{Store: postgres.NewUpkeep(pool)}, log, time.Now).WithPins(env.pins).WithRLSCache(blind).
 			WithOperatedBy(env.cfg.OperatedBy).WithGate(svc.AdmitTick).
 			WithPII(pii.NewWatch(a.Name, classes, pii.StoreSet{Classes: classStore}, log.With("component", "pii"))),

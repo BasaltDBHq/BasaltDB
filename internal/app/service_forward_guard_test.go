@@ -520,6 +520,7 @@ func (s *Service) InATest() int { n := 1; return n }
 // each stays: joining two adapters is the composition root's job, as
 // serviceWiring's building is. An entry that matches nothing fails.
 var portGlue = map[string]string{
+	"accessServer.CheckAccess":   "the agent's socket (platform inbound) may not import the handoff service: app turns the access check's answer into the socket's type",
 	"sessionDispatcher.Dispatch": "the Vault channel (outbound) and the pages API (inbound) may not import each other: app turns the channel's link, request and response into the pages' types and back",
 }
 

@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
+	"github.com/basaltdbhq/basaltdb/internal/platform/mcpserver"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/guard"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/pgdial"
 	"github.com/basaltdbhq/basaltdb/internal/platform/postgres/store"
@@ -22,7 +23,20 @@ func (c agentConn) SetupRecorded(ctx context.Context, id uuid.UUID) (bool, error
 	return guard.SetupRecorded(ctx, c.conn, id)
 }
 
+func (c agentConn) GuardVersion(ctx context.Context) (int, error) {
+	return guard.AgentVersion(ctx, c.conn)
+}
+
 func (c agentConn) Close(ctx context.Context) error { return c.conn.Close(ctx) }
+
+// accessServer is an agent's access check as its socket serves it
+// (mcpserver.AccessChecker).
+type accessServer struct{ check handoff.AccessCheck }
+
+func (s accessServer) CheckAccess(ctx context.Context, setupID string) (mcpserver.Access, error) {
+	a, err := s.check.Check(ctx, setupID)
+	return mcpserver.Access(a), err
+}
 
 // connectAgent logs in with dsn for the setup finisher, through the
 // database relay with the agent's own relay when its grant names the

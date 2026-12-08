@@ -630,6 +630,116 @@ func (x *UploadPluginPartResponse) GetSize() int64 {
 	return 0
 }
 
+type CheckAccessRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The agent's pending setup id (engine.json), "" when none.
+	SetupId       string `protobuf:"bytes,1,opt,name=setup_id,json=setupId,proto3" json:"setup_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckAccessRequest) Reset() {
+	*x = CheckAccessRequest{}
+	mi := &file_basalt_agentlink_v1_agentlink_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckAccessRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckAccessRequest) ProtoMessage() {}
+
+func (x *CheckAccessRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_basalt_agentlink_v1_agentlink_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckAccessRequest.ProtoReflect.Descriptor instead.
+func (*CheckAccessRequest) Descriptor() ([]byte, []int) {
+	return file_basalt_agentlink_v1_agentlink_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *CheckAccessRequest) GetSetupId() string {
+	if x != nil {
+		return x.SetupId
+	}
+	return ""
+}
+
+type CheckAccessResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// OWN: the engine's credential logs in. PENDING: the engine's credential
+	// is refused and the .pending one logs in. REFUSED: the database refuses
+	// both (or the one there is).
+	Login string `protobuf:"bytes,1,opt,name=login,proto3" json:"login,omitempty"`
+	// The guard version the login reads, 0 when REFUSED or none is installed.
+	GuardVersion int32 `protobuf:"varint,2,opt,name=guard_version,json=guardVersion,proto3" json:"guard_version,omitempty"`
+	// Whether the login finds setup_id recorded; false when REFUSED.
+	SetupRecorded bool `protobuf:"varint,3,opt,name=setup_recorded,json=setupRecorded,proto3" json:"setup_recorded,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckAccessResponse) Reset() {
+	*x = CheckAccessResponse{}
+	mi := &file_basalt_agentlink_v1_agentlink_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckAccessResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckAccessResponse) ProtoMessage() {}
+
+func (x *CheckAccessResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_basalt_agentlink_v1_agentlink_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckAccessResponse.ProtoReflect.Descriptor instead.
+func (*CheckAccessResponse) Descriptor() ([]byte, []int) {
+	return file_basalt_agentlink_v1_agentlink_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *CheckAccessResponse) GetLogin() string {
+	if x != nil {
+		return x.Login
+	}
+	return ""
+}
+
+func (x *CheckAccessResponse) GetGuardVersion() int32 {
+	if x != nil {
+		return x.GuardVersion
+	}
+	return 0
+}
+
+func (x *CheckAccessResponse) GetSetupRecorded() bool {
+	if x != nil {
+		return x.SetupRecorded
+	}
+	return false
+}
+
 // ToolError is the detail of an upload call's refusal: the tool error body
 // the agent gets, as JSON.
 type ToolError struct {
@@ -641,7 +751,7 @@ type ToolError struct {
 
 func (x *ToolError) Reset() {
 	*x = ToolError{}
-	mi := &file_basalt_agentlink_v1_agentlink_proto_msgTypes[11]
+	mi := &file_basalt_agentlink_v1_agentlink_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -653,7 +763,7 @@ func (x *ToolError) String() string {
 func (*ToolError) ProtoMessage() {}
 
 func (x *ToolError) ProtoReflect() protoreflect.Message {
-	mi := &file_basalt_agentlink_v1_agentlink_proto_msgTypes[11]
+	mi := &file_basalt_agentlink_v1_agentlink_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -666,7 +776,7 @@ func (x *ToolError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ToolError.ProtoReflect.Descriptor instead.
 func (*ToolError) Descriptor() ([]byte, []int) {
-	return file_basalt_agentlink_v1_agentlink_proto_rawDescGZIP(), []int{11}
+	return file_basalt_agentlink_v1_agentlink_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ToolError) GetJson() []byte {
@@ -717,15 +827,22 @@ const file_basalt_agentlink_v1_agentlink_proto_rawDesc = "" +
 	"\x04data\x18\x04 \x01(\fR\x04data\"B\n" +
 	"\x18UploadPluginPartResponse\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
-	"\x04size\x18\x02 \x01(\x03R\x04size\"\x1f\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\"/\n" +
+	"\x12CheckAccessRequest\x12\x19\n" +
+	"\bsetup_id\x18\x01 \x01(\tR\asetupId\"w\n" +
+	"\x13CheckAccessResponse\x12\x14\n" +
+	"\x05login\x18\x01 \x01(\tR\x05login\x12#\n" +
+	"\rguard_version\x18\x02 \x01(\x05R\fguardVersion\x12%\n" +
+	"\x0esetup_recorded\x18\x03 \x01(\bR\rsetupRecorded\"\x1f\n" +
 	"\tToolError\x12\x12\n" +
-	"\x04json\x18\x01 \x01(\fR\x04json2\xfc\x03\n" +
+	"\x04json\x18\x01 \x01(\fR\x04json2\xde\x04\n" +
 	"\x10AgentLinkService\x12N\n" +
 	"\x05Hello\x12!.basalt.agentlink.v1.HelloRequest\x1a\".basalt.agentlink.v1.HelloResponse\x12Z\n" +
 	"\tListTools\x12%.basalt.agentlink.v1.ListToolsRequest\x1a&.basalt.agentlink.v1.ListToolsResponse\x12W\n" +
 	"\bCallTool\x12$.basalt.agentlink.v1.CallToolRequest\x1a%.basalt.agentlink.v1.CallToolResponse\x12r\n" +
 	"\x11BeginPluginUpload\x12-.basalt.agentlink.v1.BeginPluginUploadRequest\x1a..basalt.agentlink.v1.BeginPluginUploadResponse\x12o\n" +
-	"\x10UploadPluginPart\x12,.basalt.agentlink.v1.UploadPluginPartRequest\x1a-.basalt.agentlink.v1.UploadPluginPartResponseBTZRgithub.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1;agentlinkv1b\x06proto3"
+	"\x10UploadPluginPart\x12,.basalt.agentlink.v1.UploadPluginPartRequest\x1a-.basalt.agentlink.v1.UploadPluginPartResponse\x12`\n" +
+	"\vCheckAccess\x12'.basalt.agentlink.v1.CheckAccessRequest\x1a(.basalt.agentlink.v1.CheckAccessResponseBTZRgithub.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/agentlink/v1;agentlinkv1b\x06proto3"
 
 var (
 	file_basalt_agentlink_v1_agentlink_proto_rawDescOnce sync.Once
@@ -739,7 +856,7 @@ func file_basalt_agentlink_v1_agentlink_proto_rawDescGZIP() []byte {
 	return file_basalt_agentlink_v1_agentlink_proto_rawDescData
 }
 
-var file_basalt_agentlink_v1_agentlink_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_basalt_agentlink_v1_agentlink_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
 var file_basalt_agentlink_v1_agentlink_proto_goTypes = []any{
 	(*HelloRequest)(nil),              // 0: basalt.agentlink.v1.HelloRequest
 	(*HelloResponse)(nil),             // 1: basalt.agentlink.v1.HelloResponse
@@ -752,7 +869,9 @@ var file_basalt_agentlink_v1_agentlink_proto_goTypes = []any{
 	(*BeginPluginUploadResponse)(nil), // 8: basalt.agentlink.v1.BeginPluginUploadResponse
 	(*UploadPluginPartRequest)(nil),   // 9: basalt.agentlink.v1.UploadPluginPartRequest
 	(*UploadPluginPartResponse)(nil),  // 10: basalt.agentlink.v1.UploadPluginPartResponse
-	(*ToolError)(nil),                 // 11: basalt.agentlink.v1.ToolError
+	(*CheckAccessRequest)(nil),        // 11: basalt.agentlink.v1.CheckAccessRequest
+	(*CheckAccessResponse)(nil),       // 12: basalt.agentlink.v1.CheckAccessResponse
+	(*ToolError)(nil),                 // 13: basalt.agentlink.v1.ToolError
 }
 var file_basalt_agentlink_v1_agentlink_proto_depIdxs = []int32{
 	3,  // 0: basalt.agentlink.v1.ListToolsResponse.tools:type_name -> basalt.agentlink.v1.Tool
@@ -761,13 +880,15 @@ var file_basalt_agentlink_v1_agentlink_proto_depIdxs = []int32{
 	5,  // 3: basalt.agentlink.v1.AgentLinkService.CallTool:input_type -> basalt.agentlink.v1.CallToolRequest
 	7,  // 4: basalt.agentlink.v1.AgentLinkService.BeginPluginUpload:input_type -> basalt.agentlink.v1.BeginPluginUploadRequest
 	9,  // 5: basalt.agentlink.v1.AgentLinkService.UploadPluginPart:input_type -> basalt.agentlink.v1.UploadPluginPartRequest
-	1,  // 6: basalt.agentlink.v1.AgentLinkService.Hello:output_type -> basalt.agentlink.v1.HelloResponse
-	4,  // 7: basalt.agentlink.v1.AgentLinkService.ListTools:output_type -> basalt.agentlink.v1.ListToolsResponse
-	6,  // 8: basalt.agentlink.v1.AgentLinkService.CallTool:output_type -> basalt.agentlink.v1.CallToolResponse
-	8,  // 9: basalt.agentlink.v1.AgentLinkService.BeginPluginUpload:output_type -> basalt.agentlink.v1.BeginPluginUploadResponse
-	10, // 10: basalt.agentlink.v1.AgentLinkService.UploadPluginPart:output_type -> basalt.agentlink.v1.UploadPluginPartResponse
-	6,  // [6:11] is the sub-list for method output_type
-	1,  // [1:6] is the sub-list for method input_type
+	11, // 6: basalt.agentlink.v1.AgentLinkService.CheckAccess:input_type -> basalt.agentlink.v1.CheckAccessRequest
+	1,  // 7: basalt.agentlink.v1.AgentLinkService.Hello:output_type -> basalt.agentlink.v1.HelloResponse
+	4,  // 8: basalt.agentlink.v1.AgentLinkService.ListTools:output_type -> basalt.agentlink.v1.ListToolsResponse
+	6,  // 9: basalt.agentlink.v1.AgentLinkService.CallTool:output_type -> basalt.agentlink.v1.CallToolResponse
+	8,  // 10: basalt.agentlink.v1.AgentLinkService.BeginPluginUpload:output_type -> basalt.agentlink.v1.BeginPluginUploadResponse
+	10, // 11: basalt.agentlink.v1.AgentLinkService.UploadPluginPart:output_type -> basalt.agentlink.v1.UploadPluginPartResponse
+	12, // 12: basalt.agentlink.v1.AgentLinkService.CheckAccess:output_type -> basalt.agentlink.v1.CheckAccessResponse
+	7,  // [7:13] is the sub-list for method output_type
+	1,  // [1:7] is the sub-list for method input_type
 	1,  // [1:1] is the sub-list for extension type_name
 	1,  // [1:1] is the sub-list for extension extendee
 	0,  // [0:1] is the sub-list for field type_name
@@ -784,7 +905,7 @@ func file_basalt_agentlink_v1_agentlink_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_basalt_agentlink_v1_agentlink_proto_rawDesc), len(file_basalt_agentlink_v1_agentlink_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   12,
+			NumMessages:   14,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

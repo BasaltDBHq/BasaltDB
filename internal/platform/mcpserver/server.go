@@ -60,12 +60,36 @@ type Uploads interface {
 	Part(ctx context.Context, uploadID, path string, offset int64, data []byte) (gotPath string, size int64, err error)
 }
 
+// AccessChecker checks the agent's role for basalt init --remote on the
+// engine's own database path (CONTRACT.md, Setup, basalt init --remote). An
+// error is the tool error init prints with its own steps.
+type AccessChecker interface {
+	CheckAccess(ctx context.Context, setupID string) (Access, error)
+}
+
+// Access is what CheckAccess found: which credential logs in (AccessOwn,
+// AccessPending or AccessRefused), the guard version it reads and whether
+// the pending setup is recorded.
+type Access struct {
+	Login         string
+	GuardVersion  int
+	SetupRecorded bool
+}
+
+// The logins CheckAccess answers.
+const (
+	AccessOwn     = "OWN"
+	AccessPending = "PENDING"
+	AccessRefused = "REFUSED"
+)
+
 // Server serves a fixed set of tools.
 type Server struct {
 	info    Info
 	tools   []Tool
 	byName  map[string]Tool
 	uploads Uploads
+	access  AccessChecker
 	minShim int
 }
 
@@ -89,6 +113,13 @@ func NewServer(info Info, tools ...Tool) *Server {
 // Unimplemented and the shim uploads nothing.
 func (s *Server) WithUploads(u Uploads) *Server {
 	s.uploads = u
+	return s
+}
+
+// WithAccessCheck serves CheckAccess; without it the call answers
+// Unimplemented and basalt init --remote logs in directly.
+func (s *Server) WithAccessCheck(c AccessChecker) *Server {
+	s.access = c
 	return s
 }
 

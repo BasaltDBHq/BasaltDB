@@ -10,6 +10,7 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/basaltdbhq/basaltdb/internal/config"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/in/handoffcli"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handoffnet"
@@ -35,7 +36,11 @@ func newIO(ctx context.Context, std cli.Stdio, getenv func(string) string) *cli.
 		WebOnly: func(ctx context.Context) bool {
 			return handoff.WebOnly{Resolver: sysdns.Resolver{}, HTTPS: handoffnet.HTTPSHead}.Check(ctx, "")
 		},
-		Width: func() int { return cli.TerminalWidth(std.Out) },
+		Width:       func() int { return cli.TerminalWidth(std.Out) },
+		CheckAccess: checkAccess,
+	}
+	c.StartEngine = func(ctx context.Context, configPath, socket string, cfg *config.Config) error {
+		return startEngine(ctx, c.Host.Euid(), configPath, socket, cfg)
 	}
 	c.Probe = probeLogin(c)
 	stdin := std.In

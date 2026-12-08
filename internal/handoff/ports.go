@@ -85,6 +85,9 @@ type FinishFiles interface {
 type AgentLogin interface {
 	// SetupRecorded reports whether setup id is recorded in the database.
 	SetupRecorded(ctx context.Context, id uuid.UUID) (bool, error)
+	// GuardVersion is the guard version the database has, 0 when none
+	// (basalt init --remote's check, AccessCheck).
+	GuardVersion(ctx context.Context) (int, error)
 	Close(ctx context.Context) error
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"math"
 	"net"
 	"net/http"
 	"strconv"
@@ -183,8 +184,22 @@ func (l *link) UploadPluginPart(ctx context.Context, req *connect.Request[agentl
 	return answer(l, &agentlinkv1.UploadPluginPartResponse{Path: path, Size: size}), nil
 }
 
-// uploadError is an upload's refusal: FailedPrecondition with the tool
-// error body as its detail, which the shim answers the call with.
+func (l *link) CheckAccess(ctx context.Context, req *connect.Request[agentlinkv1.CheckAccessRequest]) (*connect.Response[agentlinkv1.CheckAccessResponse], error) {
+	if l.s.access == nil {
+		return nil, connect.NewError(connect.CodeUnimplemented, errors.New("the engine has no database for this agent yet"))
+	}
+	a, err := l.s.access.CheckAccess(ctx, req.Msg.GetSetupId())
+	if err != nil {
+		return nil, uploadError(err)
+	}
+	return answer(l, &agentlinkv1.CheckAccessResponse{
+		Login: a.Login, GuardVersion: int32(min(a.GuardVersion, math.MaxInt32)), SetupRecorded: a.SetupRecorded,
+	}), nil
+}
+
+// uploadError is an upload's or an access check's refusal:
+// FailedPrecondition with the tool error body as its detail, which the shim
+// answers the call with.
 func uploadError(err error) error {
 	var te *toolresult.ToolError
 	if !errors.As(err, &te) {

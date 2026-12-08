@@ -33,7 +33,9 @@ option go_package = "github.com/basaltdbhq/basaltdb/api/agentlink/proto/basalt/a
 //     that fails is not this answer: the shim tells the two apart by
 //     whether the error came from the engine.
 //   - NOT_FOUND: CallTool names a tool the engine does not serve.
-//   - UNIMPLEMENTED: an upload call to an engine that keeps no plugins.
+//   - UNIMPLEMENTED: an upload call to an engine that keeps no plugins, and
+//     CheckAccess for an agent that has no database yet (a connect-only
+//     setup) or on an engine built before the call.
 service AgentLinkService {
   // Hello is the engine's version and what the shim needs from it. It is
   // not refused while the engine restarts.
@@ -48,6 +50,14 @@ service AgentLinkService {
   rpc BeginPluginUpload(BeginPluginUploadRequest) returns (BeginPluginUploadResponse);
   // UploadPluginPart sends one part of one file of an upload.
   rpc UploadPluginPart(UploadPluginPartRequest) returns (UploadPluginPartResponse);
+  // CheckAccess is the check of the access's role that `basalt init
+  // --remote` asks the running engine for (CONTRACT.md, Setup, basalt init
+  // --remote): the engine logs in with the agent's own credential on its
+  // own database path (directly, or through the database relay) and reads
+  // the guard version and whether the pending setup is recorded. When the
+  // engine cannot reach the database it answers FAILED_PRECONDITION with
+  // the engine's error as a ToolError detail.
+  rpc CheckAccess(CheckAccessRequest) returns (CheckAccessResponse);
 }
 
 message HelloRequest {
@@ -116,6 +126,22 @@ message UploadPluginPartRequest {
 message UploadPluginPartResponse {
   string path = 1;
   int64 size = 2;
+}
+
+message CheckAccessRequest {
+  // The agent's pending setup id (engine.json), "" when none.
+  string setup_id = 1;
+}
+
+message CheckAccessResponse {
+  // OWN: the engine's credential logs in. PENDING: the engine's credential
+  // is refused and the .pending one logs in. REFUSED: the database refuses
+  // both (or the one there is).
+  string login = 1;
+  // The guard version the login reads, 0 when REFUSED or none is installed.
+  int32 guard_version = 2;
+  // Whether the login finds setup_id recorded; false when REFUSED.
+  bool setup_recorded = 3;
 }
 
 // ToolError is the detail of an upload call's refusal: the tool error body

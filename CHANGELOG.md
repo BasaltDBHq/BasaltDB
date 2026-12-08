@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- `basalt init --remote` for a database access that already exists no longer logs in to the database itself: it asks the running engine, over the access's socket, to check the access's role, and the engine does it on its own database path, through the database relay on a bot computer that reaches only the web. Adding a resource, a new password and a guard upgrade now print their link on such a computer, where every run used to fail with a TLS error. With no engine running, init starts it as `basalt mcp` does; only when no engine checks the access does it log in directly, as before. When no path reaches the database, the error now ends with `code: DATABASE_UNREACHABLE` and numbered next steps for the agent (call `status`, then ask the person). Nothing changed in the files, as before. Restart an engine older than this release so it answers the check; until then init logs in directly.
+
 ## [0.2.0-alpha] - 2026-12-08
 
 ### Added

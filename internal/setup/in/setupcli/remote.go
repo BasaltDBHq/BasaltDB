@@ -267,6 +267,35 @@ func (e remoteEnv) AgentLogin(ctx context.Context, dsn string) (setup.RemoteAgen
 
 func (e remoteEnv) Probe(ctx context.Context, dsn string) error { return e.c.Probe(ctx, dsn) }
 
+// AskEngine is the CLI's CheckAccess, its errors read as the setup
+// service's.
+func (e remoteEnv) AskEngine(ctx context.Context, socket, setupID string) (setup.EngineAccess, error) {
+	if e.c.CheckAccess == nil {
+		return setup.EngineAccess{}, setup.ErrNoEngineCheck
+	}
+	a, err := e.c.CheckAccess(ctx, socket, setupID)
+	switch {
+	case errors.Is(err, cli.ErrEngineNotRunning):
+		return setup.EngineAccess{}, fmt.Errorf("%w: %w", setup.ErrEngineNotRunning, err)
+	case errors.Is(err, cli.ErrNoAccessCheck):
+		return setup.EngineAccess{}, fmt.Errorf("%w: %w", setup.ErrNoEngineCheck, err)
+	}
+	return setup.EngineAccess(a), err
+}
+
+// StartEngine is the CLI's StartEngine, its refusal read as the setup
+// service's.
+func (e remoteEnv) StartEngine(ctx context.Context, configPath, socket string, cfg config.Config) error {
+	if e.c.StartEngine == nil {
+		return setup.ErrNoEngineStart
+	}
+	err := e.c.StartEngine(ctx, configPath, socket, &cfg)
+	if errors.Is(err, cli.ErrNoStart) {
+		return fmt.Errorf("%w: %w", setup.ErrNoEngineStart, err)
+	}
+	return err
+}
+
 func (e remoteEnv) FetchChain() func(ctx context.Context, host string, port int) ([]*x509.Certificate, error) {
 	return e.c.FetchChain
 }

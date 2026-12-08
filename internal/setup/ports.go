@@ -414,6 +414,17 @@ type RemoteEnv interface {
 	// reports whether its error is the database refusing the login.
 	AgentLogin(ctx context.Context, dsn string) (RemoteAgentConn, error)
 	LoginRefused(err error) bool
+	// AskEngine asks the running engine, over the agent's socket, to check
+	// the access's role on the engine's own database path (directly or
+	// through the database relay) for the pending setup setupID ("" when
+	// none). Its errors wrap ErrEngineNotRunning or ErrNoEngineCheck when
+	// nothing was checked; any other is the engine's answer that it could
+	// not reach the database.
+	AskEngine(ctx context.Context, socket, setupID string) (EngineAccess, error)
+	// StartEngine starts the engine of the config at configPath as basalt
+	// mcp does and returns once the agent's socket answers; ErrNoEngineStart
+	// when this run may not start it.
+	StartEngine(ctx context.Context, configPath, socket string, cfg config.Config) error
 	Now() time.Time
 	Rand() io.Reader
 	Goos() string

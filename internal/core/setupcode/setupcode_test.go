@@ -518,6 +518,10 @@ func TestRoleRules(t *testing.T) {
 	install := base
 	install.Target = nil
 	require.Equal(t, setupcode.RefusalRoleExists, refusalOf(t, setupcode.CheckDatabase(install, setupcode.Database{Roles: []string{role}})))
+	err := setupcode.CheckDatabase(install, setupcode.Database{Roles: []string{role}})
+	require.ErrorContains(t, err, role+" is already used on this database, maybe by another computer")
+	require.ErrorContains(t, err, "different access name")
+	require.NotContains(t, err.Error(), "for a new code.")
 	rotate := base
 	rotate.Kind = setupcode.KindAgent
 	require.NotEmpty(t, rotate.Agent.Verifier)

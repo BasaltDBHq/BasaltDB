@@ -371,6 +371,12 @@ type RemoteHost interface {
 	// must be owned by root or trusted, and no link is followed. Reads
 	// through it check the string another user wrote there.
 	OpenRootCredFiles(dir string, trusted int) (CredFiles, error)
+	// MissingPaths is those of paths that do not exist (not following a
+	// link): what a root run is about to create.
+	MissingPaths(paths []string) []string
+	// RemoveMade removes each path, a file or an empty directory, and
+	// ignores a failure: a root run that failed undoes what it made.
+	RemoveMade(paths []string)
 	// RootTrustedOwner is the owner root trusts on the way to the config
 	// directory dir: dir's, or, when it does not exist yet, that of the
 	// nearest directory above it that does.

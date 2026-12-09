@@ -104,7 +104,7 @@ func (e *Engine) Serve(ctx context.Context) error {
 		<-served
 		return nil
 	}
-	e.log.Info("a new basalt binary is installed: restarting onto it between calls")
+	e.log.Info(e.restartCause())
 	if !e.gate.closeWhenIdle(ctx, e.restart.IdleWait) {
 		closeAll()
 		<-served
@@ -125,6 +125,17 @@ func (e *Engine) Serve(ctx context.Context) error {
 func (e *Engine) WithGate(g *CallGate) *Engine {
 	e.gate = g
 	return e
+}
+
+// restartCause is the log line of a restart: a changed config or a new
+// binary.
+func (e *Engine) restartCause() string {
+	select {
+	case <-e.restart.Reloading:
+		return "the engine config changed: serving it again between calls"
+	default:
+		return "a new basalt binary is installed: restarting onto it between calls"
+	}
 }
 
 // awaitUpgrade reports whether the engine should restart onto a new binary

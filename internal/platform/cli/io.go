@@ -11,6 +11,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -209,8 +210,14 @@ func (c *IO) RefuseSecondConfig() error {
 		return nil
 	}
 	system := c.SystemConfig()
-	if _, err := os.Stat(system); errors.Is(err, fs.ErrNotExist) {
+	_, err := os.Stat(system)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
 		return nil
+	case errors.Is(err, fs.ErrPermission):
+		return fmt.Errorf("cannot tell whether the engine config %s exists: this user may not read its directory (%w). Check with sudo ls %s; if it holds no engine.json, remove the directory with sudo and run basalt init again", system, err, filepath.Dir(system))
+	case err != nil:
+		return fmt.Errorf("cannot tell whether the engine config %s exists: %w", system, err)
 	}
 	return fmt.Errorf("the engine config %s exists already: run basalt init as its owner (with sudo), not as this user", system)
 }

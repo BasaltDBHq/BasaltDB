@@ -123,7 +123,7 @@ func CheckDatabase(p Payload, db Database) error {
 	exists := role != "" && slices.Contains(db.Roles, role)
 	switch {
 	case p.Kind == KindInstall && exists:
-		return refuseWith(RefusalRoleExists, role+" already exists. This code would replace its password: ask "+agent+" for a new code.")
+		return refuseWith(RefusalRoleExists, role+" is already used on this database, maybe by another computer. Ask "+agent+" to set up again with a different access name (basalt init --remote --agent <name>); a new code for the same name is refused the same way.")
 	case p.Kind == KindAgent && !exists && !p.HasVerifier():
 		// An AGENT code with a verifier whose role does not exist runs as
 		// an INSTALL instead (CONTRACT.md, The setup code, Kinds): a

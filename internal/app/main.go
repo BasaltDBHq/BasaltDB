@@ -14,6 +14,10 @@ import (
 
 // Main is the basalt binary: it runs the command line and exits with its code.
 func Main() {
+	// Before anything else: a root bot gives up root here (root_bot.go).
+	if code, exit := rootBotFirst(context.Background(), os.Args[1:], os.Stderr); exit {
+		os.Exit(code)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	std := cli.Stdio{In: os.Stdin, Out: os.Stdout, Err: os.Stderr}
 	note := startUpdateNotice(ctx, os.Args[1:], std, os.Getenv)

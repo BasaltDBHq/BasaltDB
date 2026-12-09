@@ -75,6 +75,20 @@ What happens from then on:
 
 The limit: nothing runs between a restart and your next session. The engine starts only when you make a tool call. A person who approves a held write from their phone in that time finds the page waiting, and the approval takes effect when your next session starts the engine. Tell the person that before they rely on it.
 
+### If your agent runs as root
+
+On a Linux computer with no service manager (no systemd), a root agent cannot keep an engine running as root. So `basalt init --remote` run as root sets up as a separate OS user, `basalt`, by itself; there is no flag:
+
+1. It creates the user `basalt` with its home in `/home/basalt` (kept across restarts), or reuses it.
+2. It copies the binary you ran to `/home/basalt/bin/basalt`, gives up root, and sets up as that user: the config, the engine's key, the state and the sockets go in `/home/basalt/.config/basalt`, owned by `basalt`. Nothing goes in `/etc/basalt` or `/var/lib/basalt`.
+3. It prints the connect link and `/home/basalt/bin/basalt mcp --agent NAME`. Register that line in your agent app as it is. The app may start it as root: `basalt mcp` gives up root first and runs as `basalt`, and so does the engine it starts.
+
+Run the same command again to get a new link or after an upgrade: it reuses the user and the config, and copies the new binary over the old one.
+
+If an earlier root setup on this computer left `/etc/basalt/engine.json`, init stops and says to remove `/etc/basalt` and `/var/lib/basalt` first. If a `basalt` user already exists without a home it owns, init stops and says so.
+
+Root can still read every file of the `basalt` user, the database credential included. This setup makes the engine start and survive restarts; it does not hide the credential from a root agent. As in every bot setup, what protects the database is the guard in Postgres and the person's passkey on held writes and reverts. On a computer with systemd, root keeps the service setup, and an agent that does not run as root keeps the setup above.
+
 ## 5. Check the setup
 
 When the person says it is done, call the `status` tool. Do what its `nextSteps` say. `status` should show no `ERROR` problem and `ready: true`.

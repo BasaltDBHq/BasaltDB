@@ -150,6 +150,14 @@ func TestBotUserAsRoot(t *testing.T) {
 		}
 	}
 
+	// A folder in another group than the user's (a setgid kept folder
+	// hands its group down) is refused: the engine would run in it.
+	mustRun(t, "chgrp", "nogroup", engineDir)
+	if _, err := Prepare(context.Background(), testUser, exe, false, io.Discard); !errors.Is(err, ErrUIDTaken) || !strings.Contains(err.Error(), "group") {
+		t.Fatalf("Prepare of a folder in nogroup = %v", err)
+	}
+	mustRun(t, "chgrp", strconv.Itoa(a.GID), engineDir)
+
 	// No engine folder: without create, nothing is made.
 	none := filepath.Join(keptDir, "none", "bin", "basalt")
 	if _, err := Prepare(context.Background(), testUser, none, false, io.Discard); !errors.Is(err, ErrNotSetUp) {
@@ -220,8 +228,12 @@ func TestBotUserReport(t *testing.T) {
 	} else {
 		fmt.Println("kept write refused")
 	}
-	if f, err := os.OpenFile(exe, os.O_WRONLY, 0); err == nil {
+	// Opening the running binary for writing fails anyway (ETXTBSY): try
+	// its folder, a new file there and a rename over it.
+	if f, err := os.CreateTemp(filepath.Dir(exe), "x"); err == nil {
 		f.Close()
+		fmt.Println("binary write worked")
+	} else if err := os.Rename(exe, exe+".old"); err == nil {
 		fmt.Println("binary write worked")
 	} else {
 		fmt.Println("binary write refused")

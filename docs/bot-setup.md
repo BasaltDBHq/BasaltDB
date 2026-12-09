@@ -110,7 +110,7 @@ Root can still read every file of the `basalt` user, the database credential inc
 
 | Agent runs as | Service manager | Network | What survives a replacement | Kept folder | Checked |
 |---|---|---|---|---|---|
-| a normal user | none | web only | `/workspace` and `/home` | the user's own | December 2026 |
+| a normal user | none | web only | `/workspace` and `/home` | the user's own | November 2026 |
 | root | none | web only | one folder under `/home`, on its own volume (not `/etc/passwd`, not the rest of `/home`) | `root:nogroup`, mode `2770` | 9 December 2026 |
 
 ## 5. Check the setup

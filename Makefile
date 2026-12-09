@@ -64,7 +64,7 @@ script-checks: install-sh-check npm-check web-check portal-build ## The script c
 test-root-container: ## Plugin isolation, the service install script and the root bot's user as root in a Linux container without systemd (needs Docker)
 	@docker run --rm -v "$(CURDIR)":/src:ro -v basalt-gomod:/go/pkg/mod -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
 		-e BASALT_TEST_PLUGIN_ISOLATION=1 golang:$(GO_VERSION) sh -c \
-		"go test -count=1 -v -run 'TestPluginIsolationAsRoot|TestInstallScriptAsRoot|TestRemoveScriptAsRoot|TestBotUserAsRoot' ./internal/platform/osservice/ ./internal/platform/botuser/"
+		"go test -count=1 -p 1 -v -run 'TestPluginIsolationAsRoot|TestInstallScriptAsRoot|TestRemoveScriptAsRoot|TestBotUserAsRoot' ./internal/platform/osservice/ ./internal/platform/botuser/"
 
 .PHONY: test-systemd
 test-systemd: ## A plugin under its systemd unit, isolation checked live (throwaway host with systemd and passwordless sudo only: changes it as root)

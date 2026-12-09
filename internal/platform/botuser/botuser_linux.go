@@ -146,8 +146,8 @@ func makeEngineDir(ctx context.Context, name, dir string, w io.Writer) error {
 }
 
 // owner is the account the engine folder dir belongs to: a real folder,
-// not a symlink, whose owner and group are not root, and whose uid is no
-// other user's.
+// not a symlink, whose owner and group are not root, whose uid is no other
+// user's, and, when the user exists, whose uid and gid are the user's.
 func owner(name, dir string) (Account, error) {
 	st, err := lstat(dir)
 	if err != nil {
@@ -170,6 +170,9 @@ func owner(name, dir string) (Account, error) {
 	} else if ok && n.UID != a.UID {
 		return Account{}, fmt.Errorf("%w: %s belongs to uid %d, but the OS user %s has uid %d. "+
 			"If nothing else uses that user, remove it (userdel %s) and run the command again", ErrUIDTaken, dir, a.UID, name, n.UID, name)
+	} else if ok && n.GID != a.GID {
+		return Account{}, fmt.Errorf("%w: %s has group %d, but the OS user %s's group is %d: the engine would run in another group. "+
+			"Give the folder the user's group (chgrp %d %s) and run the command again", ErrUIDTaken, dir, a.GID, name, n.GID, n.GID, dir)
 	}
 	return a, nil
 }
@@ -190,7 +193,10 @@ func ensureUser(ctx context.Context, a Account, w io.Writer) error {
 			"Basalt does not run the engine in another group: move the folder away and run basalt init --remote again", ErrUIDTaken, a.Home, a.GID, g.Name, a.Name)
 	case err != nil:
 		if out, err := exec.CommandContext(ctx, "groupadd", "--system", "--gid", gid, a.Name).CombinedOutput(); err != nil {
-			return toolErr("groupadd", a, err, out)
+			// Two root starts at once: the other one made it.
+			if g, gerr := user.LookupGroupId(gid); gerr != nil || g.Name != a.Name {
+				return toolErr("groupadd", a, err, out)
+			}
 		}
 	}
 	if err := useradd(ctx, a.Name, a.Home, "--uid", strconv.Itoa(a.UID), "--gid", gid); err != nil {

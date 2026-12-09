@@ -77,7 +77,7 @@ The limit: nothing runs between a restart and your next session. The engine star
 
 ### If your agent runs as root
 
-A root agent cannot keep an engine running as root. On a Linux computer where no engine service is set up (`sudo basalt service install` has not run, so there is no `/etc/basalt/engine.json`), `basalt init --remote` run as root sets up a separate OS user, `basalt`, by itself, and the engine runs as that user, whether or not the computer runs systemd. There is no flag. Some of these computers keep only one folder when they are replaced, and lose `/etc/passwd` and the rest of `/home`. So BasaltDB keeps everything beside the `basalt` binary you installed:
+A root agent cannot keep an engine running as root. On a Linux computer where no engine service is set up (neither `/etc/basalt/engine.json` nor the `basalt-engine` systemd unit exists), `basalt init --remote` run as root sets up a separate OS user, `basalt`, by itself, and the engine runs as that user, whether or not the computer runs systemd. There is no flag. Some of these computers keep only one folder when they are replaced, and lose `/etc/passwd` and the rest of `/home`. So BasaltDB keeps everything beside the `basalt` binary you installed:
 
 1. Install `basalt` in the folder your computer keeps, in a `bin` folder of its own, as root. For example, if your computer keeps `/data`:
 
@@ -102,7 +102,7 @@ So that the `basalt` user can reach its folder, root adds the search bit for oth
 
 To upgrade, install the new `basalt` over the old one as root, then follow step 7. To remove everything, run `basalt init --remove` as root, then `rm -rf /data/basalt/basalt-engine`; the `basalt` user goes with the next replacement, or with `userdel basalt`.
 
-Root can still read every file of the `basalt` user, the database credential included. This setup makes the engine start and survive restarts; it does not hide the credential from a root agent. As in every bot setup, what protects the database is the guard in Postgres and the person's passkey on held writes and reverts. To run the engine as a service instead, run `sudo basalt service install` before `basalt init --remote`: with `/etc/basalt/engine.json` in place, root keeps the service setup. An agent that does not run as root keeps the setup above.
+Root can still read every file of the `basalt` user, the database credential included. This setup makes the engine start and survive restarts; it does not hide the credential from a root agent. As in every bot setup, what protects the database is the guard in Postgres and the person's passkey on held writes and reverts. Where the engine service is set up, root keeps the service setup. An agent that does not run as root keeps the setup above.
 
 ### Bot computers we have tested
 

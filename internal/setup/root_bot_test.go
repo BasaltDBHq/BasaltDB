@@ -17,9 +17,11 @@ func TestPlanRootBot(t *testing.T) {
 		edit func(*setup.RootBotFacts)
 		want setup.RootBotStep
 	}{
-		{"root, no system config (systemd running or not), init --remote", func(*setup.RootBotFacts) {}, setup.RootBotBecome},
+		{"root, neither system config nor unit (systemd running or not), init --remote", func(*setup.RootBotFacts) {}, setup.RootBotBecome},
 		{"again, with the user's config", func(f *setup.RootBotFacts) { f.BotConfig = true }, setup.RootBotBecome},
 		{"root with a system config: service mode", func(f *setup.RootBotFacts) { f.SystemConfig = true }, setup.RootBotNone},
+		{"root with only the service unit: service mode", func(f *setup.RootBotFacts) { f.ServiceUnit = true }, setup.RootBotNone},
+		{"root with the system config and the unit", func(f *setup.RootBotFacts) { f.SystemConfig = true; f.ServiceUnit = true }, setup.RootBotNone},
 		{"root with a system config and the user's config", func(f *setup.RootBotFacts) { f.SystemConfig = true; f.BotConfig = true }, setup.RootBotNone},
 		{"not root", func(f *setup.RootBotFacts) { f.Euid = 1000 }, setup.RootBotNone},
 		{"not root, mcp", func(f *setup.RootBotFacts) { f.Euid = 1000; f.Command = "mcp"; f.BotConfig = true }, setup.RootBotNone},
@@ -32,6 +34,7 @@ func TestPlanRootBot(t *testing.T) {
 			f.BotConfig = true
 			f.SystemConfig = true
 		}, setup.RootBotJoin},
+		{"mcp without it, with only the service unit", func(f *setup.RootBotFacts) { f.Command = "mcp"; f.Remote = false; f.ServiceUnit = true }, setup.RootBotNone},
 		{"mcp without it, with a system config", func(f *setup.RootBotFacts) { f.Command = "mcp"; f.Remote = false; f.SystemConfig = true }, setup.RootBotNone},
 		{"init --remove with the user's config", func(f *setup.RootBotFacts) { f.Remote = false; f.Remove = true; f.BotConfig = true }, setup.RootBotJoin},
 		{"init --remote --remove with it", func(f *setup.RootBotFacts) { f.Remove = true; f.BotConfig = true }, setup.RootBotJoin},

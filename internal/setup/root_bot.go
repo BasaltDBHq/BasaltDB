@@ -37,27 +37,34 @@ type RootBotFacts struct {
 	// Remote, Remove and ConfigGiven are init's --remote, --remove and the
 	// --config flag.
 	Remote, Remove, ConfigGiven bool
-	// SystemConfig: engine.json exists at the system path, so an engine
-	// service is set up here.
+	// SystemConfig: engine.json exists at the system path.
 	SystemConfig bool
+	// ServiceUnit: the engine's service unit file, which basalt service
+	// install writes, exists.
+	ServiceUnit bool
 	// BotConfig: engine.json exists in the engine folder beside the
 	// binary, owned by the folder's owner.
 	BotConfig bool
 }
 
 // ErrRootBotNotSetUp is PlanRootBot's refusal of basalt mcp as root when
-// neither the engine folder beside the binary nor the system path holds a
-// config.
-var ErrRootBotNotSetUp = errors.New("nothing is set up here: no engine service, and no folder basalt-engine beside basalt's bin folder, " +
+// the engine folder beside the binary holds no config and no engine service
+// is set up.
+var ErrRootBotNotSetUp = errors.New("nothing is set up here: no engine service, and no setup in the folder basalt-engine beside basalt's bin folder, " +
 	"where a root bot's engine runs as OS user " + RootBotUser + ". Run basalt init --remote as root first, " +
 	"with the basalt binary installed in the folder your computer keeps")
 
+// serviceSetUp reports whether an engine service is set up here: the
+// system config or the service unit exists.
+func (f RootBotFacts) serviceSetUp() bool { return f.SystemConfig || f.ServiceUnit }
+
 // PlanRootBot is the first step of a command started as root. When no
-// engine service is set up (no system config), init --remote sets up as the
-// RootBotUser, whether or not a service manager runs. basalt mcp (and init
-// --remove) run as it once its config exists beside the binary; basalt mcp
-// with no config there and no system config is refused. Root with a system
-// config, a --config path and every non-root process keep today's behavior.
+// engine service is set up (neither the system config nor the service unit
+// exists), init --remote sets up as the RootBotUser, whether or not a
+// service manager runs. basalt mcp (and init --remove) run as it once its
+// config exists beside the binary; basalt mcp with no config there and no
+// service set up is refused. Root with a service set up, a --config path
+// and every non-root process keep today's behavior.
 func PlanRootBot(f RootBotFacts) (RootBotStep, error) {
 	if f.Euid != 0 || f.ConfigGiven {
 		return RootBotNone, nil
@@ -69,13 +76,13 @@ func PlanRootBot(f RootBotFacts) (RootBotStep, error) {
 		}
 		return RootBotNone, nil
 	case f.Command == "init" && f.Remote:
-		if f.SystemConfig {
+		if f.serviceSetUp() {
 			return RootBotNone, nil
 		}
 		return RootBotBecome, nil
 	case f.Command == cmdMCP && f.BotConfig:
 		return RootBotJoin, nil
-	case f.Command == cmdMCP && !f.SystemConfig:
+	case f.Command == cmdMCP && !f.serviceSetUp():
 		return RootBotNone, ErrRootBotNotSetUp
 	}
 	return RootBotNone, nil

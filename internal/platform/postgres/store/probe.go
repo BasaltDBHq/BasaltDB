@@ -25,6 +25,11 @@ func (p Probe) guardStatusRaw(ctx context.Context) (guardmodel.Status, error) {
 	return guard.AgentStatus(ctx, p.Q, p.Migrations)
 }
 
+// guardVersionRaw is GuardVersion before MapError.
+func (p Probe) guardVersionRaw(ctx context.Context) (int, error) {
+	return guard.AgentVersion(ctx, p.Q)
+}
+
 // setupRecordedRaw is SetupRecorded before MapError.
 func (p Probe) setupRecordedRaw(ctx context.Context, id uuid.UUID) (bool, error) {
 	return guard.SetupRecorded(ctx, p.Q, id)

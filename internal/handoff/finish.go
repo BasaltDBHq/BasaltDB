@@ -186,6 +186,19 @@ var errInvalidCredential = errors.New("the credential is not a valid Postgres UR
 // following a link and only when this process's user owns it with mode
 // 0600, when it names the same database and role as the engine's own.
 func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded, has bool, err error) {
+	recorded, has, _, err = f.pendingLogin(ctx, id, false)
+	return recorded, has, err
+}
+
+// PendingAccess is PendingRecorded that also reads, with the .pending
+// credential, the guard version (basalt init --remote's check, AccessCheck).
+func (f *Finisher) PendingAccess(ctx context.Context, id uuid.UUID) (recorded, has bool, version int, err error) {
+	return f.pendingLogin(ctx, id, true)
+}
+
+// pendingLogin is PendingRecorded, reading the guard version too when
+// withVersion is set (0 otherwise).
+func (f *Finisher) pendingLogin(ctx context.Context, id uuid.UUID, withVersion bool) (recorded, has bool, version int, err error) {
 	path := f.CredFile + config.PendingSuffix
 	if f.RelayPath {
 		// One check at a time, from the refusal's check to its record.
@@ -200,19 +213,19 @@ func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded,
 			// No .pending file: no refusal stands.
 			f.setPendingRefused("", true)
 		}
-		return false, false, nil
+		return false, false, 0, nil
 	case err != nil:
-		return false, false, err
+		return false, false, 0, err
 	}
 	target, password, err := f.Parse(dsn)
 	if err != nil {
-		return false, false, fmt.Errorf("%s: %w", path, errInvalidCredential)
+		return false, false, 0, fmt.Errorf("%s: %w", path, errInvalidCredential)
 	}
 	if target != f.Login {
 		// A code for another database: basalt init --remote moves it over
 		// on its next run, and the engine picks it up when restarted.
 		f.warnOtherDB(id, path)
-		return false, false, nil
+		return false, false, 0, nil
 	}
 	var key string
 	if f.RelayPath {
@@ -220,7 +233,7 @@ func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded,
 		if f.pendingRefused(key) {
 			// Refused once through the relay: one wrong password per
 			// .pending credential, never one per call or per restart.
-			return false, false, nil
+			return false, false, 0, nil
 		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, pendingLoginTimeout)
@@ -231,25 +244,31 @@ func (f *Finisher) PendingRecorded(ctx context.Context, id uuid.UUID) (recorded,
 		if f.RelayPath {
 			f.setPendingRefused(key, setup.SQLStateOf(err) != setup.SQLStateInternal)
 		}
-		return false, false, nil // the person has not run the code yet
+		return false, false, 0, nil // the person has not run the code yet
 	case err != nil:
-		return false, false, err
+		return false, false, 0, err
 	}
 	defer conn.Close(ctx)
 	if f.RelayPath {
 		// This .pending credential logs in: an older refusal is gone.
 		f.setPendingRefused("", true)
 	}
-	recorded, err = conn.SetupRecorded(ctx, id)
-	if err != nil {
-		return false, true, err
+	if withVersion {
+		if version, err = conn.GuardVersion(ctx); err != nil {
+			return false, true, 0, err
+		}
+	}
+	if id != uuid.Nil {
+		if recorded, err = conn.SetupRecorded(ctx, id); err != nil {
+			return false, true, version, err
+		}
 	}
 	if recorded {
 		f.mu.Lock()
 		f.pending = &pendingCredential{setupID: id.String(), file: fi, password: password}
 		f.mu.Unlock()
 	}
-	return recorded, true, nil
+	return recorded, true, version, nil
 }
 
 // Finish takes the agent's lock, the one basalt init --remote takes, then

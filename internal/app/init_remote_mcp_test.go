@@ -79,6 +79,7 @@ func TestInitRemoteRefusesASecondConfigBesideTheSystemOne(t *testing.T) {
 	c := newIO(context.Background(), cli.Stdio{In: strings.NewReader(""), Out: &stdout, Err: &stderr},
 		func(string) string { return "" })
 	c.Host, c.AgentLogin, c.Probe, c.SystemConfigPath = h, refusedLogin, noNetworkProbe, system
+	c.StartEngine = nil // the starter would run the test binary
 	code := runInit(c, setupHost{}, []string{"--remote", "--agent", "bot"})
 	require.Equal(t, cli.ExitError, code, stderr.String())
 	require.Contains(t, stderr.String(), system)
@@ -103,6 +104,7 @@ func TestInitRemoteGoesOnInTheUserConfigWhenTheAgentIsOnlyThere(t *testing.T) {
 	c := newIO(context.Background(), cli.Stdio{In: strings.NewReader(""), Out: &stdout, Err: &stderr},
 		func(string) string { return "" })
 	c.Host, c.AgentLogin, c.Probe, c.SystemConfigPath = h, refusedLogin, noNetworkProbe, system
+	c.StartEngine = nil // the starter would run the test binary
 	systemBefore, err := os.ReadFile(system)
 	require.NoError(t, err)
 	userBefore, err := os.ReadFile(user)

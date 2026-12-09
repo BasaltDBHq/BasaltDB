@@ -375,12 +375,28 @@ func (r *remoteInit) sameLogin(c *Credential) bool {
 	return c.Target == r.target && URLUser(c.URL) == URLUser(r.base)
 }
 
-// login logs in as the agent: with the .pending credential first (a
+// login checks the agent's role: through the running engine first
+// (engineCheck), on the engine's own database path; else it logs in
+// directly (loginDirect). A refused login is not an error: the role cannot
+// log in. A database no path reaches is a ReachError, and changes nothing.
+func (r *remoteInit) login(pending, cred *Credential) error {
+	a, ok, note := r.engineCheck(cred)
+	if ok {
+		return r.takeEngineAccess(a, pending, cred)
+	}
+	err := r.loginDirect(pending, cred)
+	if errors.Is(err, errDirectUnreachable) {
+		return reachError(err, note)
+	}
+	return err
+}
+
+// loginDirect logs in as the agent: with the .pending credential first (a
 // setup the person may have run), which then replaces the credential
 // file once the pending setup is recorded, as the engine promotes it, else
 // with the credential file. A refused login is not an error: the role
 // cannot log in. An unreachable database is, and changes nothing.
-func (r *remoteInit) login(pending, cred *Credential) error {
+func (r *remoteInit) loginDirect(pending, cred *Credential) error {
 	if pending != nil {
 		conn, err := r.env.AgentLogin(r.ctx, pending.DSN)
 		switch {
@@ -398,7 +414,7 @@ func (r *remoteInit) login(pending, cred *Credential) error {
 			r.certChanged = true
 			return nil
 		case !r.env.LoginRefused(err):
-			return err
+			return directUnreachable(err)
 		}
 	}
 	if cred == nil {
@@ -414,7 +430,7 @@ func (r *remoteInit) login(pending, cred *Credential) error {
 		r.certChanged = true
 		return nil
 	case err != nil:
-		return err
+		return directUnreachable(err)
 	}
 	r.password = cred.Password()
 	defer conn.Close(r.ctx)

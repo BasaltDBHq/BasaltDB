@@ -49,6 +49,9 @@ const (
 	// AgentLinkServiceUploadPluginPartProcedure is the fully-qualified name of the AgentLinkService's
 	// UploadPluginPart RPC.
 	AgentLinkServiceUploadPluginPartProcedure = "/basalt.agentlink.v1.AgentLinkService/UploadPluginPart"
+	// AgentLinkServiceCheckAccessProcedure is the fully-qualified name of the AgentLinkService's
+	// CheckAccess RPC.
+	AgentLinkServiceCheckAccessProcedure = "/basalt.agentlink.v1.AgentLinkService/CheckAccess"
 )
 
 // AgentLinkServiceClient is a client for the basalt.agentlink.v1.AgentLinkService service.
@@ -66,6 +69,14 @@ type AgentLinkServiceClient interface {
 	BeginPluginUpload(context.Context, *connect.Request[v1.BeginPluginUploadRequest]) (*connect.Response[v1.BeginPluginUploadResponse], error)
 	// UploadPluginPart sends one part of one file of an upload.
 	UploadPluginPart(context.Context, *connect.Request[v1.UploadPluginPartRequest]) (*connect.Response[v1.UploadPluginPartResponse], error)
+	// CheckAccess is the check of the access's role that `basalt init
+	// --remote` asks the running engine for (CONTRACT.md, Setup, basalt init
+	// --remote): the engine logs in with the agent's own credential on its
+	// own database path (directly, or through the database relay) and reads
+	// the guard version and whether the pending setup is recorded. When the
+	// engine cannot reach the database it answers FAILED_PRECONDITION with
+	// the engine's error as a ToolError detail.
+	CheckAccess(context.Context, *connect.Request[v1.CheckAccessRequest]) (*connect.Response[v1.CheckAccessResponse], error)
 }
 
 // NewAgentLinkServiceClient constructs a client for the basalt.agentlink.v1.AgentLinkService
@@ -109,6 +120,12 @@ func NewAgentLinkServiceClient(httpClient connect.HTTPClient, baseURL string, op
 			connect.WithSchema(agentLinkServiceMethods.ByName("UploadPluginPart")),
 			connect.WithClientOptions(opts...),
 		),
+		checkAccess: connect.NewClient[v1.CheckAccessRequest, v1.CheckAccessResponse](
+			httpClient,
+			baseURL+AgentLinkServiceCheckAccessProcedure,
+			connect.WithSchema(agentLinkServiceMethods.ByName("CheckAccess")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
@@ -119,6 +136,7 @@ type agentLinkServiceClient struct {
 	callTool          *connect.Client[v1.CallToolRequest, v1.CallToolResponse]
 	beginPluginUpload *connect.Client[v1.BeginPluginUploadRequest, v1.BeginPluginUploadResponse]
 	uploadPluginPart  *connect.Client[v1.UploadPluginPartRequest, v1.UploadPluginPartResponse]
+	checkAccess       *connect.Client[v1.CheckAccessRequest, v1.CheckAccessResponse]
 }
 
 // Hello calls basalt.agentlink.v1.AgentLinkService.Hello.
@@ -146,6 +164,11 @@ func (c *agentLinkServiceClient) UploadPluginPart(ctx context.Context, req *conn
 	return c.uploadPluginPart.CallUnary(ctx, req)
 }
 
+// CheckAccess calls basalt.agentlink.v1.AgentLinkService.CheckAccess.
+func (c *agentLinkServiceClient) CheckAccess(ctx context.Context, req *connect.Request[v1.CheckAccessRequest]) (*connect.Response[v1.CheckAccessResponse], error) {
+	return c.checkAccess.CallUnary(ctx, req)
+}
+
 // AgentLinkServiceHandler is an implementation of the basalt.agentlink.v1.AgentLinkService service.
 type AgentLinkServiceHandler interface {
 	// Hello is the engine's version and what the shim needs from it. It is
@@ -161,6 +184,14 @@ type AgentLinkServiceHandler interface {
 	BeginPluginUpload(context.Context, *connect.Request[v1.BeginPluginUploadRequest]) (*connect.Response[v1.BeginPluginUploadResponse], error)
 	// UploadPluginPart sends one part of one file of an upload.
 	UploadPluginPart(context.Context, *connect.Request[v1.UploadPluginPartRequest]) (*connect.Response[v1.UploadPluginPartResponse], error)
+	// CheckAccess is the check of the access's role that `basalt init
+	// --remote` asks the running engine for (CONTRACT.md, Setup, basalt init
+	// --remote): the engine logs in with the agent's own credential on its
+	// own database path (directly, or through the database relay) and reads
+	// the guard version and whether the pending setup is recorded. When the
+	// engine cannot reach the database it answers FAILED_PRECONDITION with
+	// the engine's error as a ToolError detail.
+	CheckAccess(context.Context, *connect.Request[v1.CheckAccessRequest]) (*connect.Response[v1.CheckAccessResponse], error)
 }
 
 // NewAgentLinkServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -200,6 +231,12 @@ func NewAgentLinkServiceHandler(svc AgentLinkServiceHandler, opts ...connect.Han
 		connect.WithSchema(agentLinkServiceMethods.ByName("UploadPluginPart")),
 		connect.WithHandlerOptions(opts...),
 	)
+	agentLinkServiceCheckAccessHandler := connect.NewUnaryHandler(
+		AgentLinkServiceCheckAccessProcedure,
+		svc.CheckAccess,
+		connect.WithSchema(agentLinkServiceMethods.ByName("CheckAccess")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/basalt.agentlink.v1.AgentLinkService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case AgentLinkServiceHelloProcedure:
@@ -212,6 +249,8 @@ func NewAgentLinkServiceHandler(svc AgentLinkServiceHandler, opts ...connect.Han
 			agentLinkServiceBeginPluginUploadHandler.ServeHTTP(w, r)
 		case AgentLinkServiceUploadPluginPartProcedure:
 			agentLinkServiceUploadPluginPartHandler.ServeHTTP(w, r)
+		case AgentLinkServiceCheckAccessProcedure:
+			agentLinkServiceCheckAccessHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -239,4 +278,8 @@ func (UnimplementedAgentLinkServiceHandler) BeginPluginUpload(context.Context, *
 
 func (UnimplementedAgentLinkServiceHandler) UploadPluginPart(context.Context, *connect.Request[v1.UploadPluginPartRequest]) (*connect.Response[v1.UploadPluginPartResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("basalt.agentlink.v1.AgentLinkService.UploadPluginPart is not implemented"))
+}
+
+func (UnimplementedAgentLinkServiceHandler) CheckAccess(context.Context, *connect.Request[v1.CheckAccessRequest]) (*connect.Response[v1.CheckAccessResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("basalt.agentlink.v1.AgentLinkService.CheckAccess is not implemented"))
 }

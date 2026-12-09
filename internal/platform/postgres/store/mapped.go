@@ -75,6 +75,12 @@ func (p Probe) GuardStatus(ctx context.Context) (guardmodel.Status, error) {
 	return r0, MapError(err)
 }
 
+// GuardVersion is the guard version the agent reads, 0 when none.
+func (p Probe) GuardVersion(ctx context.Context) (int, error) {
+	r0, err := p.guardVersionRaw(ctx)
+	return r0, MapError(err)
+}
+
 // SetupRecorded reports whether setup id is recorded.
 func (p Probe) SetupRecorded(ctx context.Context, id uuid.UUID) (bool, error) {
 	r0, err := p.setupRecordedRaw(ctx, id)

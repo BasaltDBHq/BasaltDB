@@ -79,6 +79,7 @@ func parseURL(dsn string) (LoginTarget, string, error) {
 type fakeLogin struct{ recorded bool }
 
 func (l fakeLogin) SetupRecorded(context.Context, uuid.UUID) (bool, error) { return l.recorded, nil }
+func (fakeLogin) GuardVersion(context.Context) (int, error)                { return 0, nil }
 func (fakeLogin) Close(context.Context) error                              { return nil }
 
 // fileFinisher is a Finisher over files in a temporary directory, with a

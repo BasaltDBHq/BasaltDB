@@ -96,6 +96,8 @@ func (e remoteEnv) io(stdout, stderr *bytes.Buffer) *cli.IO {
 			return e.env[k]
 		})
 	c.Host = e.host
+	// No test starts a real engine: the starter would run the test binary.
+	c.StartEngine = nil
 	c.RolePrefix = e.prefix
 	if e.login != nil {
 		c.AgentLogin = e.login

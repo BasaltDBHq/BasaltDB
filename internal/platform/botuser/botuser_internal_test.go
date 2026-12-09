@@ -2,10 +2,7 @@ package botuser
 
 import (
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -65,7 +62,7 @@ func (f *fakeIDs) Getresuid() (int, int, int) { return f.uid, f.uid, f.saved }
 func (f *fakeIDs) Getresgid() (int, int, int) { return f.gid, f.gid, f.gid }
 func (f *fakeIDs) Getgroups() ([]int, error)  { return f.groups, nil }
 
-var bot = Account{Name: "basalt", UID: 990, GID: 990, Home: "/home/basalt"}
+var bot = Account{Name: "basalt", UID: 990, GID: 990, Home: "/kept/app/basalt-engine"}
 
 func TestDropGivesUpRootInOrder(t *testing.T) {
 	f := &fakeIDs{groups: []int{0, 1}}
@@ -113,35 +110,21 @@ func TestEnvIsTheUsers(t *testing.T) {
 		"XDG_RUNTIME_DIR=/run/user/0", "XDG_CONFIG_HOME=/root/.config", "BASALT_X=1",
 	})
 	want := []string{
-		"PATH=/usr/bin", "BASALT_X=1", "HOME=/home/basalt", "USER=basalt", "LOGNAME=basalt",
-		"XDG_CONFIG_HOME=/home/basalt/.config", "XDG_DATA_HOME=/home/basalt/.local/share",
-		"XDG_STATE_HOME=/home/basalt/.local/state", "XDG_CACHE_HOME=/home/basalt/.cache",
+		"PATH=/usr/bin", "BASALT_X=1", "HOME=/kept/app/basalt-engine", "USER=basalt", "LOGNAME=basalt",
+		"XDG_CONFIG_HOME=/kept/app/basalt-engine/.config", "XDG_DATA_HOME=/kept/app/basalt-engine/.local/share",
+		"XDG_STATE_HOME=/kept/app/basalt-engine/.local/state", "XDG_CACHE_HOME=/kept/app/basalt-engine/.cache",
 	}
 	if !slices.Equal(env, want) {
 		t.Fatalf("Env =\n%v\nwant\n%v", env, want)
 	}
-	if got := bot.ConfigPath(); got != "/home/basalt/.config/basalt/engine.json" {
-		t.Fatalf("ConfigPath = %s", got)
-	}
 }
 
-func TestCopyBinaryReplacesWhole(t *testing.T) {
-	dst := filepath.Join(t.TempDir(), "bin", "basalt")
-	for _, body := range []string{"one", "two"} {
-		if err := copyBinary(strings.NewReader(body), dst); err != nil {
-			t.Fatal(err)
-		}
-		got, err := os.ReadFile(dst)
-		if err != nil || string(got) != body {
-			t.Fatalf("copy = %q, %v", got, err)
-		}
+func TestEngineDirIsBesideTheBinFolder(t *testing.T) {
+	if got := EngineDir("/kept/app/bin/basalt"); got != "/kept/app/basalt-engine" {
+		t.Fatalf("EngineDir = %s", got)
 	}
-	fi, err := os.Stat(dst)
-	if err != nil || fi.Mode().Perm() != 0o755 {
-		t.Fatalf("mode = %v, %v", fi.Mode(), err)
-	}
-	left, _ := os.ReadDir(filepath.Dir(dst))
-	if len(left) != 1 {
-		t.Fatalf("left %d files", len(left))
+	a := Account{Home: EngineDir("/kept/app/bin/basalt")}
+	if got := a.ConfigPath(); got != "/kept/app/basalt-engine/.config/basalt/engine.json" {
+		t.Fatalf("ConfigPath = %s", got)
 	}
 }

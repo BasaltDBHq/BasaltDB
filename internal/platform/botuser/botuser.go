@@ -1,14 +1,15 @@
 // Package botuser makes and becomes the OS user a bot that runs as root
 // sets up as on a computer with no service manager (CONTRACT.md, Setup, A
-// bot that runs as root): root makes the user, copies the binary into its
-// home, gives up root for good and runs the command again as that user.
+// bot that runs as root). Everything the engine keeps lives in the engine
+// folder beside the bot's own basalt binary, <dir of binary>/../basalt-engine,
+// which is the user's home: root recreates the user from the folder's owner
+// when it is gone, gives up root for good and runs the same binary again as
+// that user.
 package botuser
 
 import (
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -16,16 +17,33 @@ import (
 	"github.com/basaltdbhq/basaltdb/internal/config"
 )
 
-// Account is the bot user's identity and home.
+// EngineDirName is the engine folder's name, beside the binary's folder.
+const EngineDirName = "basalt-engine"
+
+// EngineDir is the engine folder of the basalt binary at exe (its symlinks
+// resolved): <dir of exe>/../basalt-engine.
+func EngineDir(exe string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(exe)), EngineDirName)
+}
+
+// ErrNotSetUp: the engine folder beside the binary is missing, so basalt
+// mcp and init --remove have nothing to run as.
+var ErrNotSetUp = errors.New("this computer has no service manager, so a root bot's engine runs as its own OS user from the folder basalt-engine beside basalt's bin folder, and that folder is missing: run basalt init --remote as root first")
+
+// ErrUIDTaken: the engine folder's uid or gid is another user's or
+// group's.
+var ErrUIDTaken = errors.New("the engine folder's owner is taken")
+
+// ErrBinaryWritable: the engine's OS user could change the binary root
+// runs.
+var ErrBinaryWritable = errors.New("the engine's OS user could change the basalt binary that root runs: install basalt in a folder only root can change, then run the command again")
+
+// Account is the bot user's identity and home, the engine folder.
 type Account struct {
 	Name     string
 	UID, GID int
 	Home     string
 }
-
-// Binary is the copy of basalt in the user's home, the path the agent's
-// client registers.
-func (a Account) Binary() string { return filepath.Join(a.Home, "bin", "basalt") }
 
 // ConfigHome is the user's config directory (XDG_CONFIG_HOME).
 func (a Account) ConfigHome() string { return filepath.Join(a.Home, ".config") }
@@ -104,34 +122,4 @@ func Drop(ids IDs, a Account) error {
 		return fmt.Errorf("drop to OS user %s: setuid(0) worked: %w", a.Name, ErrStillRoot)
 	}
 	return nil
-}
-
-// binaryMode is the copy's mode and its folder's.
-const binaryMode = 0o755
-
-// copyBinary writes src to dst (mode 0755) through a new file in dst's
-// folder renamed into place, so a running copy is never changed under it.
-// It runs after the drop: the user owns the folder and the copy.
-func copyBinary(src io.Reader, dst string) error {
-	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, binaryMode); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".basalt-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, src); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(binaryMode); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), dst)
 }

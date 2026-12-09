@@ -77,17 +77,41 @@ The limit: nothing runs between a restart and your next session. The engine star
 
 ### If your agent runs as root
 
-On a Linux computer with no service manager (no systemd), a root agent cannot keep an engine running as root. So `basalt init --remote` run as root sets up as a separate OS user, `basalt`, by itself; there is no flag:
+On a Linux computer with no service manager (no systemd), a root agent cannot keep an engine running as root. So `basalt init --remote` run as root sets up a separate OS user, `basalt`, by itself, and the engine runs as that user. There is no flag. Some of these computers keep only one folder when they are replaced, and lose `/etc/passwd` and the rest of `/home`. So BasaltDB keeps everything beside the `basalt` binary you installed:
 
-1. It creates the user `basalt` with its home in `/home/basalt` (kept across restarts), or reuses it.
-2. It copies the binary you ran to `/home/basalt/bin/basalt`, gives up root, and sets up as that user: the config, the engine's key, the state and the sockets go in `/home/basalt/.config/basalt`, owned by `basalt`. Nothing goes in `/etc/basalt` or `/var/lib/basalt`.
-3. It prints the connect link and `/home/basalt/bin/basalt mcp --agent NAME`. Register that line in your agent app as it is. The app may start it as root: `basalt mcp` gives up root first and runs as `basalt`, and so does the engine it starts.
+1. Install `basalt` in the folder your computer keeps, in a `bin` folder of its own, as root. For example, if your computer keeps `/data`:
 
-Run the same command again to get a new link or after an upgrade: it reuses the user and the config, and copies the new binary over the old one.
+   ```sh
+   mkdir -p /data/basalt/bin
+   cp "$(command -v basalt)" /data/basalt/bin/basalt
+   ```
 
-If an earlier root setup on this computer left `/etc/basalt/engine.json`, init stops and says to remove `/etc/basalt` first. If a `basalt` user already exists without a home it owns, init stops and says so.
+2. Make the setup link from there, as root:
+
+   ```sh
+   /data/basalt/bin/basalt init --remote --agent NAME
+   ```
+
+   It makes the folder `/data/basalt/basalt-engine` beside `bin` (mode `0700`) and the user `basalt` that owns it, gives up root, and sets up as that user from the same binary: the config, the engine's key, the state and the sockets all go in that folder. Nothing goes in `/etc/basalt` or `/var/lib/basalt`. The binary stays root's; nothing copies it.
+
+3. Register the printed `/data/basalt/bin/basalt mcp --agent NAME` line in your agent app as it is. The app may start it as root: `basalt mcp` gives up root first and runs as `basalt`, and so does the engine it starts.
+
+After a replacement, when the computer has lost the `basalt` user, the next `basalt mcp` makes it again with the same uid as the files in `basalt-engine`, so the setup carries on with nothing for you to do. If that uid belongs to another user on the new computer, it stops and says so.
+
+So that the `basalt` user can reach its folder, root adds the search bit for others (`o+x`) to each folder above `basalt-engine` that lacks it, and nothing else: other users can then pass through those folders, not list or read them. Root does not add `basalt` to any group. The `bin` folder and the binary must already let others run them (mode `755`, as `cp` and `mkdir` make them), and must not be writable by the `basalt` user, because root runs that binary; otherwise the command stops and says what to change.
+
+To upgrade, install the new `basalt` over the old one as root, then follow step 7. To remove everything, run `basalt init --remove` as root, then `rm -rf /data/basalt/basalt-engine`; the `basalt` user goes with the next replacement, or with `userdel basalt`.
+
+If an earlier root setup on this computer left `/etc/basalt/engine.json`, init stops and says to remove `/etc/basalt` first.
 
 Root can still read every file of the `basalt` user, the database credential included. This setup makes the engine start and survive restarts; it does not hide the credential from a root agent. As in every bot setup, what protects the database is the guard in Postgres and the person's passkey on held writes and reverts. On a computer with systemd, root keeps the service setup, and an agent that does not run as root keeps the setup above.
+
+### Bot computers we have tested
+
+| Agent runs as | Service manager | Network | What survives a replacement | Kept folder | Checked |
+|---|---|---|---|---|---|
+| a normal user | none | web only | `/workspace` and `/home` | the user's own | December 2026 |
+| root | none | web only | one folder under `/home`, on its own volume (not `/etc/passwd`, not the rest of `/home`) | `root:nogroup`, mode `2770` | 9 December 2026 |
 
 ## 5. Check the setup
 

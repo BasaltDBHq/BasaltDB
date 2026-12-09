@@ -8,8 +8,12 @@ import (
 
 // RootBotUser is the OS user a bot that runs as root sets up as on a
 // computer with no service manager (CONTRACT.md, Setup, A bot that runs as
-// root). Its home is under /home, which such computers keep.
+// root). Its home is the engine folder beside the bot's own basalt binary,
+// <dir of binary>/../basalt-engine, in the folder the bot's host keeps.
 const RootBotUser = "basalt"
+
+// cmdMCP is the basalt mcp command's name.
+const cmdMCP = "mcp"
 
 // RootBotStep is what a basalt command started as root does before
 // anything else on a computer with no service manager.
@@ -18,11 +22,12 @@ type RootBotStep int
 const (
 	// RootBotNone: the command runs as today.
 	RootBotNone RootBotStep = iota
-	// RootBotBecome: make the RootBotUser when it is missing, copy this
-	// binary into its home, drop to it and run the command there.
+	// RootBotBecome: make the engine folder and the RootBotUser when they
+	// are missing, drop to it and run the command again from this binary.
 	RootBotBecome
-	// RootBotJoin: drop to the RootBotUser, whose config exists, and run
-	// the command there.
+	// RootBotJoin: make the RootBotUser again when it is gone, drop to it
+	// (its config exists in the engine folder) and run the command again
+	// from this binary.
 	RootBotJoin
 )
 
@@ -40,8 +45,8 @@ type RootBotFacts struct {
 	Remote, Remove, ConfigGiven bool
 	// SystemConfig: engine.json exists at the system path.
 	SystemConfig bool
-	// BotConfig: the RootBotUser's engine.json exists in its home, owned
-	// by it.
+	// BotConfig: engine.json exists in the engine folder beside the
+	// binary, owned by the folder's owner.
 	BotConfig bool
 }
 
@@ -49,11 +54,19 @@ type RootBotFacts struct {
 // setup left the system engine.json on a computer with no service manager.
 var ErrRootBotSystemConfig = errors.New("system config left by an earlier root setup")
 
+// ErrRootBotNotSetUp is PlanRootBot's refusal of basalt mcp as root on a
+// computer with no service manager when the engine folder beside the
+// binary holds no config.
+var ErrRootBotNotSetUp = errors.New("this computer has no service manager, so a root bot's engine runs as OS user " + RootBotUser +
+	" from the folder basalt-engine beside basalt's bin folder, and it holds no setup: run basalt init --remote as root first, " +
+	"with the basalt binary installed in the folder your computer keeps")
+
 // PlanRootBot is the first step of a command started as root on a computer
 // with no service manager: init --remote sets up as the RootBotUser, and
-// basalt mcp (and init --remove) run as it once its config exists. Root
-// with a service manager, a --config path and every non-root process keep
-// today's behavior.
+// basalt mcp (and init --remove) run as it once its config exists; basalt
+// mcp with no config there and no system config is refused. Root with a
+// service manager, a --config path and every non-root process keep today's
+// behavior.
 func PlanRootBot(f RootBotFacts, systemConfig string) (RootBotStep, error) {
 	if f.Euid != 0 || f.ManagerRunning || f.ConfigGiven {
 		return RootBotNone, nil
@@ -71,8 +84,10 @@ func PlanRootBot(f RootBotFacts, systemConfig string) (RootBotStep, error) {
 				ErrRootBotSystemConfig, systemConfig, RootBotUser, filepath.Dir(systemConfig))
 		}
 		return RootBotBecome, nil
-	case f.Command == "mcp" && f.BotConfig:
+	case f.Command == cmdMCP && f.BotConfig:
 		return RootBotJoin, nil
+	case f.Command == cmdMCP && !f.SystemConfig:
+		return RootBotNone, ErrRootBotNotSetUp
 	}
 	return RootBotNone, nil
 }

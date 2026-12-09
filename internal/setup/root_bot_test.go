@@ -22,7 +22,7 @@ func TestPlanRootBot(t *testing.T) {
 		{"a --config path", func(f *setup.RootBotFacts) { f.ConfigGiven = true }, setup.RootBotNone},
 		{"local init", func(f *setup.RootBotFacts) { f.Remote = false }, setup.RootBotNone},
 		{"mcp with the user's config", func(f *setup.RootBotFacts) { f.Command = "mcp"; f.Remote = false; f.BotConfig = true }, setup.RootBotJoin},
-		{"mcp without it", func(f *setup.RootBotFacts) { f.Command = "mcp"; f.Remote = false }, setup.RootBotNone},
+		{"mcp without it, with a system config", func(f *setup.RootBotFacts) { f.Command = "mcp"; f.Remote = false; f.SystemConfig = true }, setup.RootBotNone},
 		{"mcp with a service manager", func(f *setup.RootBotFacts) { f.Command = "mcp"; f.ManagerRunning = true; f.BotConfig = true }, setup.RootBotNone},
 		{"init --remove with the user's config", func(f *setup.RootBotFacts) { f.Remote = false; f.Remove = true; f.BotConfig = true }, setup.RootBotJoin},
 		{"init --remote --remove with it", func(f *setup.RootBotFacts) { f.Remove = true; f.BotConfig = true }, setup.RootBotJoin},
@@ -38,6 +38,13 @@ func TestPlanRootBot(t *testing.T) {
 				t.Fatalf("PlanRootBot = %v, %v; want %v", got, err, c.want)
 			}
 		})
+	}
+}
+
+func TestPlanRootBotRefusesMCPWithoutASetup(t *testing.T) {
+	_, err := setup.PlanRootBot(setup.RootBotFacts{Command: "mcp"}, "/etc/basalt/engine.json")
+	if !errors.Is(err, setup.ErrRootBotNotSetUp) {
+		t.Fatalf("err = %v, want ErrRootBotNotSetUp", err)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -18,9 +19,17 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// homeParent is where a new bot user's home goes: bot computers keep /home
-// across a restart.
-const homeParent = "/home"
+// nologin is the bot user's shell: no one logs in as it.
+const nologin = "/usr/sbin/nologin"
+
+const (
+	// engineDirMode is the engine folder's mode: the user's alone.
+	engineDirMode = 0o700
+	// permBits are a mode's permission bits, setuid, setgid and sticky
+	// included; searchOther is the search bit for others (o+x).
+	permBits    = 0o7777
+	searchOther = 0o001
+)
 
 // Lookup finds the OS user name; false when there is none.
 func Lookup(name string) (Account, bool, error) {
@@ -43,80 +52,233 @@ func Lookup(name string) (Account, bool, error) {
 	return Account{Name: u.Username, UID: uid, GID: gid, Home: u.HomeDir}, true, nil
 }
 
-// Ensure is the OS user name, made with useradd (its own group, its home
-// in /home, no login shell) when it is missing, and its home checked.
-func Ensure(ctx context.Context, name string) (Account, error) {
-	a, ok, err := Lookup(name)
+// HasConfig reports whether the engine folder of the binary at exe holds
+// an engine.json: a regular file owned by the folder's owner, in a real
+// folder (not a symlink) that root does not own. Root only looks at the
+// entries, never reads the file: the command reads it after the drop.
+func HasConfig(name, exe string) bool {
+	dir := EngineDir(exe)
+	st, err := lstat(dir)
+	if err != nil || st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid == 0 {
+		return false
+	}
+	a := Account{Name: name, UID: int(st.Uid), GID: int(st.Gid), Home: dir}
+	cf, err := lstat(a.ConfigPath())
+	return err == nil && cf.Mode&unix.S_IFMT == unix.S_IFREG && cf.Uid == st.Uid
+}
+
+// Prepare is root's part before the drop (CONTRACT.md, Setup, A bot that
+// runs as root), for the basalt binary at exe (its symlinks resolved):
+//   - the engine folder, <dir of exe>/../basalt-engine, is the user's home.
+//     When it is missing, create makes it (mode 0700, owned by the user,
+//     which useradd makes when it is missing); without create that is
+//     ErrNotSetUp.
+//   - the user is the one whose uid owns the folder. When /etc/passwd no
+//     longer has it (a replaced computer keeps the folder but not the
+//     user), it is made again with that uid and the folder's gid; a uid or
+//     gid that belongs to another user or group is refused.
+//   - each folder above the engine folder gets the search bit for others
+//     (o+x) when it lacks it, and nothing else, so the user can reach its
+//     home.
+//   - the binary and its folder must be reachable by the user and not
+//     changeable by it: root runs that binary.
+//
+// What it changes is said on w.
+func Prepare(ctx context.Context, name, exe string, create bool, w io.Writer) (Account, error) {
+	dir := EngineDir(exe)
+	if _, err := lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		if !create {
+			return Account{}, fmt.Errorf("%w: %s is missing", ErrNotSetUp, dir)
+		}
+		if err := makeEngineDir(ctx, name, dir, w); err != nil {
+			return Account{}, err
+		}
+	} else if err != nil {
+		return Account{}, err
+	}
+	a, err := owner(name, dir)
 	if err != nil {
 		return Account{}, err
 	}
+	if err := ensureUser(ctx, a, w); err != nil {
+		return Account{}, err
+	}
+	if err := reach(dir, w); err != nil {
+		return Account{}, err
+	}
+	return a, checkBinary(a, exe)
+}
+
+// makeEngineDir makes dir for the user name: the user first (useradd, its
+// own group, no home made for it, no login shell) when it is missing, then
+// the folder, owned by the user and its own group, mode 0700. The explicit
+// chown and chmod matter: a setgid parent would hand the folder its group
+// and the setgid bit.
+func makeEngineDir(ctx context.Context, name, dir string, w io.Writer) error {
+	a, ok, err := Lookup(name)
+	if err != nil {
+		return err
+	}
 	if !ok {
-		home := filepath.Join(homeParent, name)
-		out, err := exec.CommandContext(ctx, "useradd", "--system", "--user-group", "--create-home",
-			"--home-dir", home, "--shell", "/usr/sbin/nologin", name).CombinedOutput()
-		if errors.Is(err, exec.ErrNotFound) {
-			return Account{}, fmt.Errorf("this computer has no useradd: make the OS user %s with its home in %s yourself, then run basalt init --remote again", name, home)
-		}
-		if err != nil {
-			return Account{}, fmt.Errorf("make the OS user %s: useradd: %w: %s", name, err, strings.TrimSpace(string(out)))
+		if err := useradd(ctx, name, dir, "--user-group"); err != nil {
+			return err
 		}
 		if a, ok, err = Lookup(name); err != nil {
-			return Account{}, fmt.Errorf("make the OS user %s: %w", name, err)
+			return fmt.Errorf("make the OS user %s: %w", name, err)
+		} else if !ok {
+			return fmt.Errorf("make the OS user %s: useradd ran but the user is not there", name)
 		}
-		if !ok {
-			return Account{}, fmt.Errorf("make the OS user %s: useradd ran but the user is not there", name)
+		fmt.Fprintf(w, "basalt: made OS user %s (uid %d)\n", name, a.UID)
+	}
+	if a.UID <= 0 || a.GID <= 0 {
+		return fmt.Errorf("OS user %s has uid %d and gid %d: basalt sets up a bot that runs as root only as a user and group that are not root's", name, a.UID, a.GID)
+	}
+	if err := os.Mkdir(dir, engineDirMode); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil // another root start made it: owner() checks it
+		}
+		return err
+	}
+	if err := os.Lchown(dir, a.UID, a.GID); err != nil {
+		return err
+	}
+	return os.Chmod(dir, engineDirMode)
+}
+
+// owner is the account the engine folder dir belongs to: a real folder,
+// not a symlink, whose owner and group are not root, and whose uid is no
+// other user's.
+func owner(name, dir string) (Account, error) {
+	st, err := lstat(dir)
+	if err != nil {
+		return Account{}, err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+		return Account{}, fmt.Errorf("%s is not a folder: basalt keeps a root bot's engine in a folder of that name. Move it away and run basalt init --remote again", dir)
+	}
+	a := Account{Name: name, UID: int(st.Uid), GID: int(st.Gid), Home: dir}
+	if a.UID == 0 || a.GID == 0 {
+		return Account{}, fmt.Errorf("%s belongs to root (uid %d, gid %d), not to the OS user %s that basalt runs a root bot's engine as. Move it away and run basalt init --remote again", dir, a.UID, a.GID, name)
+	}
+	u, err := user.LookupId(strconv.Itoa(a.UID))
+	if err == nil && u.Username != name {
+		return Account{}, fmt.Errorf("%w: %s belongs to uid %d, which is the OS user %s on this computer, not %s. "+
+			"Basalt does not run the engine as another user: move the folder away and run basalt init --remote again", ErrUIDTaken, dir, a.UID, u.Username, name)
+	}
+	if n, ok, err := Lookup(name); err != nil {
+		return Account{}, err
+	} else if ok && n.UID != a.UID {
+		return Account{}, fmt.Errorf("%w: %s belongs to uid %d, but the OS user %s has uid %d. "+
+			"If nothing else uses that user, remove it (userdel %s) and run the command again", ErrUIDTaken, dir, a.UID, name, n.UID, name)
+	}
+	return a, nil
+}
+
+// ensureUser makes the OS user a again when it is gone, with the folder's
+// uid and gid: a computer that was replaced keeps the folder, whose files
+// keep their numeric owner, but not /etc/passwd. The group is made again
+// too when it is gone; a gid that is another group's is refused.
+func ensureUser(ctx context.Context, a Account, w io.Writer) error {
+	if _, ok, err := Lookup(a.Name); err != nil || ok {
+		return err // owner() checked the uid
+	}
+	gid := strconv.Itoa(a.GID)
+	g, err := user.LookupGroupId(gid)
+	switch {
+	case err == nil && g.Name != a.Name:
+		return fmt.Errorf("%w: %s has group %d, which is the group %s on this computer, not %s. "+
+			"Basalt does not run the engine in another group: move the folder away and run basalt init --remote again", ErrUIDTaken, a.Home, a.GID, g.Name, a.Name)
+	case err != nil:
+		if out, err := exec.CommandContext(ctx, "groupadd", "--system", "--gid", gid, a.Name).CombinedOutput(); err != nil {
+			return toolErr("groupadd", a, err, out)
 		}
 	}
-	return a, checkHome(a)
-}
-
-// checkHome: the home is an absolute path to a real folder the user owns.
-// A service engine's user (basalt service install makes it with home
-// /nonexistent) has none.
-func checkHome(a Account) error {
-	fi, err := os.Lstat(a.Home)
-	if err == nil && filepath.IsAbs(a.Home) && fi.IsDir() && ownedBy(fi, a.UID) {
-		return nil
+	if err := useradd(ctx, a.Name, a.Home, "--uid", strconv.Itoa(a.UID), "--gid", gid); err != nil {
+		// Two root starts at once: the other one made it.
+		if n, ok, lerr := Lookup(a.Name); lerr == nil && ok && n.UID == a.UID {
+			return nil
+		}
+		return err
 	}
-	return fmt.Errorf("the OS user %s exists, but its home %q is not a folder it owns, where basalt sets up a bot that runs as root. "+
-		"If nothing else uses that user, remove it (userdel %s) and run basalt init --remote again", a.Name, a.Home, a.Name)
+	fmt.Fprintf(w, "basalt: made OS user %s again (uid %d), the owner of %s\n", a.Name, a.UID, a.Home)
+	return nil
 }
 
-func ownedBy(fi fs.FileInfo, uid int) bool {
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && int(st.Uid) == uid
-}
-
-// HasConfig reports whether the user's engine.json is there: a regular
-// file the user owns, in a home that passes checkHome. Root only looks at
-// it, never reads it: the command reads it after the drop.
-func HasConfig(a Account) bool {
-	if checkHome(a) != nil {
-		return false
+func useradd(ctx context.Context, name, home string, extra ...string) error {
+	args := append([]string{"--system", "--no-create-home", "--home-dir", home, "--shell", nologin}, extra...)
+	out, err := exec.CommandContext(ctx, "useradd", append(args, name)...).CombinedOutput()
+	if err != nil {
+		return toolErr("useradd", Account{Name: name, Home: home}, err, out)
 	}
-	fi, err := os.Lstat(a.ConfigPath())
-	return err == nil && fi.Mode().IsRegular() && ownedBy(fi, a.UID)
+	return nil
 }
 
-// Become drops root to a and runs basalt's args again from a.Binary(), with
-// a's environment, in a's home: the process is replaced, so nothing runs
-// as root after it. With withCopy, the running binary is first opened as root
-// and, after the drop, written to a.Binary() (unless it runs from there).
-// It returns only on an error, and the caller then exits.
-func Become(a Account, args []string, withCopy bool) error {
-	var src *os.File
-	if withCopy {
-		exe, err := os.Executable()
+func toolErr(tool string, a Account, err error, out []byte) error {
+	if errors.Is(err, exec.ErrNotFound) {
+		return fmt.Errorf("this computer has no %s: make the OS user %s, with %s as its home, yourself, then run the command again", tool, a.Name, a.Home)
+	}
+	return fmt.Errorf("make the OS user %s: %s: %w: %s", a.Name, tool, err, strings.TrimSpace(string(out)))
+}
+
+// reach adds the search bit for others (o+x), and only that bit, to each
+// folder above dir that lacks it, keeping its other bits (setgid and
+// sticky included). A symlink on the way is refused: root changes no mode
+// through one.
+func reach(dir string, w io.Writer) error {
+	for p := filepath.Dir(dir); ; p = filepath.Dir(p) {
+		st, err := lstat(p)
 		if err != nil {
 			return err
 		}
-		if !samePath(exe, a.Binary()) {
-			if src, err = os.Open(exe); err != nil {
-				return err
+		if st.Mode&unix.S_IFMT != unix.S_IFDIR {
+			return fmt.Errorf("%s is not a folder: basalt reaches its engine folder %s only through real folders", p, dir)
+		}
+		if mode := st.Mode & permBits; mode&searchOther == 0 {
+			if err := unix.Chmod(p, mode|searchOther); err != nil {
+				return fmt.Errorf("let the OS user reach %s: chmod o+x %s: %w", dir, p, err)
 			}
-			defer src.Close()
+			fmt.Fprintf(w, "basalt: added the search bit for others (o+x) to %s, so the engine's OS user can reach %s\n", p, dir)
+		}
+		if p == filepath.Dir(p) {
+			return nil
 		}
 	}
+}
+
+// checkBinary: the user can run the binary at exe (others may search its
+// folder and run it) and cannot change it (neither the file nor its folder
+// is the user's, nor writable by its group or by others). Root runs that
+// binary; basalt does not change its modes.
+func checkBinary(a Account, exe string) error {
+	for _, p := range []string{exe, filepath.Dir(exe)} {
+		st, err := lstat(p)
+		if err != nil {
+			return err
+		}
+		if st.Mode&searchOther == 0 {
+			return fmt.Errorf("the OS user %s cannot run %s: %s lacks the execute bit for others. Make it (chmod o+x %s) and run the command again", a.Name, exe, p, p)
+		}
+		if int(st.Uid) == a.UID || st.Mode&0o002 != 0 || (int(st.Gid) == a.GID && st.Mode&0o020 != 0) {
+			return fmt.Errorf("%w: %s", ErrBinaryWritable, p)
+		}
+	}
+	return nil
+}
+
+func lstat(p string) (unix.Stat_t, error) {
+	var st unix.Stat_t
+	err := unix.Lstat(p, &st)
+	if err != nil {
+		err = &fs.PathError{Op: "lstat", Path: p, Err: err}
+	}
+	return st, err
+}
+
+// Become drops root to a and runs basalt's args again from exe, the same
+// root-owned binary, with a's environment, in a's home (the engine folder):
+// the process is replaced, so nothing runs as root after it. It returns
+// only on an error, and the caller then exits.
+func Become(a Account, exe string, args []string) error {
 	if err := Drop(kernelIDs{}, a); err != nil {
 		return err
 	}
@@ -124,23 +286,7 @@ func Become(a Account, args []string, withCopy bool) error {
 	if err := os.Chdir(a.Home); err != nil {
 		return err
 	}
-	if src != nil {
-		if err := copyBinary(src, a.Binary()); err != nil {
-			return fmt.Errorf("copy basalt to %s: %w", a.Binary(), err)
-		}
-	} else if _, err := os.Stat(a.Binary()); err != nil {
-		return fmt.Errorf("%s is missing: run basalt init --remote again as root, which copies it there (%w)", a.Binary(), err)
-	}
-	return syscall.Exec(a.Binary(), append([]string{a.Binary()}, args...), env)
-}
-
-func samePath(a, b string) bool {
-	ra, err := filepath.EvalSymlinks(a)
-	if err != nil {
-		return false
-	}
-	rb, err := filepath.EvalSymlinks(b)
-	return err == nil && ra == rb
+	return syscall.Exec(exe, append([]string{exe}, args...), env)
 }
 
 type kernelIDs struct{}

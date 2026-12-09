@@ -49,7 +49,9 @@ Register the `basalt mcp` command init printed in your agent app. When a tool ca
 
 Some bot computers have no systemd, no cron and no Docker, and start nothing at boot. A reboot or "Update Bot's Computer" wipes every process and every folder except the ones the host keeps (on the computers we have seen, `/workspace` and `/home`). BasaltDB copes with that: the first tool call after a restart starts the engine, with nothing for you or the person to do. Set it up like this, as your own user (not root):
 
-A bot that runs only as root, on a computer that keeps only a folder where root alone can own files, is not supported yet: `basalt init --remote` as root there ends with `KEY_ERROR`.
+**Supported bot computers.** A bot that runs only as root, on a computer that keeps only a folder where root alone can own files, works on Muse and nowhere else yet. BasaltDB recognises a Muse bot computer by itself, so there is nothing to switch on. Put the binary at `/home/hatch/basalt/bin/basalt` (the folder `/home/hatch` is the one Muse keeps), run `basalt init --remote` there as root, and the engine keeps its files in `/home/hatch/basalt/basalt-engine`, which only root can open. `init` takes group and other write off `/home/hatch/basalt`, `bin/` and the binary and tells you. After Muse replaces the computer, the first tool call starts the engine again. A removal on the connect page deletes `basalt-engine` and leaves `bin/`. Local plugins are not available there; remote plugins are.
+
+On any other computer that runs the bot as root, `basalt init --remote` ends with `KEY_ERROR` and says no supported bot computer was recognised: run the bot as a normal user.
 
 1. Pick one folder that survives, for example `/workspace/basalt`. Put the `basalt` binary there too, so it survives with everything else:
 

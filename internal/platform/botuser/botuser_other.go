@@ -8,8 +8,7 @@ import (
 	"io"
 )
 
-// errLinuxOnly: only Linux has bot computers with no service manager
-// (launchd always runs on macOS).
+// errLinuxOnly: a root bot sets up as its own OS user only on Linux.
 var errLinuxOnly = errors.New("a bot user is made only on Linux")
 
 func HasConfig(string, string) bool { return false }

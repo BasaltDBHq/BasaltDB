@@ -67,7 +67,7 @@ func PlanRootBot(f RootBotFacts, systemConfig string) (RootBotStep, error) {
 	case f.Command == "init" && f.Remote:
 		if f.SystemConfig {
 			return RootBotNone, fmt.Errorf("%w: %s exists, but this computer has no service manager, so root sets up as OS user %s instead. "+
-				"Remove what the earlier root setup left (rm -rf %s and the engine's state, /var/lib/basalt) and run basalt init --remote again",
+				"Remove what the earlier root setup left (rm -rf %s) and run basalt init --remote again",
 				ErrRootBotSystemConfig, systemConfig, RootBotUser, filepath.Dir(systemConfig))
 		}
 		return RootBotBecome, nil

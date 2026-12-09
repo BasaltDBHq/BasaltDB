@@ -85,7 +85,7 @@ On a Linux computer with no service manager (no systemd), a root agent cannot ke
 
 Run the same command again to get a new link or after an upgrade: it reuses the user and the config, and copies the new binary over the old one.
 
-If an earlier root setup on this computer left `/etc/basalt/engine.json`, init stops and says to remove `/etc/basalt` and `/var/lib/basalt` first. If a `basalt` user already exists without a home it owns, init stops and says so.
+If an earlier root setup on this computer left `/etc/basalt/engine.json`, init stops and says to remove `/etc/basalt` first. If a `basalt` user already exists without a home it owns, init stops and says so.
 
 Root can still read every file of the `basalt` user, the database credential included. This setup makes the engine start and survive restarts; it does not hide the credential from a root agent. As in every bot setup, what protects the database is the guard in Postgres and the person's passkey on held writes and reverts. On a computer with systemd, root keeps the service setup, and an agent that does not run as root keeps the setup above.
 

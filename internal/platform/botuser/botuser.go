@@ -1,5 +1,5 @@
 // Package botuser makes and becomes the OS user a bot that runs as root
-// sets up as when no engine service is set up (CONTRACT.md, Setup, A
+// sets up as on a computer with no service manager (CONTRACT.md, Setup, A
 // bot that runs as root). Everything the engine keeps lives in the engine
 // folder beside the bot's own basalt binary, <dir of binary>/../basalt-engine,
 // which is the user's home: root recreates the user from the folder's owner
@@ -28,7 +28,7 @@ func EngineDir(exe string) string {
 
 // ErrNotSetUp: the engine folder beside the binary is missing, so basalt
 // mcp and init --remove have nothing to run as.
-var ErrNotSetUp = errors.New("a root bot's engine runs as its own OS user from the folder basalt-engine beside basalt's bin folder, and that folder is missing: run basalt init --remote as root first")
+var ErrNotSetUp = errors.New("this computer has no service manager, so a root bot's engine runs as its own OS user from the folder basalt-engine beside basalt's bin folder, and that folder is missing: run basalt init --remote as root first")
 
 // ErrUIDTaken: the engine folder's uid or gid is another user's or
 // group's.

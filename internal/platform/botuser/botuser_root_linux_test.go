@@ -19,9 +19,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// These run as root only in a throwaway Linux container (make
-// test-root-container): they make real OS users and folders at fixed
-// paths. Nothing here depends on whether a service manager runs.
+// These run as root only in a throwaway Linux container without systemd
+// (make test-root-container), the computer this package is for: they make
+// real OS users and folders at fixed paths.
 const rootTestEnv = "BASALT_TEST_PLUGIN_ISOLATION"
 
 const (

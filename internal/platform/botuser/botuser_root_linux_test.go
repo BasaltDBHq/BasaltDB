@@ -158,6 +158,14 @@ func TestBotUserAsRoot(t *testing.T) {
 	}
 	mustRun(t, "chgrp", strconv.Itoa(a.GID), engineDir)
 
+	// A folder above bin that the user owns is refused: it could rename it
+	// and plant another binary at the path root runs.
+	mustRun(t, "chown", strconv.Itoa(a.UID), filepath.Dir(bin))
+	if _, err := Prepare(context.Background(), testUser, exe, false, io.Discard); !errors.Is(err, ErrBinaryWritable) || !strings.Contains(err.Error(), filepath.Dir(bin)) {
+		t.Fatalf("Prepare with %s the user's = %v", filepath.Dir(bin), err)
+	}
+	mustRun(t, "chown", "0", filepath.Dir(bin))
+
 	// No engine folder: without create, nothing is made.
 	none := filepath.Join(keptDir, "none", "bin", "basalt")
 	if _, err := Prepare(context.Background(), testUser, none, false, io.Discard); !errors.Is(err, ErrNotSetUp) {

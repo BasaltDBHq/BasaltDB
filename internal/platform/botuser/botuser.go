@@ -38,6 +38,26 @@ var ErrUIDTaken = errors.New("the engine folder's owner is taken")
 // runs.
 var ErrBinaryWritable = errors.New("the engine's OS user could change the basalt binary that root runs: install basalt in a folder only root can change, then run the command again")
 
+// changeable reports whether the user a can change a file or folder with
+// owner uid, group gid and permission bits perm: it owns it, or its group
+// or others may write it. A folder with the sticky bit (as /tmp) is not
+// changeable through group or other write: the user cannot rename or
+// remove entries it does not own there.
+func changeable(a Account, uid, gid int, perm uint32, dir bool) bool {
+	const (
+		groupWrite = 0o020
+		otherWrite = 0o002
+		sticky     = 0o1000
+	)
+	if uid == a.UID {
+		return true
+	}
+	if dir && perm&sticky != 0 {
+		return false
+	}
+	return perm&otherWrite != 0 || (gid == a.GID && perm&groupWrite != 0)
+}
+
 // Account is the bot user's identity and home, the engine folder.
 type Account struct {
 	Name     string

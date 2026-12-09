@@ -98,7 +98,7 @@ On a Linux computer with no service manager (no systemd), a root agent cannot ke
 
 After a replacement, when the computer has lost the `basalt` user, the next `basalt mcp` makes it again with the same uid as the files in `basalt-engine`, so the setup carries on with nothing for you to do. If that uid belongs to another user on the new computer, it stops and says so.
 
-So that the `basalt` user can reach its folder, root adds the search bit for others (`o+x`) to each folder above `basalt-engine` that lacks it, and nothing else: other users can then pass through those folders, not list or read them. Root does not add `basalt` to any group. The `bin` folder and the binary must already let others run them (mode `755`, as `cp` and `mkdir` make them), and must not be writable by the `basalt` user, because root runs that binary; otherwise the command stops and says what to change.
+So that the `basalt` user can reach its folder, root adds the search bit for others (`o+x`) to each folder above `basalt-engine` that lacks it, and nothing else: other users can then pass through those folders, not list or read them. Root does not add `basalt` to any group. The `bin` folder and the binary must already let others run them (mode `755`, as `cp` and `mkdir` make them), and neither they nor any folder above them may be writable by the `basalt` user, because root runs that binary; otherwise the command stops and says what to change.
 
 To upgrade, install the new `basalt` over the old one as root, then follow step 7. To remove everything, run `basalt init --remove` as root, then `rm -rf /data/basalt/basalt-engine`; the `basalt` user goes with the next replacement, or with `userdel basalt`.
 

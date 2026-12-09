@@ -128,3 +128,27 @@ func TestEngineDirIsBesideTheBinFolder(t *testing.T) {
 		t.Fatalf("ConfigPath = %s", got)
 	}
 }
+
+func TestChangeableByTheUser(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		uid, gid int
+		perm     uint32
+		dir      bool
+		want     bool
+	}{
+		{"root's 0755 folder", 0, 0, 0o755, true, false},
+		{"a folder the user owns", bot.UID, 0, 0o755, true, true},
+		{"a folder the user owns, sticky", bot.UID, 0, 0o1777, true, true},
+		{"group-writable in the user's group", 0, bot.GID, 0o775, true, true},
+		{"group-writable in another group", 0, 65534, 0o2770, true, false},
+		{"other-writable", 0, 0, 0o777, true, true},
+		{"other-writable, sticky (as /tmp)", 0, 0, 0o1777, true, false},
+		{"an other-writable file", 0, 0, 0o757, false, true},
+		{"a file with the sticky bit set", 0, 0, 0o1757, false, true},
+	} {
+		if got := changeable(bot, c.uid, c.gid, c.perm, c.dir); got != c.want {
+			t.Errorf("%s: changeable = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

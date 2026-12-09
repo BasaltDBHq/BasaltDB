@@ -252,23 +252,26 @@ func reach(dir string, w io.Writer) error {
 }
 
 // checkBinary: the user can run the binary at exe (others may search its
-// folder and run it) and cannot change it (neither the file nor its folder
-// is the user's, nor writable by its group or by others). Root runs that
-// binary; basalt does not change its modes.
+// folder and run it) and cannot change it: neither the file nor any folder
+// from its folder up to / may be changeable by the user (changeable), or
+// it could rename a folder on the way and plant another binary at the path
+// root runs. Root runs that binary; basalt does not change its modes.
 func checkBinary(a Account, exe string) error {
-	for _, p := range []string{exe, filepath.Dir(exe)} {
+	for p, i := exe, 0; ; p, i = filepath.Dir(p), i+1 {
 		st, err := lstat(p)
 		if err != nil {
 			return err
 		}
-		if st.Mode&searchOther == 0 {
+		if i < 2 && st.Mode&searchOther == 0 {
 			return fmt.Errorf("the OS user %s cannot run %s: %s lacks the execute bit for others. Make it (chmod o+x %s) and run the command again", a.Name, exe, p, p)
 		}
-		if int(st.Uid) == a.UID || st.Mode&0o002 != 0 || (int(st.Gid) == a.GID && st.Mode&0o020 != 0) {
+		if changeable(a, int(st.Uid), int(st.Gid), st.Mode&permBits, st.Mode&unix.S_IFMT == unix.S_IFDIR) {
 			return fmt.Errorf("%w: %s", ErrBinaryWritable, p)
 		}
+		if p == filepath.Dir(p) {
+			return nil
+		}
 	}
-	return nil
 }
 
 func lstat(p string) (unix.Stat_t, error) {

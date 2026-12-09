@@ -27,11 +27,11 @@ const (
 type osHost struct{}
 
 func (osHost) OSOpenTrustedDir(dir string, owner int, create bool) (TrustedDir, error) {
-	return osservice.OpenTrustedDirPort(dir, owner, create)
+	return osservice.OpenTrustedDirPort("", dir, owner, create)
 }
 
 func (osHost) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
-	return osservice.OpenTrustedFile(path, owner)
+	return osservice.OpenTrustedFile("", path, owner)
 }
 
 func (osHost) OSLookupUID(name string) int { return osservice.LookupUID(name) }

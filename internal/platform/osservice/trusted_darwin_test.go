@@ -27,16 +27,16 @@ func TestOpenTrustedRefusesADirectoryAnACLOpens(t *testing.T) {
 	t.Cleanup(func() { _ = exec.Command("/bin/chmod", "-N", sub).Run() })
 
 	acl("+a", "group:everyone deny delete")
-	f, err := OpenTrustedFile(filepath.Join(sub, "f"), keepID)
+	f, err := OpenTrustedFile("", filepath.Join(sub, "f"), keepID)
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 
 	acl("+a", "everyone allow add_file,delete_child")
-	_, err = OpenTrustedFile(filepath.Join(sub, "f"), keepID)
+	_, err = OpenTrustedFile("", filepath.Join(sub, "f"), keepID)
 	require.ErrorContains(t, err, sub+" has an ACL entry that lets another user write it")
 
 	acl("-N")
-	f, err = OpenTrustedFile(filepath.Join(sub, "f"), keepID)
+	f, err = OpenTrustedFile("", filepath.Join(sub, "f"), keepID)
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
 }

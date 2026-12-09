@@ -21,7 +21,7 @@ import (
 // Environment variables the CLI reads.
 // newIO is the CLI shell over the real machine, for a command line on std.
 func newIO(ctx context.Context, std cli.Stdio, getenv func(string) string) *cli.IO {
-	sh := shell{}
+	sh := appShell()
 	c := &cli.IO{
 		Ctx: ctx, Stdin: bufio.NewReader(std.In), Stdout: std.Out, Stderr: std.Err,
 		Getenv: getenv, Now: time.Now, Rand: rand.Reader, Goos: runtime.GOOS, Host: osHost{},

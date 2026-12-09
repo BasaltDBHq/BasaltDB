@@ -10,6 +10,7 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/app/setupbackend"
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
@@ -32,8 +33,10 @@ import (
 )
 
 // shell is the shell's real host: the adapters, reached through this
-// package's own functions.
-type shell struct{}
+// package's own functions. host is the recognized bot computer, whose
+// anchor the hardened root reads walk from; the zero Host keeps the walk
+// from /.
+type shell struct{ host bothostspec.Host }
 
 // Connect opens the connection with pgdial and hands the CLI its
 // driver-free port (pgquerier.NeutralConn).
@@ -49,14 +52,19 @@ func (shell) CertificateNotVerified(err error) bool { return pgdial.CertificateN
 
 func (shell) PinnedHost(dsn string) (cli.PinnedHost, bool) { return pgdial.PinnedHost(dsn) }
 
-func (shell) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
-	return osservice.OpenTrustedFile(path, owner)
+func (s shell) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
+	return osservice.OpenTrustedFile(s.host.Anchor, path, owner)
 }
 
 // setupHost is the setup commands' real host: each method forwards to the
 // adapter that does it, and its engine files (by path) are the setup page's
-// adapter's (UpsertAgentVault for init --remote).
-type setupHost struct{ enginefiles.Files }
+// adapter's (UpsertAgentVault for init --remote). host is the recognized
+// bot computer, whose anchor the hardened root reads and writes walk from;
+// the zero Host keeps the walk from /.
+type setupHost struct {
+	enginefiles.Files
+	host bothostspec.Host
+}
 
 func (setupHost) GuardAgentConnString(adminURL, role, password string) (string, error) {
 	return guard.AgentConnString(adminURL, role, password)
@@ -87,12 +95,12 @@ func (setupHost) TrustProfileFor(configPath, host string) *trustprofile.Profile 
 // authority reads.
 func (setupHost) PinRoots() coretrust.Roots { return certroots.Store{} }
 
-func (setupHost) OSOpenTrustedDir(dir string, owner int, create bool) (trustedDir, error) {
-	return osservice.OpenTrustedDirPort(dir, owner, create)
+func (h setupHost) OSOpenTrustedDir(dir string, owner int, create bool) (trustedDir, error) {
+	return osservice.OpenTrustedDirPort(h.host.Anchor, dir, owner, create)
 }
 
-func (setupHost) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
-	return osservice.OpenTrustedFile(path, owner)
+func (h setupHost) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
+	return osservice.OpenTrustedFile(h.host.Anchor, path, owner)
 }
 
 func (setupHost) OSLookupUID(name string) int { return osservice.LookupUID(name) }
@@ -165,8 +173,8 @@ func (setupHost) LoadConfigNoFollow(path string) (config.Config, error) {
 	return config.LoadNoFollow(path)
 }
 
-func (setupHost) LoadEngineConfigAsSelf(path string) (config.Config, error) {
-	return cli.LoadEngineConfigAs(shell{}, os.Geteuid(), path)
+func (h setupHost) LoadEngineConfigAsSelf(path string) (config.Config, error) {
+	return cli.LoadEngineConfigAs(shell{host: h.host}, os.Geteuid(), path)
 }
 
 func (setupHost) LockConfigAs(path string, uid int) (config.HeldLock, error) {

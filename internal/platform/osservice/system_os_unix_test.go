@@ -176,14 +176,14 @@ func TestOpenTrustedFile(t *testing.T) {
 	require.NoError(t, os.Symlink(filepath.Join(dir, "real"), filepath.Join(dir, "link")))
 	require.NoError(t, os.Symlink(filepath.Join(dir, "real", "f"), filepath.Join(dir, "real", "g")))
 
-	f, err := OpenTrustedFile(filepath.Join(dir, "real", "f"), keepID)
+	f, err := OpenTrustedFile("", filepath.Join(dir, "real", "f"), keepID)
 	require.NoError(t, err)
 	require.NoError(t, f.Close())
-	_, err = OpenTrustedFile(filepath.Join(dir, "link", "f"), keepID)
+	_, err = OpenTrustedFile("", filepath.Join(dir, "link", "f"), keepID)
 	require.ErrorContains(t, err, "a symlink is refused")
-	_, err = OpenTrustedFile(filepath.Join(dir, "real", "g"), keepID)
+	_, err = OpenTrustedFile("", filepath.Join(dir, "real", "g"), keepID)
 	require.ErrorContains(t, err, "is a symlink, which is refused")
-	_, err = OpenTrustedFile(filepath.Join(dir, "real", "missing"), keepID)
+	_, err = OpenTrustedFile("", filepath.Join(dir, "real", "missing"), keepID)
 	require.ErrorIs(t, err, os.ErrNotExist)
 }
 

@@ -10,7 +10,7 @@ internal/app                   the composition root: parses the command line, bu
 internal/<domain>              the domain's use cases (the service): the order of the steps; declares its ports; no SQL, HTTP or files
 internal/<domain>/in/<name>    inbound adapters of the domain, for example <domain>cli, <domain>mcp, <domain>page. Translate a request, call the service
 internal/<domain>/out/<name>   outbound adapters of the domain: files, the OS, the network. Implement the service's ports
-internal/platform/<name>       shared adapters. Inbound servers: httpserver, mcpserver, pageserver, shim, cli. All the rest is outbound: postgres/*, vault, osservice, keyfile
+internal/platform/<name>       shared adapters. Inbound servers: httpserver, mcpserver, pageserver, shim, cli. All the rest is outbound: postgres/*, vault, osservice, keyfile, bothost
 internal/config                the engine config file
 internal/core                  types, decisions, codecs; no I/O
 internal/lib                   helpers with no BasaltDB knowledge
@@ -263,6 +263,7 @@ A codec function is a function of a decision package that only encodes, decodes,
 | `controlplane` | trusted hosts | types | 2 | - | - |
 | `toolresult` | agent | types | 2 | - | - |
 | `servicespec` | engine service | types | 2 | - | - |
+| `bothostspec` | recognised bot computer | types | 2 | - | - |
 | `guidance` | agent | types | 2 | - | - |
 | `agentstore` | agent | types | 2 | - | - |
 | `piistore` | PII | types | 2 | - | - |

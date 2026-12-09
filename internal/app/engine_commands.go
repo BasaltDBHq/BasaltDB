@@ -58,7 +58,7 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 		}
 		handed = ln
 	}
-	cfg, err := cli.LoadEngineConfigAs(shell{}, h.Euid(), *configPath)
+	cfg, err := cli.LoadEngineConfigAs(appShell(), h.Euid(), *configPath)
 	if err != nil {
 		return fail(io.Err, "engine", err)
 	}
@@ -115,7 +115,7 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 	// A reload (a connect-only agent's setup changed) serves the config as
 	// it is now.
 	reload := func() error {
-		next, err := cli.LoadEngineConfigAs(shell{}, h.Euid(), *configPath)
+		next, err := cli.LoadEngineConfigAs(appShell(), h.Euid(), *configPath)
 		if err != nil {
 			return err
 		}

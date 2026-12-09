@@ -54,13 +54,23 @@ var fstat = unix.Fstat
 // One exception keeps system paths working: a root-owned symlink reached
 // through directories only root can change (macOS /etc -> private/etc) is
 // followed, since only root can change it either.
-func openTrusted(dir string, owner int) (int, error) {
+func openTrusted(dir string, owner int) (int, error) { return openTrustedFrom("", dir, owner) }
+
+// openTrustedFrom is openTrusted whose walk starts at anchor instead of /
+// for a path that is anchor or below it (contract/setup.md, the bot
+// computer section): anchor is opened once and checked as every directory
+// below it is, and the folders above it are the host's, opened without
+// following a link and not checked. With no anchor, or for a path outside
+// it, the walk is openTrusted's. Each walk again after a followed symlink
+// decides its start anew, so a link that leaves the anchor gets the walk
+// from /.
+func openTrustedFrom(anchor, dir string, owner int) (int, error) {
 	if !filepath.IsAbs(dir) {
 		return -1, fmt.Errorf("%s is not an absolute path", dir)
 	}
 	path := filepath.Clean(dir)
 	for range maxLinks {
-		fd, next, err := walkTrusted(path, owner)
+		fd, next, err := walkTrusted(walkStart(anchor, path), path, owner)
 		if next == "" {
 			return fd, err
 		}
@@ -69,20 +79,38 @@ func openTrusted(dir string, owner int) (int, error) {
 	return -1, fmt.Errorf("%s: too many symlinks", dir)
 }
 
-// walkTrusted opens path from /. When it meets a symlink it may follow, it
-// returns next, the path to walk again from /.
-func walkTrusted(path string, owner int) (fd int, next string, err error) {
-	fd, err = unix.Open("/", dirFlags, 0)
+// walkStart is where the walk to path starts: anchor when path is anchor or
+// below it, compared by component, else /.
+func walkStart(anchor, path string) string {
+	if anchor == "" || !filepath.IsAbs(anchor) {
+		return "/"
+	}
+	anchor = filepath.Clean(anchor)
+	if anchor != "/" && (path == anchor || strings.HasPrefix(path, anchor+"/")) {
+		return anchor
+	}
+	return "/"
+}
+
+// walkTrusted opens path from start (/ or an anchor above it). When it
+// meets a symlink it may follow, it returns next, the path to walk again.
+func walkTrusted(start, path string, owner int) (fd int, next string, err error) {
+	fd, err = openStart(start)
 	if err != nil {
 		return -1, "", err
 	}
-	rootOnly, err := checkDir(fd, "/", owner)
+	startOwner := owner
+	if start != "/" {
+		// The anchor itself is root's: never the trusted owner's.
+		startOwner = -1
+	}
+	rootOnly, err := checkDir(fd, start, startOwner)
 	if err != nil {
 		unix.Close(fd)
 		return -1, "", err
 	}
-	cur := "/"
-	comps := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	cur := start
+	comps := strings.Split(strings.TrimPrefix(strings.TrimPrefix(path, start), "/"), "/")
 	for i, name := range comps {
 		if name == "" {
 			continue
@@ -107,6 +135,32 @@ func walkTrusted(path string, owner int) (fd int, next string, err error) {
 		rootOnly = rootOnly && ok
 	}
 	return fd, "", nil
+}
+
+// openStart opens where a walk starts: / itself, or an anchor reached from
+// / one component at a time without following a link. The folders above an
+// anchor are not checked: they are the host's.
+func openStart(start string) (int, error) {
+	fd, err := unix.Open("/", dirFlags, 0)
+	if err != nil || start == "/" {
+		return fd, err
+	}
+	cur := "/"
+	for _, name := range strings.Split(strings.TrimPrefix(start, "/"), "/") {
+		full := filepath.Join(cur, name)
+		nfd, err := unix.Openat(fd, name, dirFlags|unix.O_NOFOLLOW, 0)
+		if errors.Is(err, unix.ELOOP) || errors.Is(err, unix.ENOTDIR) {
+			err = notDirAt(fd, name, full)
+			unix.Close(fd)
+			return -1, err
+		}
+		unix.Close(fd)
+		if err != nil {
+			return -1, fmt.Errorf("open %s: %w", full, err)
+		}
+		fd, cur = nfd, full
+	}
+	return fd, nil
 }
 
 // followLink resolves the symlink name in dfd (at full) to the path to walk
@@ -154,11 +208,12 @@ func notDirAt(dfd int, name, full string) error {
 }
 
 // OpenTrustedFile opens path read-only for root: its directory through
-// openTrusted (owner is the uid that may own directories on the way, -1 for
-// none), and the file with O_NOFOLLOW relative to it. The caller checks the
-// open file (type, links, owner) through its descriptor.
-func OpenTrustedFile(path string, owner int) (*os.File, error) {
-	dfd, err := openTrusted(filepath.Dir(path), owner)
+// openTrustedFrom (anchor is a recognized bot computer's, "" for none, and
+// owner is the uid that may own directories on the way, -1 for none), and
+// the file with O_NOFOLLOW relative to it. The caller checks the open file
+// (type, links, owner) through its descriptor.
+func OpenTrustedFile(anchor, path string, owner int) (*os.File, error) {
+	dfd, err := openTrustedFrom(anchor, filepath.Dir(path), owner)
 	if err != nil {
 		return nil, err
 	}

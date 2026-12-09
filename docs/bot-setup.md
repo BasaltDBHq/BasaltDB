@@ -49,6 +49,8 @@ Register the `basalt mcp` command init printed in your agent app. When a tool ca
 
 Some bot computers have no systemd, no cron and no Docker, and start nothing at boot. A reboot or "Update Bot's Computer" wipes every process and every folder except the ones the host keeps (on the computers we have seen, `/workspace` and `/home`). BasaltDB copes with that: the first tool call after a restart starts the engine, with nothing for you or the person to do. Set it up like this, as your own user (not root):
 
+A bot that runs only as root, on a computer that keeps only a folder where root alone can own files, is not supported yet: `basalt init --remote` as root there ends with `KEY_ERROR`.
+
 1. Pick one folder that survives, for example `/workspace/basalt`. Put the `basalt` binary there too, so it survives with everything else:
 
    ```sh

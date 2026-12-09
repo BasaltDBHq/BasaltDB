@@ -32,6 +32,9 @@ const (
 type Restart struct {
 	// Upgrade says when to restart; nil turns the restart off.
 	Upgrade UpgradeFunc
+	// Reloading, when set, is closed before Upgrade returns for a config
+	// reload, not for a new binary: it only tells the log line apart.
+	Reloading <-chan struct{}
 	// IdleWait and DrainWait default to DefaultIdleWait and
 	// DefaultDrainWait.
 	IdleWait  time.Duration

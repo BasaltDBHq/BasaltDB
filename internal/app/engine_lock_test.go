@@ -68,7 +68,7 @@ func TestSecondEngineRefusesAtOnce(t *testing.T) {
 	require.NotEqual(t, cli.ExitOK, code)
 	require.Contains(t, errb.String(), "another engine already runs on this config")
 	require.Contains(t, errb.String(), "the running one is untouched")
-	require.NotContains(t, errb.String(), "restarts onto an upgraded binary", "refused before anything else started")
+	require.NotContains(t, errb.String(), "watches its binary for an upgrade", "refused before anything else started")
 
 	got, err := os.ReadFile(lockFile)
 	require.NoError(t, err)

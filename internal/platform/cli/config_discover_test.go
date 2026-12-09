@@ -128,3 +128,29 @@ func TestFindConfigWithAnUnreadableSystemConfig(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, user, got)
 }
+
+// A system config directory this user may not read is neither "absent" nor
+// a config that "exists already": the refusal says it cannot tell.
+func TestRefuseSecondConfigSaysWhenTheSystemConfigCannotBeRead(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every directory")
+	}
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "etc")
+	require.NoError(t, os.MkdirAll(locked, 0o700))
+	require.NoError(t, os.Chmod(locked, 0o000))
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	c := &IO{Host: userHost{dir: filepath.Join(dir, "home")}, SystemConfigPath: filepath.Join(locked, "engine.json")}
+	err := c.RefuseSecondConfig()
+	require.ErrorContains(t, err, "cannot tell whether the engine config")
+	require.NotContains(t, err.Error(), "exists already")
+}
+
+func TestRefuseSecondConfigStillRefusesAnExistingSystemConfig(t *testing.T) {
+	t.Parallel()
+	c, _, _ := twoConfigs(t, []string{"demo_bot"}, nil)
+	require.ErrorContains(t, c.RefuseSecondConfig(), "exists already")
+	c.SystemConfigPath = filepath.Join(t.TempDir(), "none", "engine.json")
+	require.NoError(t, c.RefuseSecondConfig())
+}

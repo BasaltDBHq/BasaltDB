@@ -125,6 +125,10 @@ func (h setupHost) OpenRootCredFiles(dir string, trusted int) (setup.CredFiles, 
 	return credfiles.OpenRootCredFiles(h, dir, trusted)
 }
 
+func (setupHost) MissingPaths(paths []string) []string { return credfiles.MissingPaths(paths) }
+
+func (setupHost) RemoveMade(paths []string) { credfiles.RemoveMade(paths) }
+
 func (setupHost) RootTrustedOwner(dir string) (int, error) { return credfiles.RootTrustedOwner(dir) }
 
 func (h setupHost) OpenRootConfigDir(dir string, trusted int) (setup.RootConfigDir, error) {

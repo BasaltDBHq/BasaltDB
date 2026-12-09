@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"log/slog"
 	"os"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -293,5 +295,58 @@ func TestACallTheEngineDroppedIsAbandonedUnlessItOnlyReads(t *testing.T) {
 		require.Equal(t, true, body["isError"], "%v", body)
 		require.Contains(t, body["message"], "abandoned")
 		require.EqualValues(t, 1, runs.Load(), "a write is never sent twice")
+	}
+}
+
+// syncBuffer is a log sink the engine's goroutines and the test share.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+func TestTheRestartLogSaysWhetherTheBinaryOrTheConfigChanged(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		reload bool
+		want   string
+		not    string
+	}{
+		"new binary":     {false, "a new basalt binary is installed", "config changed"},
+		"changed config": {true, "the engine config changed", "new basalt binary"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			socket := shortDir(t) + "/bot.sock"
+			a := engine.Agent{Name: "bot", UID: myUID(), SocketPath: socket, Server: mcpServer{newRestartTools("x").server()}}
+			var logs syncBuffer
+			reloading := make(chan struct{})
+			e := engine.New(slog.New(slog.NewTextHandler(&logs, nil)), engineos.OS{}, []engine.Agent{a}).WithRestart(engine.Restart{
+				Upgrade: func(context.Context) error {
+					if tc.reload {
+						close(reloading)
+					}
+					return nil
+				},
+				Reloading: reloading,
+				IdleWait:  time.Minute, DrainWait: time.Minute,
+			})
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			require.ErrorIs(t, e.Serve(ctx), engine.ErrRestart)
+			require.Contains(t, logs.String(), tc.want)
+			require.NotContains(t, logs.String(), tc.not)
+		})
 	}
 }

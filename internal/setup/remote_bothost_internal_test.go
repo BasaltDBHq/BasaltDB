@@ -130,7 +130,8 @@ func TestRecognizeBotHostRemovalMakesNoEngineFolder(t *testing.T) {
 	h := &botHostSteps{checks: []error{writable(museHost.Binary), missingEngineDir()}}
 	var notes bytes.Buffer
 	_, err := RecognizeBotHost(h, &notes, false)
-	require.ErrorContains(t, err, museHost.EngineDir+" does not exist")
+	require.ErrorIs(t, err, ErrNothingToRemove)
+	require.NotContains(t, err.Error(), "init --remote", "a removal never says to set up")
 	require.Len(t, h.repaired, 1, "the write is still removed")
 	require.Equal(t, bothostspec.RepairGroupOtherWrite, h.repaired[0].Repair)
 }

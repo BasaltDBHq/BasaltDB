@@ -23,8 +23,9 @@ const maxBotHostRepairs = 5
 
 // RecognizeBotHost is the recognized bot computer a root run is on, after
 // init's own repairs, or the zero Host when the computer's markers do not
-// hold. makeEngineDir makes a missing engine folder (a setup; never a
-// removal, which has nothing to remove without one). Each repair is said on
+// hold. makeEngineDir makes a missing engine folder (a setup); without it,
+// a missing engine folder is ErrNothingToRemove (a removal, which has
+// nothing to remove without one). Each repair is said on
 // notes. A fact init does not repair is an error naming it and its fix.
 func RecognizeBotHost(h RemoteHost, notes io.Writer, makeEngineDir bool) (bothostspec.Host, error) {
 	for range maxBotHostRepairs {
@@ -35,7 +36,11 @@ func RecognizeBotHost(h RemoteHost, notes io.Writer, makeEngineDir bool) (bothos
 			return host, nil
 		case !errors.As(err, &fe):
 			return bothostspec.Host{}, nil
-		case fe.Repair == bothostspec.RepairNone, fe.Repair == bothostspec.RepairMakeEngineDir && !makeEngineDir:
+		case fe.Repair == bothostspec.RepairMakeEngineDir && !makeEngineDir:
+			// A removal on a computer with no engine folder: BasaltDB was
+			// never set up here.
+			return bothostspec.Host{}, ErrNothingToRemove
+		case fe.Repair == bothostspec.RepairNone:
 			return bothostspec.Host{}, NotBotHost(fe)
 		}
 		if rerr := h.RepairBotHost(*fe); rerr != nil {

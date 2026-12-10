@@ -1,12 +1,15 @@
 package app
 
 import (
+	"bytes"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
+	"github.com/basaltdbhq/basaltdb/internal/platform/cli"
 )
 
 // stepBotHosts is a bot computer adapter whose answer the test changes:
@@ -92,4 +95,26 @@ func TestBotHostNotRecognizedKeepsTheStrictWalk(t *testing.T) {
 	require.Empty(t, appShell().host.anchor())
 	require.Empty(t, shell{}.host.anchor(), "a shell with no host walks from /")
 	require.Empty(t, setupHost{}.host.anchor())
+}
+
+// As root on a computer whose bot markers hold, a folder fact init does not
+// repair (here, the binary that is not the running one) ends basalt init
+// --remote before anything is read or written: exit 1, the fact and its
+// fix, and KEY_ERROR.
+func TestRootInitRemoteRefusesABotFactItDoesNotRepair(t *testing.T) {
+	fact := &bothostspec.FactError{
+		Host: "Muse", Path: "/kept/basalt/bin/basalt", Problem: "is not the running binary",
+		Fix: "run basalt as /kept/basalt/bin/basalt",
+	}
+	useBotHosts(t, &stepBotHosts{fact: fact})
+	system := filepath.Join(t.TempDir(), "basalt", "engine.json")
+	var stdout, stderr bytes.Buffer
+	c := noDB(t).io(&stdout, &stderr)
+	c.SystemConfigPath = system
+	code := runInit(c, appSetupHost(), []string{"--remote", "--agent", "muse_bot"})
+	require.Equal(t, cli.ExitError, code, stderr.String())
+	require.Contains(t, stderr.String(), "/kept/basalt/bin/basalt is not the running binary; run basalt as /kept/basalt/bin/basalt")
+	require.Contains(t, stderr.String(), "KEY_ERROR")
+	require.Empty(t, stdout.String())
+	require.NoDirExists(t, filepath.Dir(system), "nothing written")
 }

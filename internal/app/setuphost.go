@@ -150,7 +150,7 @@ func (h setupHost) RootEngineKey(stateDir, goos string, cfg setup.RootConfigDir,
 // CheckBotHost is the bot computer adapter's check; a recognized host is
 // this process's from then on, so the hardened root reads and writes walk
 // from its anchor.
-func (setupHost) CheckBotHost() (bothostspec.Host, error) { return checkBotHost() }
+func (setupHost) CheckBotHost() (bothostspec.Host, error) { return botHostProcess.Check() }
 
 func (setupHost) RepairBotHost(fe bothostspec.FactError) error { return credfiles.RepairBotHost(fe) }
 

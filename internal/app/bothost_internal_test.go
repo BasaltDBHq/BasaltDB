@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
+	"github.com/basaltdbhq/basaltdb/internal/platform/bothost"
 	"github.com/basaltdbhq/basaltdb/internal/platform/cli"
 )
 
@@ -31,24 +32,14 @@ func (s *stepBotHosts) Recognize() (bothostspec.Host, bool) {
 	return h, err == nil
 }
 
-// useBotHosts puts a as the process's adapter, with nothing asked yet, and
+// useBotHosts makes a the process's adapter, with nothing asked yet, and
 // puts the real one back after the test. Not parallel: the host is the
 // process's.
-func useBotHosts(t *testing.T, a botHostAdapter) {
+func useBotHosts(t *testing.T, a bothost.Checker) {
 	t.Helper()
-	saved := botHosts
-	botHosts = a
-	resetBotHostState()
-	t.Cleanup(func() {
-		botHosts = saved
-		resetBotHostState()
-	})
-}
-
-func resetBotHostState() {
-	botHostState.Lock()
-	botHostState.asked, botHostState.host = false, bothostspec.Host{}
-	botHostState.Unlock()
+	saved := botHostProcess
+	botHostProcess = bothost.NewProcess(a)
+	t.Cleanup(func() { botHostProcess = saved })
 }
 
 // A fresh bot computer is not one at the process's first ask (its engine

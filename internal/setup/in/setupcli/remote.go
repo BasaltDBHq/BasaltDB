@@ -61,11 +61,25 @@ func InitRemote(c *cli.IO, h Host, args []string) (setup.RemoteInitResult, error
 	if err := setup.CheckBuildVersion(setup.BuildVersion()); err != nil {
 		return setup.RemoteInitResult{}, err
 	}
+	env := remoteEnv{c}
+	// As root, a recognized bot computer keeps the config in its engine
+	// folder (contract/setup.md, the bot computer section). Asked first,
+	// before anything is read: init makes the computer one, or refuses.
+	if c.Host.Euid() == 0 && env.ConfigFlag() == "" {
+		host, err := setup.RecognizeBotHost(h, c.Stderr, !f.Remove)
+		if err != nil {
+			return setup.RemoteInitResult{}, err
+		}
+		f.BotHost = host
+	}
 	// A config from before the last breaking release goes aside first: this
 	// init then sets the agent up as a first run does.
-	env := remoteEnv{c}
 	path := env.ConfigFlag()
-	if path == "" {
+	switch {
+	case path != "":
+	case f.BotHost.Recognized():
+		path = f.BotHost.ConfigPath()
+	default:
 		path = env.SystemConfig()
 		if c.Host.Euid() != 0 {
 			if base, err := c.Host.UserConfigDir(); err == nil {

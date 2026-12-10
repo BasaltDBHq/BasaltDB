@@ -154,3 +154,60 @@ func TestRefuseSecondConfigStillRefusesAnExistingSystemConfig(t *testing.T) {
 	c.SystemConfigPath = filepath.Join(t.TempDir(), "none", "engine.json")
 	require.NoError(t, c.RefuseSecondConfig())
 }
+
+// rootHost is root, on a recognized bot computer whose engine config is
+// bot ("" for none).
+type rootHost struct {
+	Machine
+	bot string
+}
+
+func (rootHost) Euid() int                      { return 0 }
+func (rootHost) UserConfigDir() (string, error) { return "/root/.config", nil }
+
+// rootBotHost is a rootHost that knows the bot computer.
+type rootBotHost struct{ rootHost }
+
+func (h rootBotHost) BotEngineConfig() string { return h.bot }
+
+// Root has the system config only, unless the computer is a recognized bot
+// computer: then the engine folder's config is its second path.
+func TestDiscoverConfigRootOnABotComputer(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	system := filepath.Join(dir, "etc", "engine.json")
+	bot := filepath.Join(dir, "kept", "basalt", "basalt-engine", "engine.json")
+	writeConfig(t, bot, "muse_bot")
+
+	got, err := DiscoverConfig(rootHost{}, system)
+	require.NoError(t, err)
+	require.Equal(t, system, got, "root anywhere else: the system path, as before")
+
+	got, err = DiscoverConfig(rootBotHost{rootHost{}}, system)
+	require.NoError(t, err)
+	require.Equal(t, system, got, "not recognized: the system path")
+
+	got, err = DiscoverConfig(rootBotHost{rootHost{bot: bot}}, system)
+	require.NoError(t, err)
+	require.Equal(t, bot, got, "the engine folder's config")
+
+	writeConfig(t, system, "other")
+	_, err = DiscoverConfig(rootBotHost{rootHost{bot: bot}}, system)
+	require.Error(t, err, "both: refused, as two configs are")
+}
+
+// A person never gets the bot computer's config: theirs is in their own
+// config directory.
+func TestDiscoverConfigBotPathIsRootsOnly(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	system := filepath.Join(dir, "etc", "engine.json")
+	got, err := DiscoverConfig(userBotHost{userHost: userHost{dir: filepath.Join(dir, "home")}}, system)
+	require.NoError(t, err)
+	require.Equal(t, system, got)
+}
+
+// userBotHost is a person on a computer that answers a bot config path.
+type userBotHost struct{ userHost }
+
+func (userBotHost) BotEngineConfig() string { return "/kept/basalt/basalt-engine/engine.json" }

@@ -208,6 +208,17 @@ func TestMuseOSReleaseFallback(t *testing.T) {
 	})
 }
 
+// folderFactRepairs are the folder facts basalt init --remote repairs
+// itself: group or other write on the anchor, bin/ and the binary, and a
+// missing engine folder. Every other case is RepairNone: a link, another
+// owner, a missing anchor or binary, an engine folder with another mode.
+var folderFactRepairs = map[string]bothostspec.Repair{
+	"anchor group-writable": bothostspec.RepairGroupOtherWrite,
+	"bin other-writable":    bothostspec.RepairGroupOtherWrite,
+	"binary group-writable": bothostspec.RepairGroupOtherWrite,
+	"no engine folder":      bothostspec.RepairMakeEngineDir,
+}
+
 func TestMuseFolderFacts(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -251,6 +262,7 @@ func TestMuseFolderFacts(t *testing.T) {
 			require.Equal(t, tc.path, fe.Path)
 			require.Contains(t, fe.Problem, tc.problem)
 			require.Equal(t, tc.missing, fe.Missing)
+			require.Equal(t, folderFactRepairs[tc.name], fe.Repair, "only these facts are init's to repair")
 			require.NotEmpty(t, fe.Fix)
 			require.Equal(t, "Muse", fe.Host)
 			_, ok := Muse{Facts: f}.Recognize()

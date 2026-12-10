@@ -84,15 +84,18 @@ func (d *rootConfigDir) Close() { _ = d.dir.Close() }
 // the config directory's owner may write, so it is trusted no further than
 // the config directory: every directory on the way must be owned by root
 // or that owner (cfg.trusted), the state directory itself by the config
-// directory's owner, and it is never made here (the service manager makes
-// it when the service starts). The file must be a regular file with one
+// directory's owner, and without makeState it is never made here (the
+// service manager makes it when the service starts). The file must be a regular file with one
 // link, owned by that owner, mode 0600 or narrower, and pass the engine's
 // own checks (channel.ParseKeyFile). A new one is given to that owner
 // before it appears under its name, so the engine loads it as its own; one
 // made meanwhile by the engine is kept. The directory is opened through h;
 // cfg is the one OpenRootConfigDir opened, and stateDirMode is the
 // engine's mode for its state directory, which a missing one's hint names.
-func RootEngineKey(h FilesHost, stateDir, goos string, opened ConfigDir, now func() time.Time, stateDirMode os.FileMode) ([]byte, error) {
+// makeState makes a missing state directory, mode 0700, as on a recognized
+// bot computer, where no service manager makes it (contract/setup.md, the
+// bot computer section).
+func RootEngineKey(h FilesHost, stateDir, goos string, opened ConfigDir, now func() time.Time, stateDirMode os.FileMode, makeState bool) ([]byte, error) {
 	cfg, _ := opened.(*rootConfigDir)
 	if cfg == nil {
 		return nil, errors.New("the config directory is not open")
@@ -101,7 +104,7 @@ func RootEngineKey(h FilesHost, stateDir, goos string, opened ConfigDir, now fun
 	if err != nil {
 		return nil, err
 	}
-	d, err := h.OSOpenTrustedDir(stateDir, cfg.trusted, false)
+	d, err := h.OSOpenTrustedDir(stateDir, cfg.trusted, makeState)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, missingStateDir(stateDir, goos, want, stateDirMode)
 	}

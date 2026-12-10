@@ -40,6 +40,18 @@ type Host struct {
 // Recognized reports whether h is a recognized bot computer.
 func (h Host) Recognized() bool { return h.Anchor != "" }
 
+// The engine's files in EngineDir (contract/setup.md, the bot computer
+// section, Layout): engine.json, the state folder and the socket folder.
+const (
+	ConfigName    = "engine.json"
+	StateDirName  = "state"
+	SocketDirName = "run"
+)
+
+// ConfigPath is the engine's config on h: engine.json in EngineDir (a
+// bot computer's paths are slash-separated, and EngineDir ends in no slash).
+func (h Host) ConfigPath() string { return h.EngineDir + "/" + ConfigName }
+
 // BotHosts is the port setup, the engine and the CLI recognize a bot
 // computer through. Every process asks once at its own start; nothing is
 // stored between processes.
@@ -62,7 +74,27 @@ type FactError struct {
 	Fix string
 	// Missing is a Path that does not exist (init may make it).
 	Missing bool
+	// Repair is what basalt init --remote may do about it itself; RepairNone
+	// for everything else, which init refuses with this error.
+	Repair Repair
 }
+
+// Repair is a change basalt init --remote makes itself to a fact that fails
+// (contract/setup.md, the bot computer section): mcp and the engine only
+// check.
+type Repair int
+
+const (
+	// RepairNone: init refuses, naming the fact and its fix.
+	RepairNone Repair = iota
+	// RepairGroupOtherWrite: Path (the anchor, bin/ or the binary) is a real
+	// folder or file owned by root that group or others may write; init
+	// removes that write.
+	RepairGroupOtherWrite
+	// RepairMakeEngineDir: Path, the engine folder, does not exist; init
+	// makes it, root's, mode 0700.
+	RepairMakeEngineDir
+)
 
 func (e *FactError) Error() string {
 	return fmt.Sprintf("%s (%s): %s %s; %s", NotRecognized, e.Host, e.Path, e.Problem, e.Fix)

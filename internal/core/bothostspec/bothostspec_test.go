@@ -22,3 +22,8 @@ func TestFactErrorIsNotRecognized(t *testing.T) {
 	require.Contains(t, err.Error(), bothostspec.NotRecognized)
 	require.Contains(t, err.Error(), "/a is writable by group or others; chmod go-w /a")
 }
+
+func TestHostConfigPathIsInTheEngineFolder(t *testing.T) {
+	h := bothostspec.Host{Anchor: "/kept/basalt", EngineDir: "/kept/basalt/basalt-engine"}
+	require.Equal(t, "/kept/basalt/basalt-engine/engine.json", h.ConfigPath())
+}

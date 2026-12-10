@@ -15,15 +15,28 @@ import (
 // DiscoverConfig is the engine.json a command finds by itself
 // (config.Discover): the one at system, else the one in the person's own
 // config directory. root has no per-user config: its engine config is the
-// system one.
+// system one, else, on a recognized bot computer, the one in the host's
+// engine folder (contract/cli.md, Config discovery).
 func DiscoverConfig(h Machine, system string) (string, error) {
 	user := ""
 	if h.Euid() != 0 {
 		if base, err := h.UserConfigDir(); err == nil {
 			user = config.UserPath(base)
 		}
+	} else if b, ok := h.(BotConfigMachine); ok {
+		user = b.BotEngineConfig()
 	}
 	return config.Discover(system, user)
+}
+
+// BotConfigMachine is a Machine that knows the recognized bot computer it
+// runs on (contract/setup.md, the bot computer section). A Machine without
+// it has none.
+type BotConfigMachine interface {
+	// BotEngineConfig is the engine.json in the recognized bot computer's
+	// engine folder: root's second config path. "" when the computer is not
+	// recognized.
+	BotEngineConfig() string
 }
 
 // ConfigOrFallback is the config a person command reads: the --config value,

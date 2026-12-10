@@ -34,10 +34,18 @@ type TrustedDir struct {
 // create, a missing dir and missing directories above it are made, mode
 // 0700 and owned by root, each relative to its opened parent.
 func OpenTrustedDir(dir string, owner int, create bool) (*TrustedDir, error) {
+	return OpenTrustedDirFrom("", dir, owner, create)
+}
+
+// OpenTrustedDirFrom is OpenTrustedDir whose walk starts at anchor for a
+// directory below it (openTrustedFrom); an empty anchor is OpenTrustedDir.
+// With create, directories below the anchor are made as OpenTrustedDir
+// makes them; the anchor itself is never made.
+func OpenTrustedDirFrom(anchor, dir string, owner int, create bool) (*TrustedDir, error) {
 	dir = filepath.Clean(dir)
-	fd, err := openTrusted(dir, owner)
+	fd, err := openTrustedFrom(anchor, dir, owner)
 	if err != nil && create && errors.Is(err, unix.ENOENT) {
-		fd, err = mkdirTrusted(dir, owner)
+		fd, err = mkdirTrusted(anchor, dir, owner)
 	}
 	if err != nil {
 		return nil, err
@@ -45,16 +53,17 @@ func OpenTrustedDir(dir string, owner int, create bool) (*TrustedDir, error) {
 	return &TrustedDir{fd: fd, path: dir}, nil
 }
 
-// mkdirTrusted makes dir in its parent, opened by openTrusted (made first
-// when missing), and opens it without following a link.
-func mkdirTrusted(dir string, owner int) (int, error) {
+// mkdirTrusted makes dir in its parent, opened by openTrustedFrom (made
+// first when missing), and opens it without following a link. A missing
+// anchor is not made.
+func mkdirTrusted(anchor, dir string, owner int) (int, error) {
 	parent := filepath.Dir(dir)
-	if parent == dir {
+	if parent == dir || (anchor != "" && dir == filepath.Clean(anchor)) {
 		return -1, &os.PathError{Op: opOpen, Path: dir, Err: unix.ENOENT}
 	}
-	pfd, err := openTrusted(parent, owner)
+	pfd, err := openTrustedFrom(anchor, parent, owner)
 	if errors.Is(err, unix.ENOENT) {
-		pfd, err = mkdirTrusted(parent, owner)
+		pfd, err = mkdirTrusted(anchor, parent, owner)
 	}
 	if err != nil {
 		return -1, err

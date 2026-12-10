@@ -146,7 +146,7 @@ var testPorts = Ports{
 type trustedOpener struct{}
 
 func (trustedOpener) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
-	return osservice.OpenTrustedFile(path, owner)
+	return osservice.OpenTrustedFile("", path, owner)
 }
 
 // testProbe is the store's probe as the agent reads it; these tests have no

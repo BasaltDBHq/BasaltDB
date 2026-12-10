@@ -18,10 +18,10 @@ type TrustedDirPort = interface {
 	Close() error
 }
 
-// OpenTrustedDirPort is OpenTrustedDir as a TrustedDirPort: no directory
-// (a nil interface) with its error.
-func OpenTrustedDirPort(dir string, owner int, create bool) (TrustedDirPort, error) {
-	d, err := OpenTrustedDir(dir, owner, create)
+// OpenTrustedDirPort is OpenTrustedDirFrom as a TrustedDirPort: no
+// directory (a nil interface) with its error.
+func OpenTrustedDirPort(anchor, dir string, owner int, create bool) (TrustedDirPort, error) {
+	d, err := OpenTrustedDirFrom(anchor, dir, owner, create)
 	if err != nil {
 		return nil, err
 	}

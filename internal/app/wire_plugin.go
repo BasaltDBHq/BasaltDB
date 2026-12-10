@@ -55,7 +55,7 @@ var pluginPorts = plugin.Ports{
 // readEngineConfig is the plugin watch's read of engine.json: the engine
 // command's own (cli.LoadEngineConfigAs), so as root it is the hardened read.
 func readEngineConfig(euid int, path string) (config.Config, []byte, error) {
-	return cli.ReadEngineConfigAs(shell{}, euid, path)
+	return cli.ReadEngineConfigAs(appShell(), euid, path)
 }
 
 // pluginRunsDirName is the directory under the engine's state directory

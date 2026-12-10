@@ -43,7 +43,7 @@ func (engineCLIHost) ChildStarter(startedFrom, configPath, lockPath, stateDir st
 }
 
 func (engineCLIHost) RunServiceAt(ctx context.Context, args []string, io cli.Stdio, configPath string) int {
-	return setupcli.RunServiceInstall(ctx, args, io, configPath, setupHost{}, osusers.Users{})
+	return setupcli.RunServiceInstall(ctx, args, io, configPath, appSetupHost(), osusers.Users{})
 }
 
 func (engineCLIHost) EngineLog(w io.Writer) *slog.Logger { return logredact.NewTextLogger(w) }
@@ -93,5 +93,5 @@ func (engineTerminal) HeldAtEveryLook(held func() bool, sleep func(time.Duration
 }
 
 func (engineTerminal) LoadEngineConfigAs(euid int, path string) (config.Config, error) {
-	return cli.LoadEngineConfigAs(shell{}, euid, path)
+	return cli.LoadEngineConfigAs(appShell(), euid, path)
 }

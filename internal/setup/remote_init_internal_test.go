@@ -28,7 +28,7 @@ func (filesHost) OSOpenTrustedDir(dir string, owner int, create bool) (credfiles
 }
 
 func (filesHost) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
-	return osservice.OpenTrustedFile(path, owner)
+	return osservice.OpenTrustedFile("", path, owner)
 }
 
 func (filesHost) OSLookupUID(name string) int { return osservice.LookupUID(name) }

@@ -118,11 +118,13 @@ func (m Muse) markers() error {
 }
 
 // imageID is os-release's IMAGE_ID: from /etc/os-release, or from
-// /usr/lib/os-release only when /etc/os-release does not exist, as
-// os-release(5) says. A link at either is not followed, so it is no value.
+// /usr/lib/os-release when /etc/os-release does not exist or is a link
+// (the usual /etc/os-release is a link to it). A link is never followed:
+// a link at /usr/lib/os-release, or any other error reading either file,
+// is no value.
 func (m Muse) imageID() (string, bool) {
 	data, err := m.Facts.ReadFile(etcOSRelease)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, ErrLink) {
 		data, err = m.Facts.ReadFile(usrOSRelease)
 	}
 	if err != nil {

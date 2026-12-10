@@ -27,7 +27,8 @@ func TestOSFactsReadFileRefusesALink(t *testing.T) {
 	for _, p := range []string{link, dangling} {
 		_, err = osFacts{}.ReadFile(p)
 		require.Error(t, err, p)
-		require.NotErrorIs(t, err, fs.ErrNotExist, "a link is not missing, so it never falls back")
+		require.ErrorIs(t, err, ErrLink, p)
+		require.NotErrorIs(t, err, fs.ErrNotExist, p)
 	}
 	_, err = osFacts{}.ReadFile(filepath.Join(dir, "none"))
 	require.ErrorIs(t, err, fs.ErrNotExist)

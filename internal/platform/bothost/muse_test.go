@@ -2,6 +2,7 @@ package bothost
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"testing"
 
@@ -159,12 +160,43 @@ func TestMuseOSReleaseFallback(t *testing.T) {
 		_, ok := Muse{Facts: f}.Recognize()
 		require.False(t, ok)
 	})
-	t.Run("etc a link is not followed and does not fall back", func(t *testing.T) {
-		// The real read opens with O_NOFOLLOW, so a link fails with ELOOP,
-		// which is not "missing".
+	t.Run("etc a link reads usr/lib without following the link", func(t *testing.T) {
 		f := museFacts()
 		f.files["/usr/lib/os-release"] = f.files["/etc/os-release"]
-		f.errs["/etc/os-release"] = errors.New("too many levels of symbolic links")
+		f.errs["/etc/os-release"] = fmt.Errorf("/etc/os-release %w", ErrLink)
+		_, ok := Muse{Facts: f}.Recognize()
+		require.True(t, ok)
+	})
+	t.Run("etc a link and usr/lib another image", func(t *testing.T) {
+		f := museFacts()
+		f.files["/usr/lib/os-release"] = []byte("IMAGE_ID=other\n")
+		f.errs["/etc/os-release"] = fmt.Errorf("/etc/os-release %w", ErrLink)
+		_, ok := Muse{Facts: f}.Recognize()
+		require.False(t, ok)
+	})
+	t.Run("etc and usr/lib both links", func(t *testing.T) {
+		f := museFacts()
+		f.errs["/etc/os-release"] = fmt.Errorf("/etc/os-release %w", ErrLink)
+		f.errs["/usr/lib/os-release"] = fmt.Errorf("/usr/lib/os-release %w", ErrLink)
+		_, ok := Muse{Facts: f}.Recognize()
+		require.False(t, ok)
+	})
+	t.Run("etc a regular file wins over usr/lib", func(t *testing.T) {
+		f := museFacts()
+		f.files["/etc/os-release"] = []byte("IMAGE_ID=other\n")
+		f.files["/usr/lib/os-release"] = []byte("IMAGE_ID=hatch-image\n")
+		_, ok := Muse{Facts: f}.Recognize()
+		require.False(t, ok)
+
+		f = museFacts()
+		f.files["/usr/lib/os-release"] = []byte("IMAGE_ID=other\n")
+		_, ok = Muse{Facts: f}.Recognize()
+		require.True(t, ok)
+	})
+	t.Run("etc another read error does not fall back", func(t *testing.T) {
+		f := museFacts()
+		f.files["/usr/lib/os-release"] = f.files["/etc/os-release"]
+		f.errs["/etc/os-release"] = errors.New("input/output error")
 		_, ok := Muse{Facts: f}.Recognize()
 		require.False(t, ok)
 	})

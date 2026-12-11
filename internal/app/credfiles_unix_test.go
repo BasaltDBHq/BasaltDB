@@ -59,7 +59,7 @@ func TestRootEngineNeverCreatesTheAgentsDirectory(t *testing.T) {
 	cfgPath, credFile := rootLayout(t, uuid.Must(uuid.NewV7()))
 	agents := filepath.Dir(credFile)
 	require.NoError(t, os.RemoveAll(agents))
-	_, err := openRootFiles(cfgPath, "bot", credFile)
+	_, err := openRootFiles("", cfgPath, "bot", credFile, nil)
 	require.Error(t, err)
 	_, err = os.Lstat(agents)
 	require.ErrorIs(t, err, os.ErrNotExist, "agents/ is not created")
@@ -112,11 +112,11 @@ func TestRootEngineReachesItsFilesThroughTheOpenedDirectories(t *testing.T) {
 		require.NoError(t, os.Rename(agents+".moved", agents))
 	}
 	swap()
-	_, err := openRootFiles(cfgPath, "bot", credFile)
+	_, err := openRootFiles("", cfgPath, "bot", credFile, nil)
 	require.ErrorContains(t, err, "a symlink is refused")
 	unswap()
 
-	files, err := openRootFiles(cfgPath, "bot", credFile)
+	files, err := openRootFiles("", cfgPath, "bot", credFile, nil)
 	require.NoError(t, err)
 	defer files.Close()
 	require.NoError(t, config.WriteFile(credFile+config.PendingSuffix, []byte("postgres://bt_agent_bot:new@db:5432/app\n")))
@@ -186,7 +186,7 @@ func TestTheEngineDoesNotPromoteAPendingCredentialChangedAfterItsLogin(t *testin
 		},
 		"root": func(t *testing.T, cfgPath, credFile string) handoff.AgentFiles {
 			t.Helper()
-			files, err := openRootFiles(cfgPath, "bot", credFile)
+			files, err := openRootFiles("", cfgPath, "bot", credFile, nil)
 			require.NoError(t, err)
 			return files
 		},
@@ -242,7 +242,7 @@ func TestTheEngineRefusesAPendingCredentialOver4096Bytes(t *testing.T) {
 		},
 		"root": func(t *testing.T, cfgPath, credFile string) handoff.AgentFiles {
 			t.Helper()
-			files, err := openRootFiles(cfgPath, "bot", credFile)
+			files, err := openRootFiles("", cfgPath, "bot", credFile, nil)
 			require.NoError(t, err)
 			return files
 		},
@@ -285,7 +285,7 @@ func TestRootEngineClearsTheSetupInTheOpenedConfigDirectory(t *testing.T) {
 	t.Parallel()
 	id := uuid.Must(uuid.NewV7())
 	cfgPath, credFile := rootLayout(t, id)
-	files, err := openRootFiles(cfgPath, "bot", credFile)
+	files, err := openRootFiles("", cfgPath, "bot", credFile, nil)
 	require.NoError(t, err)
 	defer files.Close()
 	dir := filepath.Dir(cfgPath)
@@ -303,4 +303,26 @@ func TestRootEngineClearsTheSetupInTheOpenedConfigDirectory(t *testing.T) {
 	c, err := config.Load(filepath.Join(dir+".moved", "engine.json"))
 	require.NoError(t, err)
 	require.Nil(t, c.Agents[0].Setup)
+}
+
+// A root engine that links keeps a finished target setup as the agent's
+// link through its root files too; one that does not link keeps none.
+func TestRootAgentFilesKeepTheLinkOnlyWhenTheEngineLinks(t *testing.T) {
+	t.Parallel()
+	cfgPath, credFile := rootLayout(t, uuid.Must(uuid.NewV7()))
+	a := config.Agent{Name: "bot", Store: config.PostgresStore(credFile)}
+
+	files, err := agentFilesFor(agentEnv{configPath: cfgPath, asRoot: true}, a)
+	require.NoError(t, err)
+	rf, ok := files.(*handofffiles.RootFiles)
+	require.True(t, ok)
+	require.Nil(t, rf.Link, "strict root: no link loop, no link")
+	files.Close()
+
+	files, err = agentFilesFor(agentEnv{configPath: cfgPath, asRoot: true, linker: &handoff.Linker{}}, a)
+	require.NoError(t, err)
+	rf, ok = files.(*handofffiles.RootFiles)
+	require.True(t, ok)
+	require.NotNil(t, rf.Link)
+	files.Close()
 }

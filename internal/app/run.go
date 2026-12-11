@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/core/action"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/toolresult"
 
 	agentsvc "github.com/basaltdbhq/basaltdb/internal/agent"
@@ -181,6 +182,12 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 		return err
 	}
 	env := agentEnv{cfg: cfg, startedBy: engine.StartedByOrHand(restart.StartedBy), configPath: configPath, asRoot: os.Geteuid() == 0, pagesBase: base, stateDir: cfg.StateDirFor(runtime.GOOS), pins: statePins(cfg.StateDirFor(runtime.GOOS), log), rotated: rotated}
+	if env.asRoot {
+		// A root engine on a recognized bot computer collects, links,
+		// re-pins and keeps relay grants (contract/setup.md, the bot
+		// computer section); on any other computer it stays strict.
+		env.host = botHost()
+	}
 	// Plugins are verified now and started below, once the agents serve: a
 	// plugin that fails never stops the engine. With no enabled entry
 	// nothing is read or started.
@@ -255,7 +262,7 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	}
 	env.handoff = wireHandoff(restart.Handoff)
 	env.linker = newLinker(env, log)
-	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.asRoot, grantRenewer(env.handoff, env.keys), env.handoff.Prober.WebOnly.Decide, restart.Reloaded, log)
+	env.grants = openRelayGrants(cfg, env.stateDir, env.keys, env.strictRoot(), grantRenewer(env.handoff, env.keys), env.handoff.Prober.WebOnly.Decide, restart.Reloaded, log)
 	env.reserves = &reserveSet{dir: env.stateDir}
 	env.reload = askReload
 	if restart.Removal != nil {
@@ -588,6 +595,9 @@ type agentEnv struct {
 	// asRoot: the engine runs as root; it then
 	// reaches each agent's files through openRootFiles.
 	asRoot bool
+	// host is the recognized bot computer a root engine runs on, or the
+	// zero Host (strictRoot): its anchor is where the root walk starts.
+	host bothostspec.Host
 	// keys sign a connect-only agent's collect requests; nil when the key
 	// file is refused.
 	keys handoff.Signer
@@ -824,6 +834,14 @@ func newAgentRuntime(ctx context.Context, env agentEnv, a config.Agent, log *slo
 // guardLogTimeout bounds the guard read status.LogGuard makes as an agent starts.
 const guardLogTimeout = 15 * time.Second
 
+// strictRoot reports whether every strict root rule applies: the engine
+// runs as root on a computer that is not a recognized bot computer. It then
+// never collects an address, links an access, re-pins a certificate or
+// keeps a relay grant (engine.StrictRoot).
+func (env agentEnv) strictRoot() bool {
+	return env.asRoot && engine.StrictRoot(0, env.host)
+}
+
 // agentFilesFor is how the engine reaches agent a's files: by path, or,
 // started as root, through directories opened without
 // following a link, from the computed credential path only (handofffiles.RootFiles).
@@ -837,7 +855,14 @@ func agentFilesFor(env agentEnv, a config.Agent) (handoff.AgentFiles, error) {
 		}
 		return files, nil
 	}
-	return openRootFiles(env.configPath, a.Name, a.Store.CredentialFile)
+	var link func(config.Setup) *config.Link
+	if env.linker != nil {
+		// A root engine links only on a recognized bot computer: there,
+		// too, a setup with a target that finishes before its hold was
+		// collected stays as the agent's link.
+		link = handoff.TargetLink
+	}
+	return openRootFiles(env.host.Anchor, env.configPath, a.Name, a.Store.CredentialFile, link)
 }
 
 // statePins keeps verified chain heads in dir. When dir cannot be created

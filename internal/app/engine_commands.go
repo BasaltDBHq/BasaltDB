@@ -58,7 +58,7 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 		}
 		handed = ln
 	}
-	cfg, err := cli.LoadEngineConfigAs(appShell(), h.Euid(), *configPath)
+	cfg, err := loadEngineConfig(h.Euid(), *configPath)
 	if err != nil {
 		return fail(io.Err, "engine", err)
 	}
@@ -115,7 +115,7 @@ func runEngineOn(ctx context.Context, args []string, io cli.Stdio, h cli.Machine
 	// A reload (a connect-only agent's setup changed) serves the config as
 	// it is now.
 	reload := func() error {
-		next, err := cli.LoadEngineConfigAs(appShell(), h.Euid(), *configPath)
+		next, err := loadEngineConfig(h.Euid(), *configPath)
 		if err != nil {
 			return err
 		}
@@ -152,4 +152,21 @@ func runMCP(ctx context.Context, args []string, io cli.Stdio) int {
 // runService is basalt service for the command table.
 func runService(ctx context.Context, args []string, io cli.Stdio) int {
 	return enginecli.RunService(ctx, args, io, engineCLIHost{})
+}
+
+// loadEngineConfig is the engine's config at path, read as euid, before
+// anything of the engine is made: as root on a recognized bot computer,
+// only the engine folder's config, with its state, sockets and credential
+// files in that folder (engine.InBotEngineDir).
+func loadEngineConfig(euid int, path string) (config.Config, error) {
+	cfg, err := cli.LoadEngineConfigAs(appShell(), euid, path)
+	if err != nil {
+		return config.Config{}, err
+	}
+	if euid == 0 {
+		if err := engine.InBotEngineDir(euid, botHost(), engine.EnginePath(path), cfg, runtime.GOOS); err != nil {
+			return config.Config{}, err
+		}
+	}
+	return cfg, nil
 }

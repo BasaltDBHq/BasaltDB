@@ -142,7 +142,7 @@ func clockSkewSteps(b *guidance.Steps) string {
 // collect the address. The message says that none was recognized
 // (contract/setup.md, the bot computer section).
 func engineAsRootSteps(b *guidance.Steps) string {
-	b.AskPerson("Tell the person the engine runs as root on a computer that is not a supported bot computer, so it cannot pick up this agent's database address until it is restarted as the engine's user.")
+	b.AskPerson("Tell the person the engine runs as root, so it cannot pick up this agent's database address until it is restarted as the engine's user (the owner of its state directory).")
 	b.EndTurn("End your turn: the person restarts the engine next.")
 	return "The engine on the agent's machine runs as root, and " + bothostspec.NotRecognized + ", so it cannot pick up this agent's database address. " +
 		"Restart it as the engine's user (the owner of its state directory), then tell the agent."

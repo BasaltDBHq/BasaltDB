@@ -605,7 +605,7 @@ type agentEnv struct {
 	handoff handoffOptions
 	// grants are the agents' database relay grants, one per agent; nil
 	// when the engine cannot use the relay (its key file is refused, or it
-	// runs as root).
+	// runs as root on a computer that is not a recognized bot computer).
 	grants *handoff.RelayGrantSet
 	// reserves are the agents' spare relay connections for this run.
 	reserves *reserveSet
@@ -615,8 +615,8 @@ type agentEnv struct {
 	// loop confirmed, and stops the engine for it; nil turns it off.
 	removal *selfRemoval
 	// linker makes the engine's signed links for every agent; nil on an
-	// engine that signs none (person-operated, run as root, or its key
-	// refused).
+	// engine that signs none (person-operated, run as root on a computer
+	// that is not a recognized bot computer, or its key refused).
 	linker *handoff.Linker
 }
 

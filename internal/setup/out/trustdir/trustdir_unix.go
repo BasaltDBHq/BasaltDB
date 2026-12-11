@@ -71,7 +71,8 @@ func profileFile(name string) bool {
 
 // Open opens configPath's trust.d under the rules, made (mode 0700, owned
 // by the config directory's owner) when create is set and it is missing,
-// with the owner its files must have (or root).
+// with the owner its files must have (or root). The walk starts at the
+// anchor UseAnchor set, for a trust.d below it, else at /.
 func Open(configPath string, create bool) (*osservice.TrustedDir, int, error) {
 	configPath, err := filepath.Abs(configPath)
 	if err != nil {
@@ -82,7 +83,7 @@ func Open(configPath string, create bool) (*osservice.TrustedDir, int, error) {
 	if err != nil {
 		return nil, 0, fmt.Errorf("the config directory %s: %w", cfgDir, err)
 	}
-	d, err := osservice.OpenTrustedDir(Path(configPath), trusted, create)
+	d, err := osservice.OpenTrustedDirFrom(anchorNow(), Path(configPath), trusted, create)
 	if err != nil {
 		return nil, 0, fmt.Errorf("%s is refused: %w", Path(configPath), err)
 	}

@@ -81,7 +81,8 @@ func TestRootEngineChecksTheOwnersCredential(t *testing.T) {
 	}
 }
 
-// The root finisher keeps no link: an engine run as root never calls the
+// The root finisher keeps no link without a link hook: an engine run as
+// root on a computer that is not a recognized bot computer never calls the
 // connect service, so a link it kept would wait for an engine that never
 // sends it. The same finish through PathFiles with a link hook keeps one.
 func TestRootFinisherKeepsNoLink(t *testing.T) {

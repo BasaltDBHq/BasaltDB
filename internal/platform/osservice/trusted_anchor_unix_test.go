@@ -51,7 +51,7 @@ func TestTrustedWalkUnchangedWithoutAnchor(t *testing.T) {
 
 	_, err := OpenTrustedFile("", tr.config, keepID)
 	require.ErrorContains(t, err, refused)
-	_, err = OpenTrustedDir(tr.engine, keepID, false)
+	_, err = OpenTrustedDirFrom("", tr.engine, keepID, false)
 	require.ErrorContains(t, err, refused)
 	_, err = OpenTrustedDirFrom("", tr.engine, keepID, true)
 	require.ErrorContains(t, err, refused)
@@ -183,7 +183,7 @@ func TestTrustedWalkNeverMakesTheAnchor(t *testing.T) {
 	require.ErrorIs(t, err, os.ErrNotExist)
 
 	// Without the anchor the same call makes both, as before.
-	d, err := OpenTrustedDir(filepath.Join(anchor, "engine"), keepID, true)
+	d, err := OpenTrustedDirFrom("", filepath.Join(anchor, "engine"), keepID, true)
 	require.NoError(t, err)
 	require.NoError(t, d.Close())
 }

@@ -17,7 +17,7 @@ import (
 // RootCredFiles reaches init --remote's credential files as root. The config
 // directory may belong to the engine's user, who could swap agents/ for a
 // symlink to send root's reads and writes elsewhere, so agents/ is opened
-// once from / without following a link (service.OpenTrustedDir: every
+// once from / without following a link (service.OpenTrustedDirFrom: every
 // directory on the way owned by root or the config directory's owner, not
 // writable by group or others) and every file is then reached relative to
 // it, never by path.

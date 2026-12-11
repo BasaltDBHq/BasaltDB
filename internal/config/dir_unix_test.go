@@ -23,11 +23,11 @@ func realDir(t *testing.T) string {
 	return dir
 }
 
-// openDir opens dir as root would (service.OpenTrustedDir), trusting this
+// openDir opens dir as root would (service.OpenTrustedDirFrom), trusting this
 // process's user.
 func openDir(t *testing.T, dir string) *osservice.TrustedDir {
 	t.Helper()
-	d, err := osservice.OpenTrustedDir(dir, os.Geteuid(), false)
+	d, err := osservice.OpenTrustedDirFrom("", dir, os.Geteuid(), false)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = d.Close() })
 	return d
@@ -65,7 +65,7 @@ func TestUpsertAgentVaultAtStaysInTheOpenedDirectory(t *testing.T) {
 	require.Len(t, c.Agents, 2, "the write went to the directory opened, merged with what it read there")
 
 	// Opening the swapped path again is refused.
-	_, err = osservice.OpenTrustedDir(cfgDir, os.Geteuid(), false)
+	_, err = osservice.OpenTrustedDirFrom("", cfgDir, os.Geteuid(), false)
 	require.ErrorContains(t, err, "a symlink is refused")
 
 	cleared, err := config.ClearSetupAt(d, "engine.json", trustedCheck, -1, "two", "none", nil)
@@ -196,7 +196,7 @@ func TestUpsertAgentVaultAtGivesTheConfigToItsOwnerAsRoot(t *testing.T) {
 	const nobody = 65534
 	dir := realDir(t)
 	require.NoError(t, os.Chown(dir, nobody, -1))
-	d, err := osservice.OpenTrustedDir(dir, nobody, false)
+	d, err := osservice.OpenTrustedDirFrom("", dir, nobody, false)
 	require.NoError(t, err)
 	defer d.Close()
 	check := func(f *os.File) error { return config.CheckTrustedConfig(f, nobody) }

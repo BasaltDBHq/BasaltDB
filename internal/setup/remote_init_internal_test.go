@@ -20,7 +20,7 @@ import (
 type filesHost struct{}
 
 func (filesHost) OSOpenTrustedDir(dir string, owner int, create bool) (credfiles.TrustedDir, error) {
-	d, err := osservice.OpenTrustedDir(dir, owner, create)
+	d, err := osservice.OpenTrustedDirFrom("", dir, owner, create)
 	if err != nil {
 		return nil, err
 	}

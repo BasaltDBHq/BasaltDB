@@ -21,7 +21,7 @@ import (
 // config directory's owner controls.
 
 // rootConfigDir is the config directory init --remote opened as root
-// (service.OpenTrustedDir, the trusted owner as OpenRootCredFiles): it
+// (service.OpenTrustedDirFrom, the trusted owner as OpenRootCredFiles): it
 // locks, reads and writes engine.json relative to it.
 type rootConfigDir struct {
 	dir     TrustedDir

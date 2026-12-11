@@ -34,9 +34,9 @@ import (
 
 // shell is the shell's real host: the adapters, reached through this
 // package's own functions. host is the recognized bot computer, whose
-// anchor the hardened root reads walk from; the zero Host keeps the walk
-// from /.
-type shell struct{ host bothostspec.Host }
+// anchor the hardened root reads walk from; nil, or the zero Host, keeps
+// the walk from /.
+type shell struct{ host botHostRef }
 
 // Connect opens the connection with pgdial and hands the CLI its
 // driver-free port (pgquerier.NeutralConn).
@@ -53,17 +53,17 @@ func (shell) CertificateNotVerified(err error) bool { return pgdial.CertificateN
 func (shell) PinnedHost(dsn string) (cli.PinnedHost, bool) { return pgdial.PinnedHost(dsn) }
 
 func (s shell) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
-	return osservice.OpenTrustedFile(s.host.Anchor, path, owner)
+	return osservice.OpenTrustedFile(s.host.anchor(), path, owner)
 }
 
 // setupHost is the setup commands' real host: each method forwards to the
 // adapter that does it, and its engine files (by path) are the setup page's
 // adapter's (UpsertAgentVault for init --remote). host is the recognized
 // bot computer, whose anchor the hardened root reads and writes walk from;
-// the zero Host keeps the walk from /.
+// nil, or the zero Host, keeps the walk from /.
 type setupHost struct {
 	enginefiles.Files
-	host bothostspec.Host
+	host botHostRef
 }
 
 func (setupHost) GuardAgentConnString(adminURL, role, password string) (string, error) {
@@ -96,11 +96,11 @@ func (setupHost) TrustProfileFor(configPath, host string) *trustprofile.Profile 
 func (setupHost) PinRoots() coretrust.Roots { return certroots.Store{} }
 
 func (h setupHost) OSOpenTrustedDir(dir string, owner int, create bool) (trustedDir, error) {
-	return osservice.OpenTrustedDirPort(h.host.Anchor, dir, owner, create)
+	return osservice.OpenTrustedDirPort(h.host.anchor(), dir, owner, create)
 }
 
 func (h setupHost) OSOpenTrustedFile(path string, owner int) (*os.File, error) {
-	return osservice.OpenTrustedFile(h.host.Anchor, path, owner)
+	return osservice.OpenTrustedFile(h.host.anchor(), path, owner)
 }
 
 func (setupHost) OSLookupUID(name string) int { return osservice.LookupUID(name) }
@@ -143,9 +143,16 @@ func (h setupHost) OpenRootConfigDir(dir string, trusted int) (setup.RootConfigD
 	return credfiles.OpenRootConfigDir(h, dir, trusted)
 }
 
-func (h setupHost) RootEngineKey(stateDir, goos string, cfg setup.RootConfigDir, now func() time.Time) ([]byte, error) {
-	return credfiles.RootEngineKey(h, stateDir, goos, cfg, now, engine.StateDirMode)
+func (h setupHost) RootEngineKey(stateDir, goos string, cfg setup.RootConfigDir, now func() time.Time, makeState bool) ([]byte, error) {
+	return credfiles.RootEngineKey(h, stateDir, goos, cfg, now, engine.StateDirMode, makeState)
 }
+
+// CheckBotHost is the bot computer adapter's check; a recognized host is
+// this process's from then on, so the hardened root reads and writes walk
+// from its anchor.
+func (setupHost) CheckBotHost() (bothostspec.Host, error) { return botHostProcess.Check() }
+
+func (setupHost) RepairBotHost(fe bothostspec.FactError) error { return credfiles.RepairBotHost(fe) }
 
 // probeLogin tries a login with dsn and closes it: the error says how far
 // it got (setup.HardenedCredential).

@@ -188,9 +188,13 @@ func (m Muse) rootFolder(host bothostspec.Host, dir string) error {
 	return notWritable(host, dir, st)
 }
 
+// notWritable checks a real folder or file root owns (owned checked it):
+// one group or others may write is init's to repair.
 func notWritable(host bothostspec.Host, path string, st Stat) error {
 	if perm := st.Mode.Perm(); perm&groupOtherWrite != 0 {
-		return factError(host, path, fmt.Sprintf("is writable by group or others (mode %04o)", perm), "chmod go-w "+path)
+		fe := factError(host, path, fmt.Sprintf("is writable by group or others (mode %04o)", perm), "chmod go-w "+path)
+		fe.Repair = bothostspec.RepairGroupOtherWrite
+		return fe
 	}
 	return nil
 }
@@ -216,6 +220,9 @@ func (m Muse) binary(host bothostspec.Host) error {
 func (m Muse) engineDir(host bothostspec.Host) error {
 	fix := "run basalt init --remote as root"
 	st, err := m.owned(host, host.EngineDir, fix)
+	if fe := (*bothostspec.FactError)(nil); errors.As(err, &fe) && fe.Missing {
+		fe.Repair = bothostspec.RepairMakeEngineDir
+	}
 	if err != nil {
 		return err
 	}

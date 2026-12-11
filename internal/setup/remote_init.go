@@ -15,6 +15,7 @@ import (
 
 	mcpcontract "github.com/basaltdbhq/basaltdb/api/mcp"
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
@@ -176,12 +177,26 @@ func newRemoteInit(ctx context.Context, env RemoteEnv, h RemoteHost, f RemoteFla
 	return r, nil
 }
 
+// botRoot reports whether this is a root run on a recognized bot computer
+// (contract/setup.md, the bot computer section).
+func (r *remoteInit) botRoot() bool { return r.env.Euid() == 0 && r.f.BotHost.Recognized() }
+
+// botRootUser is the OS user a recognized bot computer's engine runs as.
+const botRootUser = "root"
+
 // paths finds the config, the agent's entry, its credential file and the
 // settings of a new config. Not as root, the config lives in the user's own
 // config directory, as init's foreground setup, with the sockets next to it.
+// As root on a recognized bot computer, it lives in the host's engine
+// folder, its state and sockets with it.
 func (r *remoteInit) paths() error {
 	dir := filepath.Dir(r.f.ConfigPath)
 	r.settings = config.Settings{SocketDir: config.DefaultSocketDir(r.env.Goos()), PagesURL: links.Portal}
+	if r.botRoot() {
+		dir = r.f.BotHost.EngineDir
+		r.f.ConfigPath = r.f.BotHost.ConfigPath()
+		r.settings.SocketDir = filepath.Join(dir, bothostspec.SocketDirName)
+	}
 	if r.env.Euid() != 0 && r.env.ConfigFlag() == "" {
 		found, err := r.env.FindConfig(r.f.Agent)
 		if err != nil {
@@ -224,6 +239,9 @@ func (r *remoteInit) paths() error {
 		r.stateDir = cfg.StateDirFor(r.env.Goos())
 		r.settings.SocketDir = cfg.SocketDir
 		r.linkBudget = cfg.LinkBudgetOrDefault()
+		if err := r.inEngineDir(); err != nil {
+			return err
+		}
 	}
 	if r.f.Agent == "" {
 		name, err := remoteAgentName(r.prev.Agents)
@@ -250,8 +268,9 @@ func (r *remoteInit) paths() error {
 	if asRoot {
 		// The user who ran sudo is the person on this machine
 		// (CONTRACT.md, Recording the person). Never root.
+		// On a recognized bot computer no person is recorded: the bot is root.
 		person, err := r.env.InvokingUID()
-		if err == nil && person != 0 {
+		if err == nil && person != 0 && !r.botRoot() {
 			r.settings.PersonUIDs = []uint32{person}
 		}
 		abs, err := filepath.Abs(dir)
@@ -274,6 +293,9 @@ func (r *remoteInit) paths() error {
 			r.credFile = r.entry.Store.CredentialFile
 		}
 		r.osUser = r.entry.OSUser
+	}
+	if r.botRoot() {
+		r.osUser = botRootUser
 	}
 	if r.osUser == "" {
 		u, err := r.env.InvokingUser()
@@ -310,6 +332,23 @@ func (r *remoteInit) paths() error {
 		if r.configDir, err = r.host.OpenRootConfigDir(dir, trusted); err != nil {
 			files.Close()
 			return err
+		}
+	}
+	return nil
+}
+
+// inEngineDir refuses, on a recognized bot computer, a config whose state
+// or socket directory is outside the engine folder: the engine refuses it at
+// its start, and init makes nothing outside that folder.
+func (r *remoteInit) inEngineDir() error {
+	if !r.botRoot() {
+		return nil
+	}
+	engineDir := r.f.BotHost.EngineDir
+	for _, d := range []struct{ field, path string }{{"stateDir", r.stateDir}, {"socketDir", r.settings.SocketDir}} {
+		if rel, err := filepath.Rel(engineDir, d.path); err != nil || !filepath.IsLocal(rel) {
+			return fmt.Errorf("%s names %s %s, outside the engine folder %s; on this bot computer the engine keeps it there. Fix %s in the config",
+				r.f.ConfigPath, d.field, d.path, engineDir, d.field)
 		}
 	}
 	return nil
@@ -793,9 +832,17 @@ func (r *remoteInit) engineKey() *setupcode.Engine {
 func (r *remoteInit) loadEngineKey() (*setupcode.Engine, error) {
 	if r.env.Euid() == 0 {
 		// As root, through the state directory opened without following a
-		// link the engine's user controls; a new key file is that user's.
-		spki, err := r.host.RootEngineKey(r.stateDir, r.env.Goos(), r.configDir, r.env.Now)
+		// link the engine's user controls; a new key file is that user's. A
+		// recognized bot computer's state directory is init's to make: no
+		// service manager makes it there.
+		spki, err := r.host.RootEngineKey(r.stateDir, r.env.Goos(), r.configDir, r.env.Now, r.botRoot())
 		if err != nil {
+			if !r.botRoot() {
+				// Root anywhere else is strict: say that no bot computer
+				// was recognized, the one place root sets up without a
+				// service.
+				err = fmt.Errorf("%w; %s", err, bothostspec.NotRecognized)
+			}
 			return nil, KeyRefused(err)
 		}
 		return &setupcode.Engine{PublicKey: base64.RawURLEncoding.EncodeToString(spki)}, nil

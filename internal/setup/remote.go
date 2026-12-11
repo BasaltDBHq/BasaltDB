@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/lib/buildinfo"
@@ -33,6 +34,10 @@ type RemoteFlags struct {
 	// Remove is basalt init --remove on an agent-operated engine: a
 	// removal link, not a setup code (InitRemoteRemoval).
 	Remove bool
+	// BotHost is the recognized bot computer a root run is on
+	// (RecognizeBotHost), the zero Host for none: not a flag. On one, the
+	// config, its state and its sockets are in the host's engine folder.
+	BotHost bothostspec.Host
 }
 
 // RemoteInitResult is what basalt init --remote prints.

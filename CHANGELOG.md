@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- A Muse bot computer, where the bot runs as root and only one folder survives a replacement, is now supported. BasaltDB recognises it by itself and keeps the engine's files in `/home/hatch/basalt/basalt-engine`; setup, the first-call engine start, upgrades and removal work there. Every other root computer stays as strict as before (`KEY_ERROR`), and local plugins stay unavailable as root. See the bot setup page.
+- A Muse bot computer, where the bot runs as root and only one folder survives a replacement, is now supported. BasaltDB recognises it by itself and keeps the engine's files in `/home/hatch/basalt/basalt-engine`; setup, the first-call engine start, upgrades and removal work there. `basalt init --remote` run as root there makes the engine folder itself and removes group and other write from `/home/hatch/basalt`, its `bin/` and the binary, saying so for each. Every other root computer stays as strict as before (`KEY_ERROR`), and local plugins stay unavailable as root. See the bot setup page.
 
 ### Fixed
 

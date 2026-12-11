@@ -17,6 +17,6 @@ func RootTrustedOwner(string) (int, error) { return 0, errRemoteUnsupported }
 func OpenRootConfigDir(FilesHost, string, int) (ConfigDir, error) { return nil, errRemoteUnsupported }
 
 // RootEngineKey: see errRemoteUnsupported.
-func RootEngineKey(FilesHost, string, string, ConfigDir, func() time.Time, os.FileMode) ([]byte, error) {
+func RootEngineKey(FilesHost, string, string, ConfigDir, func() time.Time, os.FileMode, bool) ([]byte, error) {
 	return nil, errRemoteUnsupported
 }

@@ -29,6 +29,6 @@ func TestSetupHostRootEngineKeyNamesTheEnginesStateDirMode(t *testing.T) {
 	require.NoError(t, err)
 	defer cfg.Close()
 	state := filepath.Join(root, "state")
-	_, err = setupHost{}.RootEngineKey(state, runtime.GOOS, cfg, time.Now)
+	_, err = setupHost{}.RootEngineKey(state, runtime.GOOS, cfg, time.Now, false)
 	require.ErrorContains(t, err, fmt.Sprintf("sudo install -d -m %04o -o %d %s", engine.StateDirMode, os.Geteuid(), state))
 }

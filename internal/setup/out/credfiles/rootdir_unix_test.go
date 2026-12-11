@@ -60,16 +60,46 @@ func TestRootEngineKeyNeedsTheConfigOwnersStateDirectory(t *testing.T) {
 	d, err := OpenRootConfigDir(osHost{}, dir, trusted)
 	require.NoError(t, err)
 	defer d.Close()
-	_, err = RootEngineKey(osHost{}, "/usr", runtime.GOOS, d, time.Now, 0o700)
+	_, err = RootEngineKey(osHost{}, "/usr", runtime.GOOS, d, time.Now, 0o700, false)
 	require.ErrorContains(t, err, fmt.Sprintf("the state directory /usr is owned by uid 0, not uid %d (the owner of the config directory %s)", os.Geteuid(), dir))
 	require.NoFileExists(t, "/usr/"+channel.KeyFileName)
 
 	// Its own state directory: the key is made there.
 	state := filepath.Join(dir, "state")
 	require.NoError(t, os.Mkdir(state, 0o700))
-	spki, err := RootEngineKey(osHost{}, state, runtime.GOOS, d, time.Now, 0o700)
+	spki, err := RootEngineKey(osHost{}, state, runtime.GOOS, d, time.Now, 0o700, false)
 	require.NoError(t, err)
 	require.NotEmpty(t, spki)
+}
+
+// Without makeState a missing state directory is never made (the service
+// manager makes it); with it, as on a recognized bot computer where no
+// service manager runs, it is made 0700 and the key goes in it.
+func TestRootEngineKeyMakesTheStateDirectoryOnlyWhenAsked(t *testing.T) {
+	t.Parallel()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	dir := filepath.Join(root, "basalt-engine")
+	trusted, err := RootTrustedOwner(dir)
+	require.NoError(t, err)
+	d, err := OpenRootConfigDir(osHost{}, dir, trusted)
+	require.NoError(t, err)
+	defer d.Close()
+	state := filepath.Join(dir, "state")
+
+	_, err = RootEngineKey(osHost{}, state, runtime.GOOS, d, time.Now, 0o700, false)
+	require.ErrorContains(t, err, "does not exist yet")
+	require.NoDirExists(t, state)
+
+	spki, err := RootEngineKey(osHost{}, state, runtime.GOOS, d, time.Now, 0o700, true)
+	require.NoError(t, err)
+	require.NotEmpty(t, spki)
+	fi, err := os.Lstat(state)
+	require.NoError(t, err)
+	require.Equal(t, os.ModeDir|0o700, fi.Mode())
+	again, err := RootEngineKey(osHost{}, state, runtime.GOOS, d, time.Now, 0o700, true)
+	require.NoError(t, err)
+	require.Equal(t, spki, again, "the same key, read back")
 }
 
 // A missing state directory: the service manager makes only the default

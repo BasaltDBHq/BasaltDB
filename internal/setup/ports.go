@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/guardmodel"
 	"github.com/basaltdbhq/basaltdb/internal/core/passkey"
@@ -388,8 +389,20 @@ type RemoteHost interface {
 	// RootEngineKey is the engine's public key for a root init --remote:
 	// the key file in stateDir read or, when there is none, created relative
 	// to the state directory opened without following a link anyone but
-	// root controls, owned by the config directory's owner.
-	RootEngineKey(stateDir, goos string, cfg RootConfigDir, now func() time.Time) ([]byte, error)
+	// root controls, owned by the config directory's owner. makeState makes
+	// a missing state directory (a recognized bot computer's, which no
+	// service manager makes).
+	RootEngineKey(stateDir, goos string, cfg RootConfigDir, now func() time.Time, makeState bool) ([]byte, error)
+	// CheckBotHost is the recognized bot computer this root process runs
+	// on, or why it is not one: an error wrapping
+	// bothostspec.ErrNotRecognized, a *bothostspec.FactError when the
+	// computer's markers hold and a folder it states does not. Once it
+	// answers a host, this process's hardened root reads and writes walk
+	// from that host's anchor.
+	CheckBotHost() (bothostspec.Host, error)
+	// RepairBotHost makes fe's repair (bothostspec.Repair) through
+	// descriptors opened without following a link, giving nothing away.
+	RepairBotHost(fe bothostspec.FactError) error
 }
 
 // RemoteEnv is what basalt init --remote reaches through the CLI that runs

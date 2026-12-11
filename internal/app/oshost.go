@@ -25,6 +25,11 @@ type osHost struct{}
 func (osHost) Euid() int                      { return os.Geteuid() }
 func (osHost) Executable() (string, error)    { return cli.ShimExecutable() }
 func (osHost) UserConfigDir() (string, error) { return os.UserConfigDir() }
+
+// BotEngineConfig is the recognized bot computer's engine config, root's
+// second config path (cli.BotConfigMachine); "" when none is recognized.
+func (osHost) BotEngineConfig() string { return botHostProcess.EngineConfig() }
+
 func (osHost) LookPath(name string) (string, error) {
 	return exec.LookPath(name)
 }

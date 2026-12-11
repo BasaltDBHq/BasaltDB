@@ -32,7 +32,7 @@ Then ask your agent to run `basalt init --demo`.
 - **Every change has a reason.** Your agent says why before it writes.
 - **Big changes wait for you.** Approve them with your passkey, or turn them down.
 - **Mistakes come back out.** Undo one change or a whole run from a single page.
-- **Your data stays yours.** It never leaves your Postgres.
+- **Your data stays yours.** It stays in your Postgres. We never store it or read it.
 
 Works with Supabase, RDS or any Postgres, and any MCP client.
 

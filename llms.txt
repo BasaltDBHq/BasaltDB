@@ -1,6 +1,6 @@
 # BasaltDB
 
-> The action ledger for AI agents on your database. Not a database: your data stays in your own Postgres. One Go binary next to each agent, reached over MCP, plus a guard installed in your Postgres that records, holds and reverts agent writes.
+> The action ledger for AI agents on your database. Not a database: your data stays in your own Postgres, and we never store it or read it. One Go binary next to each agent, reached over MCP, plus a guard installed in your Postgres that records, holds and reverts agent writes.
 
 The public docs are at https://docs.basaltvault.app. Every page is also Markdown at its path with `.md` in place of the trailing slash (the home page is `/index.md`). The whole site in one file is https://docs.basaltvault.app/llms-full.txt, and the site's own index is https://docs.basaltvault.app/llms.txt.
 

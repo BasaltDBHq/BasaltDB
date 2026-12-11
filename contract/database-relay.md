@@ -143,7 +143,7 @@ Shown on the connect page inside the approval, only for a `WEB_ONLY` code, and p
 
 > This bot's computer can't reach databases directly. Its encrypted connection to `<host>` will pass through BasaltVault's database relay. We can't read it, and any change would be detected and refused; we can see that the connection exists, when, and how much data.
 
-The data stays in the person's database; what changes is that its encrypted transit passes through the relay. A person who allows the relay's address in their database's network settings lets every relay user pass that check: the password still guards the database.
+The data stays in the person's database; what changes is that its encrypted transit passes through the relay. The relay's outbound address can change, so there is no fixed address to allow in the database's network settings. A database limited to certain addresses won't accept the relay; lifting that limit leaves the password as the only guard.
 
 ### Tests the relay path must pass
 

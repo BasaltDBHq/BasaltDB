@@ -254,7 +254,7 @@ func (d *TrustedDir) Remove(name string) error {
 		return err
 	}
 	if err := unix.Unlinkat(d.fd, name, 0); err != nil {
-		return &os.PathError{Op: "remove", Path: filepath.Join(d.path, name), Err: err}
+		return &os.PathError{Op: opRemove, Path: filepath.Join(d.path, name), Err: err}
 	}
 	return nil
 }

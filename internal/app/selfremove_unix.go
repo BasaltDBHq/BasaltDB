@@ -16,11 +16,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/channel"
 	"github.com/basaltdbhq/basaltdb/internal/core/pii"
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handofffiles"
+	"github.com/basaltdbhq/basaltdb/internal/platform/osservice"
 )
 
 // The files the engine itself writes in its state and socket folders. Only
@@ -43,14 +45,68 @@ func agentStateFiles(agent string) []string {
 func agentSocketFiles(agent string) []string { return []string{agent + ".sock"} }
 
 // removeEngineFiles deletes what an agent-operated engine keeps on the
-// bot's machine (CONTRACT.md, Connect, The removal hand-off), never as
-// root and never through a link. cfg is engine.json as read just before.
+// bot's machine (CONTRACT.md, Connect, The removal hand-off), never
+// through a link. cfg is engine.json as read just before.
 func removeEngineFiles(cfg config.Config, configPath, agent string) error {
+	return removeEngineFilesAs(os.Geteuid(), botHost(), cfg, configPath, agent, emptyBotEngineDir)
+}
+
+// rootOwner trusts no owner but root in a hardened root walk.
+const rootOwner = -1
+
+// errRootNeverRemoves is a root engine on a computer that is not a
+// recognized bot computer: it never removes itself.
+var errRootNeverRemoves = errors.New("an engine started as root never removes itself")
+
+// removeEngineFilesAs is removeEngineFiles for a process running as euid
+// on host: root on a recognized bot computer empties its engine folder
+// (removeBotEngineFiles, through empty); root anywhere else removes
+// nothing, as before; every other user removes its own files
+// (removeEngineFilesIn).
+func removeEngineFilesAs(euid int, host bothostspec.Host, cfg config.Config, configPath, agent string, empty func(bothostspec.Host) error) error {
+	switch {
+	case engine.StrictRoot(euid, host):
+		return errRootNeverRemoves
+	case euid == 0:
+		return removeBotEngineFiles(host, cfg, configPath, empty)
+	}
 	base, err := os.UserConfigDir()
 	if err != nil {
 		return err
 	}
 	return removeEngineFilesIn(cfg, configPath, agent, config.UserPath(base))
+}
+
+// removeBotEngineFiles is a root engine's removal on the recognized bot
+// computer host (contract/setup.md, the bot computer section): only when
+// configPath is that computer's engine.json, with every folder and file it
+// names inside the engine folder (engine.InBotEngineDir), and the engine
+// folder is directly in the anchor, empty deletes everything in that
+// folder. Nothing it names is deleted by path, so the anchor, bin/ and the
+// binary stay, and nothing outside the engine folder is touched.
+func removeBotEngineFiles(host bothostspec.Host, cfg config.Config, configPath string, empty func(bothostspec.Host) error) error {
+	if err := engine.InBotEngineDir(0, host, configPath, cfg, runtime.GOOS); err != nil {
+		return err
+	}
+	if filepath.Dir(filepath.Clean(host.EngineDir)) != filepath.Clean(host.Anchor) {
+		return fmt.Errorf("the engine folder %s is not in %s, so it stays", host.EngineDir, host.Anchor)
+	}
+	return empty(host)
+}
+
+// emptyBotEngineDir deletes everything in host's engine folder relative to
+// descriptors opened from its anchor without following a link
+// (osservice.TrustedDir.EmptyRootDir): the anchor is opened and checked as
+// every hardened root read opens it, then the engine folder in it must be
+// a real folder of root with mode 0700. The folder itself stays.
+func emptyBotEngineDir(host bothostspec.Host) error {
+	// No trusted owner but root: the anchor is root's.
+	anchor, err := osservice.OpenTrustedDirFrom(host.Anchor, host.Anchor, rootOwner, false)
+	if err != nil {
+		return err
+	}
+	defer anchor.Close()
+	return anchor.EmptyRootDir(filepath.Base(host.EngineDir))
 }
 
 // removeEngineFilesIn is removeEngineFiles with the default config path
@@ -71,7 +127,7 @@ func removeEngineFiles(cfg config.Config, configPath, agent string) error {
 // The basalt binary stays. Every failure is returned after the rest ran.
 func removeEngineFilesIn(cfg config.Config, configPath, agent, defaultPath string) error {
 	if os.Geteuid() == 0 {
-		return errors.New("an engine started as root never removes itself")
+		return errRootNeverRemoves
 	}
 	abs, err := filepath.Abs(configPath)
 	if err != nil {

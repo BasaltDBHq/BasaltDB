@@ -39,9 +39,10 @@ func repinAgent(t *testing.T, keys *channel.EngineKeys) config.Agent {
 }
 
 // The four features a bot needs to get and keep a database (address
-// collect, relay grants, the link loop, re-pin) are off for root on a
-// computer that is not a recognized bot computer, exactly as before, and on
-// for root on a recognized one and for any other user.
+// collect, relay grants, the link loop, re-pin) and the self-removal watch
+// are off for root on a computer that is not a recognized bot computer,
+// exactly as before, and on for root on a recognized one and for any other
+// user.
 func TestStrictRootGatesTheFourFeatures(t *testing.T) {
 	t.Parallel()
 	keys, err := channel.GenerateEngineKeys(time.Now)
@@ -69,6 +70,8 @@ func TestStrictRootGatesTheFourFeatures(t *testing.T) {
 		require.Equal(t, tc.strict, grants == nil, "relay grants: %s", tc.name)
 		require.Equal(t, tc.strict, newLinker(env, log) == nil, "link loop: %s", tc.name)
 		require.Equal(t, tc.strict, newRepin(env, repinAgent(t, keys), cc, log) == nil, "re-pin: %s", tc.name)
+		noCred := func() (string, error) { return "", nil }
+		require.Equal(t, tc.strict, newSelfRemove(env, cfg.Agents[0], cc, noCred, log) == nil, "self-removal: %s", tc.name)
 	}
 }
 

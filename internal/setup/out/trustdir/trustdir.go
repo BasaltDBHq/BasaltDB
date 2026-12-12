@@ -11,6 +11,7 @@ package trustdir
 import (
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 
 	"github.com/basaltdbhq/basaltdb/pkg/trustprofile"
 )
@@ -41,4 +42,23 @@ func Set(configPath string) *trustprofile.Set {
 // connection.
 func Source(configPath string) func() *trustprofile.Set {
 	return func() *trustprofile.Set { return Set(configPath) }
+}
+
+// walkAnchor is where the walk to trust.d starts: a recognized bot
+// computer's anchor (contract/setup.md, the bot computer section), or ""
+// for /. nil is "".
+var walkAnchor atomic.Pointer[func() string]
+
+// UseAnchor has every later read and write of trust.d walk from anchor()
+// for a trust.d below it: the process's wiring sets it once, to the
+// recognized bot computer it runs on. Every rule below the anchor still
+// applies; with no recognized computer the walk starts at /, as before.
+func UseAnchor(anchor func() string) { walkAnchor.Store(&anchor) }
+
+// anchorNow is where the walk to trust.d starts now.
+func anchorNow() string {
+	if f := walkAnchor.Load(); f != nil && *f != nil {
+		return (*f)()
+	}
+	return ""
 }

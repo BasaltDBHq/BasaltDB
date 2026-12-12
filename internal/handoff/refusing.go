@@ -11,7 +11,8 @@ import (
 // request cannot be signed.
 var ErrNoEngineKey = errors.New("the engine key file is refused (vault.state KEY_ERROR): the address cannot be collected until it is fixed")
 
-// RootCollector is the collector of an engine started as root: root trusts nothing the agent's OS user could redirect, and the
+// RootCollector is the collector of an engine started as root on a computer
+// that is not a recognized bot computer: root trusts nothing the agent's OS user could redirect, and the
 // YES would write that user's credential, so it never collects. The agent
 // is served degraded with the problem ENGINE_AS_ROOT; the engine's other
 // agents are served as usual.

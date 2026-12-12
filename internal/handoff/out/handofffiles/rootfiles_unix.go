@@ -21,8 +21,16 @@ import (
 // without following a link anyone but root controls (service.TrustedDir:
 // every directory on the way owned by root or the config directory's owner,
 // not writable by group or others), and every file is then reached
-// relative to them, for the engine's lifetime.
+// relative to them, for the engine's lifetime. On a recognized bot
+// computer the walk starts at its anchor instead of / (contract/setup.md,
+// the bot computer section); every directory below it is checked the same.
 type RootFiles struct {
+	// Link keeps a setup the finisher clears as the agent's link, in the
+	// same write, when it answers one (handoff.TargetLink on a root engine
+	// that signs its links: only on a recognized bot computer); nil keeps
+	// none.
+	Link func(config.Setup) *config.Link
+
 	configDir, agentsDir *osservice.TrustedDir
 	configName, name     string
 	// trusted is the config directory's owner: the config must be owned
@@ -35,18 +43,19 @@ type RootFiles struct {
 
 // OpenRootFiles opens the files of an agent for a root engine: path is the
 // agent's computed credential file agents/<agent>.url (handoff's
-// RootCredentialPath) next to the config at configPath.
-func OpenRootFiles(configPath, path string) (*RootFiles, error) {
+// RootCredentialPath) next to the config at configPath. anchor is a
+// recognized bot computer's, where the walk starts; "" walks from /.
+func OpenRootFiles(anchor, configPath, path string) (*RootFiles, error) {
 	dir := filepath.Dir(configPath)
 	trusted, err := ownerOf(dir)
 	if err != nil {
 		return nil, err
 	}
-	cd, err := osservice.OpenTrustedDir(dir, trusted, false)
+	cd, err := osservice.OpenTrustedDirFrom(anchor, dir, trusted, false)
 	if err != nil {
 		return nil, fmt.Errorf("the config directory %s is refused: %w", dir, err)
 	}
-	ad, err := osservice.OpenTrustedDir(filepath.Dir(path), trusted, false)
+	ad, err := osservice.OpenTrustedDirFrom(anchor, filepath.Dir(path), trusted, false)
 	if err != nil {
 		_ = cd.Close()
 		return nil, fmt.Errorf("the credential directory %s is refused: %w", filepath.Dir(path), err)
@@ -124,7 +133,7 @@ func (r *RootFiles) ClearSetup(agent, id string) (bool, error) {
 	if owner <= 0 {
 		owner = -1 // root's directory: the file stays root's
 	}
-	return config.ClearSetupAt(r.configDir, r.configName, func(f *os.File) error { return config.CheckTrustedConfig(f, r.trusted) }, owner, agent, id)
+	return config.ClearSetupAt(r.configDir, r.configName, func(f *os.File) error { return config.CheckTrustedConfig(f, r.trusted) }, owner, agent, id, r.Link)
 }
 
 func (r *RootFiles) Close() {

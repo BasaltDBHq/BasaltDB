@@ -167,3 +167,33 @@ func TestLoadRefusesASymlinkedDirectory(t *testing.T) {
 	require.Len(t, refused, 1)
 	require.Contains(t, refused[0].Reason, "symlink")
 }
+
+// On a recognized bot computer trust.d is reached from its anchor: the
+// group-writable kept folder above it, which the walk from / refuses, is
+// not checked, and the anchor must be root's. Not as root, the test user's
+// anchor is refused as not root's, which shows where the walk started. Not
+// parallel: the anchor is the process's.
+func TestTrustDirWalksFromTheAnchor(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	kept := filepath.Join(base, "kept")
+	anchor := filepath.Join(kept, "basalt")
+	cfg := filepath.Join(anchor, "basalt-engine", "engine.json")
+	require.NoError(t, os.MkdirAll(trustdir.Path(cfg), 0o700))
+	require.NoError(t, os.Chmod(anchor, 0o755))
+	require.NoError(t, os.Chmod(kept, 0o770))
+	t.Cleanup(func() { trustdir.UseAnchor(nil) })
+
+	_, refused := trustdir.Load(cfg)
+	require.Len(t, refused, 1)
+	require.Contains(t, refused[0].Reason, kept+" is writable by group or others", "with no anchor, the walk from / is unchanged")
+
+	trustdir.UseAnchor(func() string { return anchor })
+	_, refused = trustdir.Load(cfg)
+	if os.Geteuid() != 0 {
+		require.Len(t, refused, 1)
+		require.Contains(t, refused[0].Reason, anchor+" is owned by uid", "the walk starts at the anchor, which must be root's")
+		return
+	}
+	require.Empty(t, refused)
+}

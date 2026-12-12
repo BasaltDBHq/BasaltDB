@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/controlplane"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/links"
@@ -136,12 +137,14 @@ func clockSkewSteps(b *guidance.Steps) string {
 	return "The clock of the agent's machine is more than 5 minutes off, so the agent cannot collect your database's address. Set the machine's clock right (turn on automatic time), then tell the agent."
 }
 
-// engineAsRootSteps: the engine was started as root; it
-// must run as the agent's OS user to collect the address.
+// engineAsRootSteps: the engine was started as root on a computer that is
+// not a recognized bot computer; it must run as the agent's OS user to
+// collect the address. The message says that none was recognized
+// (contract/setup.md, the bot computer section).
 func engineAsRootSteps(b *guidance.Steps) string {
 	b.AskPerson("Tell the person the engine runs as root, so it cannot pick up this agent's database address until it is restarted as the engine's user (the owner of its state directory).")
 	b.EndTurn("End your turn: the person restarts the engine next.")
-	return "The engine on the agent's machine runs as root, so it cannot pick up this agent's database address. " +
+	return "The engine on the agent's machine runs as root, and " + bothostspec.NotRecognized + ", so it cannot pick up this agent's database address. " +
 		"Restart it as the engine's user (the owner of its state directory), then tell the agent."
 }
 
@@ -269,7 +272,7 @@ func ConnectOnlyProblems(st State, ps *guidance.Problems, now time.Time) guidanc
 		case ProblemClockSkew:
 			ps.Add(ProblemClockSkew, "the clock of this machine is more than 5 minutes off; the address cannot be collected until it is set right", clockSkewSteps)
 		case ProblemEngineAsRoot:
-			ps.Add(ProblemEngineAsRoot, "the engine runs as root, so it does not collect this agent's database address", engineAsRootSteps)
+			ps.Add(ProblemEngineAsRoot, "the engine runs as root, so it does not collect this agent's database address; "+bothostspec.NotRecognized, engineAsRootSteps)
 		}
 	}
 	return out

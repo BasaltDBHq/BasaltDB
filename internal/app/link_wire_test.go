@@ -228,7 +228,8 @@ func TestLinkCollectsATargetSetupOverTheConnectProtocol(t *testing.T) {
 
 // A person-operated engine makes no call: it has no link loop, and its
 // finisher and the person's Yes keep no link. Neither does an engine run
-// as root, or one whose key is refused.
+// as root on a computer that is not a recognized bot computer, or one whose
+// key is refused.
 func TestOnlyAnAgentOperatedEngineLinks(t *testing.T) {
 	t.Parallel()
 	keys, err := channel.GenerateEngineKeys(time.Now)

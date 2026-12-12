@@ -12,7 +12,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// privateDirCreateMode is the mode of a directory OpenTrustedDir makes, as
+// privateDirCreateMode is the mode of a directory OpenTrustedDirFrom makes, as
 // config.WriteFile makes one.
 const privateDirCreateMode = 0o700
 
@@ -30,17 +30,11 @@ type TrustedDir struct {
 	path string
 }
 
-// OpenTrustedDir opens dir for root (openTrusted, owner as there). With
-// create, a missing dir and missing directories above it are made, mode
-// 0700 and owned by root, each relative to its opened parent.
-func OpenTrustedDir(dir string, owner int, create bool) (*TrustedDir, error) {
-	return OpenTrustedDirFrom("", dir, owner, create)
-}
-
-// OpenTrustedDirFrom is OpenTrustedDir whose walk starts at anchor for a
-// directory below it (openTrustedFrom); an empty anchor is OpenTrustedDir.
-// With create, directories below the anchor are made as OpenTrustedDir
-// makes them; the anchor itself is never made.
+// OpenTrustedDirFrom opens dir for root (openTrusted, owner as there),
+// its walk starting at anchor for a directory below it (openTrustedFrom);
+// an empty anchor walks from /. With create, a missing dir and missing
+// directories above it are made, mode 0700 and owned by root, each
+// relative to its opened parent; the anchor itself is never made.
 func OpenTrustedDirFrom(anchor, dir string, owner int, create bool) (*TrustedDir, error) {
 	dir = filepath.Clean(dir)
 	fd, err := openTrustedFrom(anchor, dir, owner)

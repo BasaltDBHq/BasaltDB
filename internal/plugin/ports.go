@@ -87,6 +87,11 @@ type Ports struct {
 	ReadFeedCursor func(dir, name string) ([]byte, error)
 	// Files is the file system the engine's plugin host reads and writes.
 	Files Files
+	// BotComputer reports whether the engine runs on a recognized bot
+	// computer (contract/setup.md, the bot computer section), where a root
+	// engine's local plugins stay off with no way to turn them on; nil is
+	// none.
+	BotComputer func() bool
 }
 
 // Files is the port to the file system: the plugin service does no file

@@ -293,7 +293,7 @@ func TestMuseAdapterAsRoot(t *testing.T) {
 		agents := filepath.Join(l.engineDir, "agents")
 		must(t, os.Mkdir(agents, 0o700))
 		cred := filepath.Join(agents, "bot.url")
-		must(t, os.WriteFile(cred, []byte("postgres://agent:secret@db.example.com:5432/app\n"), 0o600))
+		must(t, os.WriteFile(cred, []byte("postgres://agent@db.example.com:5432/app\n"), 0o600))
 
 		// From /, the group-writable kept folder above refuses both.
 		_, err := handofffiles.OpenRootFiles("", configPath, cred)
@@ -302,7 +302,7 @@ func TestMuseAdapterAsRoot(t *testing.T) {
 		must(t, err)
 		dsn, err := files.ReadCredential()
 		must(t, err)
-		require.Equal(t, "postgres://agent:secret@db.example.com:5432/app", dsn)
+		require.Equal(t, "postgres://agent@db.example.com:5432/app", dsn)
 		files.Close()
 
 		_, _, err = trustdir.Open(configPath, true)

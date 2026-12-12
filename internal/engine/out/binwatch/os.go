@@ -12,12 +12,18 @@ import (
 )
 
 // OS is the real System.
-type OS struct{}
+type OS struct {
+	// Anchor is the recognized bot computer's anchor the root-only check
+	// walks from (contract/setup.md, the bot computer section); "" walks
+	// from /.
+	Anchor string
+}
 
 var _ System = OS{}
 
-// Trusted is the root-only check of basalt service install.
-func (OS) Trusted(path string) error { return osservice.OSSystem{}.CheckBinary(path) }
+// Trusted is the root-only check of basalt service install, its walk
+// ending at Anchor for a binary below it.
+func (o OS) Trusted(path string) error { return osservice.OSSystem{}.CheckBinaryFrom(o.Anchor, path) }
 
 // probeWaitDelay bounds the wait for the probe's output after it exits or
 // is killed.

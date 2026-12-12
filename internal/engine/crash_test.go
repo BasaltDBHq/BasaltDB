@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
 	"github.com/basaltdbhq/basaltdb/internal/engine"
 )
@@ -127,4 +128,49 @@ func TestUserCrashDir(t *testing.T) {
 	base := t.TempDir()
 	require.Equal(t, filepath.Join(base, config.UserDirName, servicespec.CrashDirName), engine.UserCrashDir(configDir{dir: base}))
 	require.Empty(t, engine.UserCrashDir(configDir{err: errors.New("no home")}))
+}
+
+// fakeBotCrashHost is fakeCrashHost on a recognized bot computer whose
+// crash directory is bot.
+type fakeBotCrashHost struct {
+	fakeCrashHost
+	bot string
+}
+
+func (h fakeBotCrashHost) BotCrashDir() string { return h.bot }
+
+// On a recognized bot computer every command saves its crash report in the
+// engine folder first: root's config and the default state directory are
+// reset at a replacement.
+func TestReportPanicOnABotComputerSavesInTheEngineFolder(t *testing.T) {
+	t.Parallel()
+	for _, command := range []string{"mcp", "engine"} {
+		var calls []saved
+		h := fakeBotCrashHost{fakeCrashHost: fakeCrashHost{rec: fakeRecorder{calls: &calls}, base: t.TempDir()}, bot: "/kept/basalt/basalt-engine/state/crash"}
+		var out bytes.Buffer
+		engine.ReportPanic(h, h, &out, command, "boom", nil)
+		require.Len(t, calls, 1, command)
+		require.Equal(t, h.bot, calls[0].dir, command)
+		require.False(t, calls[0].shared, "the engine folder is root's alone")
+		require.Contains(t, out.String(), "saved in </kept/basalt/basalt-engine/state/crash>", command)
+	}
+	// None recognized: the directories of today, in today's order.
+	var calls []saved
+	base := t.TempDir()
+	user, state := crashDirsOf(base)
+	h := fakeBotCrashHost{fakeCrashHost: fakeCrashHost{rec: fakeRecorder{calls: &calls, fail: map[string]bool{user: true, state: true}}, base: base}}
+	engine.ReportPanic(h, h, &bytes.Buffer{}, "mcp", "boom", nil)
+	require.Equal(t, []string{user, state}, []string{calls[0].dir, calls[1].dir})
+}
+
+func TestBotCrashDir(t *testing.T) {
+	t.Parallel()
+	host := bothostspec.Host{Name: "Bot", Anchor: "/kept/basalt", EngineDir: "/kept/basalt/basalt-engine", Binary: "/kept/basalt/bin/basalt"}
+	present := func(string) error { return nil }
+	require.Equal(t, "/kept/basalt/basalt-engine/state/crash", engine.BotCrashDir(host, present))
+	require.Empty(t, engine.BotCrashDir(bothostspec.Host{}, present), "no recognized computer")
+	var asked string
+	require.Empty(t, engine.BotCrashDir(host, func(p string) error { asked = p; return os.ErrNotExist }),
+		"a removed engine (no engine.json) gets no folder back")
+	require.Equal(t, host.ConfigPath(), asked)
 }

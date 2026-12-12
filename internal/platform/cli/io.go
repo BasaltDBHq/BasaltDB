@@ -111,8 +111,8 @@ type IO struct {
 	CheckAccess func(ctx context.Context, socket, setupID string) (AccessCheck, error)
 	// StartEngine starts the engine of the config at configPath as basalt
 	// mcp does, and returns once the agent's socket answers; ErrNoStart when
-	// this run may not start it (a service config, root, a config another
-	// user owns). nil starts none.
+	// this run may not start it (a service config, root but on a recognized
+	// bot computer, a config another user owns). nil starts none.
 	StartEngine func(ctx context.Context, configPath, socket string, cfg *config.Config) error
 }
 
@@ -133,8 +133,8 @@ var ErrEngineNotRunning = errors.New("no engine answers on the database access's
 // another OS user's), so nothing was checked.
 var ErrNoAccessCheck = errors.New("the engine did not check the access")
 
-// ErrNoStart: this run may not start the engine (a service config, root,
-// or a config another user owns).
+// ErrNoStart: this run may not start the engine (a service config, root
+// but on a recognized bot computer, or a config another user owns).
 var ErrNoStart = errors.New("basalt does not start this engine itself")
 
 // Fail prints err and returns its exit code. An error can carry database

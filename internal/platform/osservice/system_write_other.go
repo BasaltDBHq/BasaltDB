@@ -21,4 +21,6 @@ func (OSSystem) RemoveTree(string) error { return errUnsupported }
 
 func (OSSystem) CheckBinary(string) error { return errUnsupported }
 
+func (OSSystem) CheckBinaryFrom(string, string) error { return errUnsupported }
+
 func OpenTrustedFile(string, int) (*os.File, error) { return nil, errUnsupported }

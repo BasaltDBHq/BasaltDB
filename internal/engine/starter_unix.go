@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/guidance"
 	"github.com/basaltdbhq/basaltdb/internal/core/servicespec"
 )
@@ -59,27 +60,55 @@ type StarterDeps struct {
 	Wait time.Duration
 	// Now is the clock for the start hold-off; tests replace it.
 	Now func() time.Time
+	// BotHost is the recognized bot computer this process runs on
+	// (contract/setup.md, the bot computer section); the zero Host is none,
+	// so a root shim then starts nothing.
+	BotHost bothostspec.Host
 }
 
 // NewStarter returns what starts the engine for configPath when a
 // message finds it down, and the text of the last failure ("" when the last
 // try worked or there was none). start is nil when auto-start does not
-// apply: no config, a service-mode config, or a config file another user
-// owns. The engine then keeps today's engine-down answer. It panics on a
-// nil d.OS.
+// apply: no config, a service-mode config, a config file another user
+// owns, or root (on a recognized bot computer, root starts the config in
+// its engine folder only: botRootStarts). The engine then keeps today's
+// engine-down answer. It panics on a nil d.OS.
 func NewStarter(h StarterHost, d StarterDeps, configPath, socket string, cfg *config.Config, euid int, exe string, log *slog.Logger) (start func(context.Context) error, failure func() string) {
 	if d.OS == nil {
 		panic("engine: the starter needs the machine's files (StarterDeps.OS)")
 	}
 	// A root shim never starts an engine: root is not a same-user engine.
-	if cfg == nil || cfg.Service() || euid == 0 {
+	// A recognized bot computer is the exception (botRootStarts).
+	if cfg == nil || cfg.Service() || StrictRoot(euid, d.BotHost) {
 		return nil, nil
 	}
 	if uid, err := d.Owner(configPath); err != nil || uid != euid {
 		return nil, nil
 	}
 	s := &starter{host: h, deps: d, configPath: configPath, socket: socket, cfg: *cfg, exe: exe, log: log}
+	if euid == 0 {
+		if !botRootStarts(d, configPath, *cfg) {
+			return nil, nil
+		}
+		// The bot's binary in the anchor, which recognition proved is the
+		// running one (same device and inode).
+		s.exe, s.root = d.BotHost.Binary, true
+	}
 	return s.start, s.failure
+}
+
+// botRootStarts reports whether a root shim on the recognized bot computer
+// d.BotHost may start the engine of cfg at configPath (contract/next-steps.md,
+// basalt mcp starts a same-user engine): only for the config in the engine
+// folder, owned by root, with the engine folder root's and the state and
+// socket folders (which the start makes and writes as root) inside it.
+func botRootStarts(d StarterDeps, configPath string, cfg config.Config) bool {
+	host := d.BotHost
+	if InBotEngineDir(0, host, configPath, cfg, runtime.GOOS) != nil {
+		return false
+	}
+	uid, err := d.Owner(host.EngineDir)
+	return err == nil && uid == 0
 }
 
 type starter struct {
@@ -90,6 +119,10 @@ type starter struct {
 	cfg        config.Config
 	exe        string
 	log        *slog.Logger
+
+	// root: a root shim on a recognized bot computer; every start checks
+	// again that root still owns the config.
+	root bool
 
 	mu     sync.Mutex
 	failed string
@@ -150,8 +183,12 @@ func (s *starter) start(ctx context.Context) error {
 	// A config that is gone (the engine removed itself after a removal on
 	// the connect page) starts nothing and makes no folder: the removed
 	// tree never comes back, and status answers REMOVED.
-	if _, err := s.deps.Owner(s.configPath); err != nil {
+	uid, err := s.deps.Owner(s.configPath)
+	if err != nil {
 		return s.record(err)
+	}
+	if s.root && uid != 0 {
+		return s.record(fmt.Errorf("%s is owned by uid %d, not root", s.configPath, uid))
 	}
 	// An update drops empty folders and resets modes; these are ours.
 	if err := s.deps.OS.MakeDirs(s.cfg.SocketDir, PrivateDirMode); err != nil {

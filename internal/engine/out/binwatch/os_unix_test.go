@@ -56,3 +56,24 @@ func TestStatTellsAReplacedFileFromTheSameOne(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEqual(t, first, replaced)
 }
+
+// With an anchor the root-only check of a binary below it walks from the
+// anchor: the folders above it are not checked, and the error names the
+// anchor. Without one it walks from /, as basalt service install's.
+func TestTrustedWalksFromTheAnchor(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("the files are root's: both walks may pass")
+	}
+	anchor := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(anchor, "bin"), 0o755))
+	bin := script(t, filepath.Join(anchor, "bin"), "basalt", "true")
+
+	err := binwatch.OS{Anchor: anchor}.Trusted(bin)
+	require.ErrorContains(t, err, bin+" is owned by uid", "the binary is the test user's")
+	require.ErrorContains(t, err, "any folder up to "+anchor)
+
+	err = binwatch.OS{}.Trusted(bin)
+	require.Error(t, err)
+	require.NotContains(t, err.Error(), "any folder up to")
+}

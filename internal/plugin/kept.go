@@ -249,7 +249,7 @@ func (s *KeptPlugins) Open(ctx context.Context, uid uint32, scope Scope, p Plugi
 			return PluginOpenResult{}, storeError(keptRefusal(err))
 		}
 		if !v.Manifest.Endpoint.IsRemote() && s.euid == 0 {
-			return PluginOpenResult{}, engineIsRoot()
+			return PluginOpenResult{}, engineIsRoot(s.onBotComputer())
 		}
 	}
 	next.ManifestSHA256 = v.ManifestSHA256
@@ -354,13 +354,28 @@ func (s *KeptPlugins) refuseLocalAsRoot(t *Taken) error {
 	raw, readErr := t.Manifest()
 	if readErr == nil {
 		if m, err := ParseManifest(raw); err == nil && !m.Endpoint.IsRemote() {
-			return engineIsRoot()
+			return engineIsRoot(s.onBotComputer())
 		}
 	}
 	return nil
 }
 
-func engineIsRoot() error {
+// onBotComputer reports whether the engine runs on a recognized bot
+// computer (Ports.BotComputer).
+func (s *KeptPlugins) onBotComputer() bool {
+	return s.ports.BotComputer != nil && s.ports.BotComputer()
+}
+
+// engineIsRoot is the refusal of a local plugin by a root engine. On a
+// recognized bot computer (botComputer) the engine runs as root by design
+// and local plugins stay off there, so it does not suggest basalt service
+// install (contract/plugins-runtime.md, Isolation and trust).
+func engineIsRoot(botComputer bool) error {
+	if botComputer {
+		return Refused(reasonEngineIsRoot, "this engine runs as root on a recognised bot computer, where local plugins stay off: "+ //nolint:misspell // the contract's wording
+			"it never runs a local plugin with root's privileges, and nothing can turn them on here; nothing was written. "+
+			"Use a remote plugin instead")
+	}
 	return Refused(reasonEngineIsRoot, "this engine runs as root, and it never runs a local plugin with root's privileges; "+
 		"nothing was written. Run the engine as its own OS user (basalt service install)")
 }

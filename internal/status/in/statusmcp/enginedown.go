@@ -144,8 +144,8 @@ const fallbackAgentName = "agent"
 
 // LoadEngineDown is what basalt mcp answers with while the engine is down,
 // for agent name, with the config at configPath it could read as the
-// agent's own user (the shim never runs as root): commands for manager, and
-// host's reads of the engine's files.
+// agent's own user (as root, only on a recognized bot computer): commands
+// for manager, and host's reads of the engine's files.
 func LoadEngineDown(name, configPath string, manager guidance.ServiceManager, host status.EngineHost, log *slog.Logger) (EngineDown, error) {
 	var cfg *config.Config
 	c, cfgErr := config.Load(configPath)

@@ -66,6 +66,12 @@ test-root-container: ## Plugin isolation and the service install script as root 
 		-e BASALT_TEST_PLUGIN_ISOLATION=1 golang:$(GO_VERSION) sh -c \
 		"go test -count=1 -v -run 'TestPluginIsolationAsRoot|TestInstallScriptAsRoot|TestRemoveScriptAsRoot' ./internal/platform/osservice/"
 
+.PHONY: test-root
+test-root: ## The bot computer adapter and its root-only paths as real root in a Linux container without systemd (needs Docker)
+	@docker run --rm -v "$(CURDIR)":/src:ro -v basalt-gomod:/go/pkg/mod -w /src -e CGO_ENABLED=0 -e GOFLAGS=-buildvcs=false \
+		-e BASALT_TEST_BOTHOST_ROOT=1 golang:$(GO_VERSION) sh -c \
+		"go test -count=1 -v -run '^TestMuseAdapterAsRoot$$' ./internal/platform/bothost/"
+
 .PHONY: test-systemd
 test-systemd: ## A plugin under its systemd unit, isolation checked live (throwaway host with systemd and passwordless sudo only: changes it as root)
 	@bash scripts/systemd-smoke/smoke.sh

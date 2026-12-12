@@ -175,7 +175,9 @@ jobs:
             arch: amd64
             expect_uname: x86_64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # Homebrew may build Postgres's dependencies from source on Intel macOS
+    # (no bottles), which alone can take over 30 minutes.
+    timeout-minutes: ${{ matrix.os == 'darwin' && 75 || 30 }}
     permissions:
       contents: read
     steps:

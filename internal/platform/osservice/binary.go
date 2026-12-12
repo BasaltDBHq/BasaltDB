@@ -41,22 +41,20 @@ type FileStat struct {
 // StatFunc lstats a path.
 type StatFunc func(path string) (FileStat, error)
 
-// CheckBinary refuses a binary the engine's OS user, or anyone but root,
-// could replace: the service manager runs it as the engine user, so whoever
-// can change it runs code with the engine's credential. Like sshd's
+// CheckBinaryFrom refuses a binary the engine's OS user, or anyone but
+// root, could replace: the service manager runs it as the engine user, so
+// whoever can change it runs code with the engine's credential. Like sshd's
 // StrictModes, the file and every directory above it must be owned by root
 // and not writable by group or others (a root:admin or root:wheel group is
 // fine when it cannot write). A symlink on the way is accepted when root
 // owns it, since its directory is checked too; the caller checks the
 // resolved path as well.
-func CheckBinary(path string, lstat StatFunc) error { return CheckBinaryFrom("", path, lstat) }
-
-// CheckBinaryFrom is CheckBinary whose walk ends at anchor, a recognized
-// bot computer's (contract/setup.md, the bot computer section), for a
-// binary below it: the anchor must be a real folder, root's and writable
-// by no group and no other, and the folders above it are the host's, not
-// checked. With no anchor, or for a binary outside it, the walk goes to /
-// as CheckBinary's.
+//
+// On a recognized bot computer (contract/setup.md, the bot computer
+// section) the walk of a binary below anchor ends at anchor: the anchor
+// must be a real folder, root's and writable by no group and no other, and
+// the folders above it are the host's, not checked. With no anchor (""),
+// or for a binary outside it, the walk goes to /.
 func CheckBinaryFrom(anchor, path string, lstat StatFunc) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("binary path %q must be absolute", path)

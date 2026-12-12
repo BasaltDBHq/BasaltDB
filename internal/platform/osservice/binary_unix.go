@@ -10,7 +10,7 @@ import (
 )
 
 // CheckBinary refuses a binary at path that anyone but root could change
-// (see the package CheckBinary), checking both the path the unit names and
+// (see the package CheckBinaryFrom, with no anchor), checking both the path the unit names and
 // the file it resolves to.
 func (OSSystem) CheckBinary(path string) error { return OSSystem{}.CheckBinaryFrom("", path) }
 

@@ -87,7 +87,7 @@ func TestCheckBinary(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := osservice.CheckBinary("/usr/local/libexec/basalt", fakeStat(tc.files))
+			err := osservice.CheckBinaryFrom("", "/usr/local/libexec/basalt", fakeStat(tc.files))
 			if tc.want == "" {
 				require.NoError(t, err)
 				return
@@ -101,8 +101,8 @@ func TestCheckBinary(t *testing.T) {
 
 func TestCheckBinaryMissingOrRelative(t *testing.T) {
 	t.Parallel()
-	require.ErrorIs(t, osservice.CheckBinary("/opt/basalt", fakeStat(nil)), os.ErrNotExist)
-	require.ErrorContains(t, osservice.CheckBinary("basalt", fakeStat(nil)), "must be absolute")
+	require.ErrorIs(t, osservice.CheckBinaryFrom("", "/opt/basalt", fakeStat(nil)), os.ErrNotExist)
+	require.ErrorContains(t, osservice.CheckBinaryFrom("", "basalt", fakeStat(nil)), "must be absolute")
 }
 
 // The install checks the binary before it plans a single step.

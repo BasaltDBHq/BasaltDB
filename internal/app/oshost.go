@@ -30,6 +30,16 @@ func (osHost) UserConfigDir() (string, error) { return os.UserConfigDir() }
 // second config path (cli.BotConfigMachine); "" when none is recognized.
 func (osHost) BotEngineConfig() string { return botHostProcess.EngineConfig() }
 
+// BotCrashDir is where a command saves its crash report first on a
+// recognized bot computer (engine.BotCrashDirHost); "" when none is
+// recognized or its engine was removed.
+func (osHost) BotCrashDir() string {
+	return engine.BotCrashDir(botHost(), func(path string) error {
+		_, err := os.Lstat(path)
+		return err
+	})
+}
+
 func (osHost) LookPath(name string) (string, error) {
 	return exec.LookPath(name)
 }

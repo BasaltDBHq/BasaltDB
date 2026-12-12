@@ -20,7 +20,9 @@ func osStarterDeps(wait time.Duration) engine.StarterDeps {
 
 // EngineStarter is the starter basalt mcp gives the shim (engine.NewStarter)
 // with the real machine, waiting shim.DefaultStartWait for the socket to
-// answer.
+// answer. As root it starts the engine only on a recognized bot computer.
 func (engineCLIHost) EngineStarter(configPath, socket string, cfg *config.Config, euid int, exe string, log *slog.Logger) (start func(context.Context) error, failure func() string) {
-	return engine.NewStarter(engineHost{}, osStarterDeps(shim.DefaultStartWait), configPath, socket, cfg, euid, exe, log)
+	d := osStarterDeps(shim.DefaultStartWait)
+	d.BotHost = botHost()
+	return engine.NewStarter(engineHost{}, d, configPath, socket, cfg, euid, exe, log)
 }

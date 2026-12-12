@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // The engine service's own copy of basalt (CONTRACT.md, The administrator
@@ -48,23 +49,52 @@ type StatFunc func(path string) (FileStat, error)
 // fine when it cannot write). A symlink on the way is accepted when root
 // owns it, since its directory is checked too; the caller checks the
 // resolved path as well.
-func CheckBinary(path string, lstat StatFunc) error {
+func CheckBinary(path string, lstat StatFunc) error { return CheckBinaryFrom("", path, lstat) }
+
+// CheckBinaryFrom is CheckBinary whose walk ends at anchor, a recognized
+// bot computer's (contract/setup.md, the bot computer section), for a
+// binary below it: the anchor must be a real folder, root's and writable
+// by no group and no other, and the folders above it are the host's, not
+// checked. With no anchor, or for a binary outside it, the walk goes to /
+// as CheckBinary's.
+func CheckBinaryFrom(anchor, path string, lstat StatFunc) error {
 	if !filepath.IsAbs(path) {
 		return fmt.Errorf("binary path %q must be absolute", path)
 	}
 	path = filepath.Clean(path)
+	stop := binaryWalkEnd(anchor, path)
 	for p := path; ; p = filepath.Dir(p) {
 		st, err := lstat(p)
 		if err != nil {
 			return fmt.Errorf("binary %s: %w", path, err)
 		}
-		if problem := binaryProblem(st, p == path); problem != "" {
+		problem := binaryProblem(st, p == path)
+		if problem == "" && p == stop && stop != "/" && !st.Mode.IsDir() {
+			problem = "is not a real folder (a symlink is refused)"
+		}
+		if problem != "" {
+			if stop != "/" {
+				return unprotectedBotBinary(path, p, problem, stop)
+			}
 			return unprotectedBinary(path, p, problem)
 		}
-		if p == filepath.Dir(p) {
+		if p == stop || p == filepath.Dir(p) {
 			return nil
 		}
 	}
+}
+
+// binaryWalkEnd is where the walk up from path ends: the clean anchor when
+// path is below it, else /.
+func binaryWalkEnd(anchor, path string) string {
+	if anchor == "" || !filepath.IsAbs(anchor) {
+		return "/"
+	}
+	anchor = filepath.Clean(anchor)
+	if anchor != "/" && strings.HasPrefix(path, anchor+"/") {
+		return anchor
+	}
+	return "/"
 }
 
 // binaryProblem says what is wrong with one path on the way, or "".
@@ -90,4 +120,13 @@ func unprotectedBinary(binary, path, problem string) error {
 	return fmt.Errorf("%s %s: the engine service runs %s as the engine's OS user, so only root may be able to change it or any directory above it. "+
 		"basalt init copies basalt there, root's, in the system's administrator dialog: run basalt init again",
 		path, problem, binary)
+}
+
+// unprotectedBotBinary is CheckBinaryFrom's error on a recognized bot
+// computer: the engine runs the binary as root, and basalt init --remote
+// removes group and other write from the anchor, bin/ and the binary.
+func unprotectedBotBinary(binary, path, problem, anchor string) error {
+	return fmt.Errorf("%s %s: on this bot computer the engine runs %s as root, so only root may be able to change it or any folder up to %s. "+
+		"Install basalt there as root and run sudo chmod go-w on it, its folder and %s",
+		path, problem, binary, anchor, anchor)
 }

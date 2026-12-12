@@ -12,15 +12,21 @@ import (
 // CheckBinary refuses a binary at path that anyone but root could change
 // (see the package CheckBinary), checking both the path the unit names and
 // the file it resolves to.
-func (OSSystem) CheckBinary(path string) error {
-	if err := CheckBinary(path, lstatOwner); err != nil {
+func (OSSystem) CheckBinary(path string) error { return OSSystem{}.CheckBinaryFrom("", path) }
+
+// CheckBinaryFrom is CheckBinary whose walks end at a recognized bot
+// computer's anchor (the package CheckBinaryFrom), "" for none: the path
+// and the file it resolves to each walk from the anchor only when they are
+// below it.
+func (OSSystem) CheckBinaryFrom(anchor, path string) error {
+	if err := CheckBinaryFrom(anchor, path, lstatOwner); err != nil {
 		return err
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil || real == filepath.Clean(path) {
 		return err
 	}
-	return CheckBinary(real, lstatOwner)
+	return CheckBinaryFrom(anchor, real, lstatOwner)
 }
 
 func lstatOwner(path string) (FileStat, error) {

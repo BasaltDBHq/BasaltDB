@@ -117,3 +117,85 @@ func TestInstallPlanRefusesUnprotectedBinary(t *testing.T) {
 		require.Empty(t, sys.ran)
 	}
 }
+
+// On a recognized bot computer the walk ends at the anchor: the binary,
+// bin/ and the anchor must be root's and writable by no group and no
+// other; the host's folders above it (a group-writable kept folder) are
+// not checked. A binary outside the anchor walks to / as before.
+func TestCheckBinaryFromAnchor(t *testing.T) {
+	t.Parallel()
+	const anchor = "/home/hatch/basalt"
+	kept := map[string]osservice.FileStat{
+		"/":                         rootDir(0o755),
+		"/home":                     rootDir(0o755),
+		"/home/hatch":               {UID: 0, Mode: os.ModeDir | os.ModeSetgid | 0o770},
+		anchor:                      rootDir(0o755),
+		anchor + "/bin":             rootDir(0o755),
+		anchor + "/bin/basalt":      {Mode: 0o755},
+		"/home/hatch/other/basalt":  {Mode: 0o755},
+		"/home/hatch/other":         rootDir(0o755),
+		anchor + "/basalt-engine":   rootDir(0o700),
+		anchor + "/bin/basalt-link": {Mode: os.ModeSymlink | 0o777},
+	}
+	with := func(path string, st osservice.FileStat) map[string]osservice.FileStat {
+		out := map[string]osservice.FileStat{}
+		for k, v := range kept {
+			out[k] = v
+		}
+		out[path] = st
+		return out
+	}
+	for _, tc := range []struct {
+		name, anchor, binary string
+		files                map[string]osservice.FileStat
+		want                 string
+	}{
+		{name: "protected below the anchor", anchor: anchor, binary: anchor + "/bin/basalt", files: kept},
+		{name: "a clean anchor with a trailing slash", anchor: anchor + "/", binary: anchor + "/bin/basalt", files: kept},
+		{name: "a root-owned link below the anchor", anchor: anchor, binary: anchor + "/bin/basalt-link", files: kept},
+		{
+			name: "a group-writable anchor", anchor: anchor, binary: anchor + "/bin/basalt",
+			files: with(anchor, rootDir(0o775)), want: anchor + " is writable by group or others (mode 0775)",
+		},
+		{
+			name: "a group-writable bin", anchor: anchor, binary: anchor + "/bin/basalt",
+			files: with(anchor+"/bin", rootDir(0o770)), want: anchor + "/bin is writable by group or others (mode 0770)",
+		},
+		{
+			name: "a binary others may write", anchor: anchor, binary: anchor + "/bin/basalt",
+			files: with(anchor+"/bin/basalt", osservice.FileStat{Mode: 0o757}), want: "is writable by group or others (mode 0757)",
+		},
+		{
+			name: "a binary another user owns", anchor: anchor, binary: anchor + "/bin/basalt",
+			files: with(anchor+"/bin/basalt", osservice.FileStat{UID: 1000, Mode: 0o755}), want: "is owned by uid 1000, not root",
+		},
+		{
+			name: "an anchor that is a link", anchor: anchor, binary: anchor + "/bin/basalt",
+			files: with(anchor, osservice.FileStat{Mode: os.ModeSymlink | 0o777}), want: anchor + " is not a real folder",
+		},
+		{
+			name: "a binary outside the anchor walks to /", anchor: anchor, binary: "/home/hatch/other/basalt",
+			files: kept, want: "/home/hatch is writable by group or others (mode 0770)",
+		},
+		{
+			name: "a folder that only shares the anchor's prefix walks to /", anchor: "/home/hatch/bas", binary: anchor + "/bin/basalt",
+			files: kept, want: "/home/hatch is writable by group or others (mode 0770)",
+		},
+		{
+			name: "no anchor walks to /", binary: anchor + "/bin/basalt",
+			files: kept, want: "/home/hatch is writable by group or others (mode 0770)",
+		},
+	} {
+		err := osservice.CheckBinaryFrom(tc.anchor, tc.binary, fakeStat(tc.files))
+		if tc.want == "" {
+			require.NoError(t, err, tc.name)
+			continue
+		}
+		require.ErrorContains(t, err, tc.want, tc.name)
+	}
+	// The bot computer's error names the anchor and the fix.
+	err := osservice.CheckBinaryFrom(anchor, anchor+"/bin/basalt", fakeStat(with(anchor, rootDir(0o775))))
+	require.ErrorContains(t, err, "on this bot computer the engine runs "+anchor+"/bin/basalt as root")
+	require.ErrorContains(t, err, "chmod go-w")
+	require.NotContains(t, err.Error(), "administrator dialog")
+}

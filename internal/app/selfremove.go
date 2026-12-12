@@ -67,11 +67,12 @@ const reportTimeout = 20 * time.Second
 // newSelfRemove is agent a's removal watch on an agent-operated engine:
 // it reads engine.json at every tick, so a removal link basalt init
 // --remove writes while the engine runs is collected without a restart.
-// nil when the engine is person-operated, runs as root or its key is
-// refused. readCredential reads the agent's credential file at the time of
-// the fresh login that shows its role is gone.
+// nil when the engine is person-operated, runs as root on a computer that
+// is not a recognized bot computer (strictRoot) or its key is refused.
+// readCredential reads the agent's credential file at the time of the
+// fresh login that shows its role is gone.
 func newSelfRemove(env agentEnv, a config.Agent, cc *pgx.ConnConfig, readCredential func() (string, error), log *slog.Logger) func(context.Context) {
-	if !env.cfg.AgentOperated() || env.asRoot || env.keys == nil {
+	if !env.cfg.AgentOperated() || env.strictRoot() || env.keys == nil {
 		return nil
 	}
 	files := handofffiles.SetupFiles{ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Pins: trustPins{}}

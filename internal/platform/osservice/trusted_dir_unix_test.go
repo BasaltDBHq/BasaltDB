@@ -13,7 +13,7 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// OpenTrustedDir refuses a symlinked directory, makes a missing one (and
+// OpenTrustedDirFrom refuses a symlinked directory, makes a missing one (and
 // its missing parents) 0700, and keeps working on the directory it opened
 // when the path is swapped for a symlink afterwards.
 func TestTrustedDir(t *testing.T) {
@@ -22,13 +22,13 @@ func TestTrustedDir(t *testing.T) {
 	require.NoError(t, os.Mkdir(elsewhere, 0o700))
 	require.NoError(t, os.Symlink(elsewhere, filepath.Join(dir, "link")))
 
-	_, err := OpenTrustedDir(filepath.Join(dir, "link"), keepID, true)
+	_, err := OpenTrustedDirFrom("", filepath.Join(dir, "link"), keepID, true)
 	require.ErrorContains(t, err, "a symlink is refused")
-	_, err = OpenTrustedDir(filepath.Join(dir, "missing"), keepID, false)
+	_, err = OpenTrustedDirFrom("", filepath.Join(dir, "missing"), keepID, false)
 	require.ErrorIs(t, err, os.ErrNotExist)
 
 	made := filepath.Join(dir, "config", "agents")
-	d, err := OpenTrustedDir(made, keepID, true)
+	d, err := OpenTrustedDirFrom("", made, keepID, true)
 	require.NoError(t, err)
 	defer d.Close()
 	for _, p := range []string{filepath.Dir(made), made} {
@@ -72,7 +72,7 @@ func TestTrustedDir(t *testing.T) {
 // root giving a file away) leaves nothing at the name.
 func TestTrustedDirWriteFileOwner(t *testing.T) {
 	dir := realTempDir(t)
-	d, err := OpenTrustedDir(dir, keepID, false)
+	d, err := OpenTrustedDirFrom("", dir, keepID, false)
 	require.NoError(t, err)
 	defer d.Close()
 	owner, err := d.Owner()
@@ -107,7 +107,7 @@ func fileUID(t *testing.T, fi os.FileInfo) uint32 {
 func TestTrustedDirOwnerAndSymlinkError(t *testing.T) {
 	t.Parallel()
 	dir := realTempDir(t)
-	d, err := OpenTrustedDir(dir, os.Geteuid(), false)
+	d, err := OpenTrustedDirFrom("", dir, os.Geteuid(), false)
 	require.NoError(t, err)
 	defer d.Close()
 	owner, err := d.Owner()
@@ -126,7 +126,7 @@ func TestTrustedDirOwnerAndSymlinkError(t *testing.T) {
 func TestTrustedDirCreateFile(t *testing.T) {
 	t.Parallel()
 	dir := realTempDir(t)
-	d, err := OpenTrustedDir(dir, os.Geteuid(), false)
+	d, err := OpenTrustedDirFrom("", dir, os.Geteuid(), false)
 	require.NoError(t, err)
 	defer d.Close()
 	require.NoError(t, d.CreateFile("key.json", []byte("one"), 0o600, -1))
@@ -149,7 +149,7 @@ func TestTrustedDirCreateFile(t *testing.T) {
 	require.Len(t, entries, 2, "no temporary file left")
 }
 
-// As real root only: a directory OpenTrustedDir makes in a directory the
+// As real root only: a directory OpenTrustedDirFrom makes in a directory the
 // trusted owner owns is handed to that owner, and one made in a root-owned
 // directory stays root's; CreateFile gives the file to its owner.
 func TestTrustedDirHandsNewDirectoriesToTheOwnerAsRoot(t *testing.T) {
@@ -161,7 +161,7 @@ func TestTrustedDirHandsNewDirectoriesToTheOwnerAsRoot(t *testing.T) {
 	cfg := filepath.Join(dir, "basalt")
 	require.NoError(t, os.Mkdir(cfg, 0o700))
 	require.NoError(t, os.Chown(cfg, nobody, -1))
-	d, err := OpenTrustedDir(filepath.Join(cfg, "agents"), nobody, true)
+	d, err := OpenTrustedDirFrom("", filepath.Join(cfg, "agents"), nobody, true)
 	require.NoError(t, err)
 	defer d.Close()
 	owner, err := d.Owner()
@@ -172,7 +172,7 @@ func TestTrustedDirHandsNewDirectoriesToTheOwnerAsRoot(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint32(nobody), fi.Sys().(*syscall.Stat_t).Uid)
 
-	r, err := OpenTrustedDir(filepath.Join(dir, "rootowned"), nobody, true)
+	r, err := OpenTrustedDirFrom("", filepath.Join(dir, "rootowned"), nobody, true)
 	require.NoError(t, err)
 	defer r.Close()
 	owner, err = r.Owner()

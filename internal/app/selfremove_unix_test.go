@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/handofffiles"
 )
@@ -184,4 +185,134 @@ func TestRemovingAnAgentDeletesItsRelayGrantAndOnlyItsOwn(t *testing.T) {
 	_ = removeEngineFilesIn(config.Config{StateDir: state}, configPath, "bot", configPath)
 	requireGone(t, own)
 	requireThere(t, other)
+}
+
+// botTree is a recognized bot computer's folders in a temp folder: the
+// anchor with bin/basalt and an engine folder with its config inside.
+func botTree(t *testing.T) (bothostspec.Host, config.Config, []string) {
+	t.Helper()
+	anchor := filepath.Join(t.TempDir(), "basalt")
+	host := bothostspec.Host{
+		Name: "Muse", KeptFolder: filepath.Dir(anchor), Anchor: anchor,
+		EngineDir: filepath.Join(anchor, "basalt-engine"), Binary: filepath.Join(anchor, "bin", "basalt"),
+	}
+	cfg := config.Config{
+		StateDir: filepath.Join(host.EngineDir, "state"), SocketDir: filepath.Join(host.EngineDir, "run"),
+		Agents: []config.Agent{{Name: "bot", Store: config.PostgresStore(filepath.Join(host.EngineDir, "agents", "bot.url"))}},
+	}
+	files := []string{host.ConfigPath(), host.Binary, filepath.Join(host.EngineDir, "agents", "bot.url"), filepath.Join(host.EngineDir, "state", "channel.json")}
+	writeFiles(t, files...)
+	return host, cfg, files
+}
+
+// noEmpty fails the test when the engine folder would be emptied.
+func noEmpty(t *testing.T) func(bothostspec.Host) error {
+	return func(bothostspec.Host) error {
+		t.Fatal("the engine folder must not be emptied")
+		return nil
+	}
+}
+
+// Root on a computer that is not a recognized bot computer removes
+// nothing, exactly as before.
+func TestRootSelfRemovalStaysOffWhereNoBotComputer(t *testing.T) {
+	t.Parallel()
+	host, cfg, files := botTree(t)
+	err := removeEngineFilesAs(0, bothostspec.Host{}, cfg, host.ConfigPath(), "bot", noEmpty(t))
+	require.ErrorIs(t, err, errRootNeverRemoves)
+	require.Equal(t, handoff.KeptDeleteFailed, keptReason(err))
+	for _, p := range files {
+		requireThere(t, p)
+	}
+}
+
+// Root on a recognized bot computer empties its engine folder, through the
+// anchor (emptyBotEngineDir), and only when the config is that computer's
+// engine.json with everything it names inside the engine folder; nothing it
+// names is deleted by path.
+func TestRootSelfRemovalOnABotComputerEmptiesOnlyTheEngineFolder(t *testing.T) {
+	t.Parallel()
+	host, cfg, files := botTree(t)
+	var emptied []bothostspec.Host
+	empty := func(h bothostspec.Host) error { emptied = append(emptied, h); return nil }
+	require.NoError(t, removeEngineFilesAs(0, host, cfg, host.ConfigPath(), "bot", empty))
+	require.Equal(t, []bothostspec.Host{host}, emptied)
+	for _, p := range files {
+		requireThere(t, p)
+	}
+
+	refused := []struct {
+		name       string
+		configPath string
+		cfg        func(c config.Config) config.Config
+		host       func(h bothostspec.Host) bothostspec.Host
+	}{
+		{name: "a config elsewhere", configPath: filepath.Join(host.Anchor, "engine.json")},
+		{name: "a state folder outside", cfg: func(c config.Config) config.Config { c.StateDir = host.Anchor; return c }},
+		{name: "a credential outside", cfg: func(c config.Config) config.Config {
+			c.Agents = []config.Agent{{Name: "bot", Store: config.PostgresStore(host.Binary)}}
+			return c
+		}},
+		{name: "an engine folder not in the anchor", host: func(h bothostspec.Host) bothostspec.Host {
+			h.EngineDir = filepath.Join(h.Anchor, "bin", "basalt-engine")
+			return h
+		}},
+	}
+	for _, tc := range refused {
+		h, c, p := host, cfg, host.ConfigPath()
+		if tc.host != nil {
+			h = tc.host(h)
+			p = h.ConfigPath()
+		}
+		if tc.cfg != nil {
+			c = tc.cfg(c)
+		}
+		if tc.configPath != "" {
+			p = tc.configPath
+		}
+		err := removeEngineFilesAs(0, h, c, p, "bot", noEmpty(t))
+		require.Error(t, err, tc.name)
+		require.Equal(t, handoff.KeptDeleteFailed, keptReason(err), tc.name)
+	}
+	for _, p := range files {
+		requireThere(t, p)
+	}
+}
+
+// The real removal opens the anchor as every hardened root walk does: an
+// anchor root does not own is refused and nothing is deleted (the
+// deletion itself is TrustedDir.EmptyRootDir's, tested in osservice).
+func TestRootSelfRemovalRefusesAnAnchorRootDoesNotOwn(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("root owns the test's folders")
+	}
+	host, _, files := botTree(t)
+	require.NoError(t, os.Chmod(host.EngineDir, 0o700))
+	require.Error(t, emptyBotEngineDir(host))
+	for _, p := range files {
+		requireThere(t, p)
+	}
+}
+
+// Any other user removes its own files as before, whether or not a bot
+// computer is recognized: the engine folder is never emptied for it.
+func TestNonRootSelfRemovalUnchangedOnABotComputer(t *testing.T) {
+	t.Parallel()
+	if os.Geteuid() == 0 {
+		t.Skip("runs as a normal user")
+	}
+	dir := filepath.Join(t.TempDir(), config.UserDirName)
+	configPath := filepath.Join(dir, "engine.json")
+	other := filepath.Join(dir, "notes.txt")
+	cred := filepath.Join(dir, "agents", "bot.url")
+	writeFiles(t, configPath, other, cred)
+	cfg := config.Config{Agents: []config.Agent{{Name: "bot", Store: config.PostgresStore(cred)}}}
+	for _, host := range []bothostspec.Host{{}, museTestHost} {
+		writeFiles(t, configPath, cred)
+		require.NoError(t, removeEngineFilesAs(os.Geteuid(), host, cfg, configPath, "bot", noEmpty(t)))
+		requireGone(t, configPath)
+		requireGone(t, filepath.Join(dir, "agents"))
+		requireThere(t, other)
+	}
 }

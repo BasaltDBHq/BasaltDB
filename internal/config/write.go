@@ -239,9 +239,9 @@ func ClearSetup(path, agent, id string, link func(Setup) *Link) (cleared bool, e
 }
 
 // ClearSetupAt is ClearSetup for a root process on the config file name in
-// d (see UpsertAgentVaultAt).
-func ClearSetupAt(d Dir, name string, check func(*os.File) error, owner int, agent, id string) (bool, error) {
-	return clearSetupWith(dirFile{d: d, name: name, check: check, owner: owner}, agent, id, nil)
+// d (see UpsertAgentVaultAt); link is ClearSetup's (nil keeps no link).
+func ClearSetupAt(d Dir, name string, check func(*os.File) error, owner int, agent, id string, link func(Setup) *Link) (bool, error) {
+	return clearSetupWith(dirFile{d: d, name: name, check: check, owner: owner}, agent, id, link)
 }
 
 func clearSetupWith(f configFile, agent, id string, link func(Setup) *Link) (cleared bool, err error) {

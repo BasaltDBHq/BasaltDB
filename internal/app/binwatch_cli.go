@@ -22,7 +22,11 @@ func (binaryWatch) ExecPath(arg0, exe string) (string, error) {
 // osRestart watches the binary this engine was started from. When it
 // cannot (its path cannot be read), the engine runs without the restart.
 func osRestart(log *slog.Logger) engine.BinaryRestart {
-	sys := binwatch.OS{}
+	// A root engine on a recognized bot computer checks a new binary from
+	// its anchor (the binary, bin/ and the anchor root's, writable by no
+	// group and no other), decided once at the start: a copied-in binary no
+	// longer is the running one, which recognition checks.
+	sys := binwatch.OS{Anchor: botHost().Anchor}
 	exe, err := os.Executable()
 	if err != nil {
 		log.Warn("the engine does not restart onto an upgraded binary: its own path is unknown", "err", err)

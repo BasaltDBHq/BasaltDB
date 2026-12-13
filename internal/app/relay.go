@@ -18,7 +18,8 @@ import (
 
 // openRelayGrants reads each agent's database relay grant from the
 // engine's state directory, one per agent of cfg. nil when the engine's
-// key file is refused or the engine runs as root (it collects nothing
+// key file is refused or the engine runs as strict root (root on a
+// computer that is not a recognized bot computer: it collects nothing
 // then), and on a person-operated engine, which never collects, renews or
 // keeps a grant and never reads a grant file it finds (CONTRACT.md,
 // Accounts on the connect service, A grant for a direct access). The grants are renewed by Run with the connect service's
@@ -27,8 +28,8 @@ import (
 //
 // webOnly is the web-only check that picks a relay grant's path (nil: the
 // relay, always).
-func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, asRoot bool, renewer handoff.GrantRenewer, webOnly func(context.Context, string) (bool, bool), reloaded bool, log *slog.Logger) *handoff.RelayGrantSet {
-	if keys == nil || asRoot || !cfg.AgentOperated() {
+func openRelayGrants(cfg config.Config, stateDir string, keys handoff.Signer, strictRoot bool, renewer handoff.GrantRenewer, webOnly func(context.Context, string) (bool, bool), reloaded bool, log *slog.Logger) *handoff.RelayGrantSet {
+	if keys == nil || strictRoot || !cfg.AgentOperated() {
 		return nil
 	}
 	engineID := channel.EngineIDOf(keys.PublicKeySPKI())

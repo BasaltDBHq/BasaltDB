@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/basaltdbhq/basaltdb/internal/config"
+	"github.com/basaltdbhq/basaltdb/internal/core/bothostspec"
 	"github.com/basaltdbhq/basaltdb/internal/core/setupcode"
 	"github.com/basaltdbhq/basaltdb/internal/handoff"
 	"github.com/basaltdbhq/basaltdb/internal/handoff/out/connectrpc"
@@ -56,7 +57,7 @@ func (o handoffOptions) now() func() time.Time {
 // (handoff.ServesConnectOnly).
 func connectOnlyAgent(env agentEnv, a config.Agent, log *slog.Logger) (bool, error) {
 	files := handofffiles.SetupFiles{ConfigPath: env.configPath, Agent: a.Name, CredFile: a.Store.CredentialFile, Pins: trustPins{}}
-	return handoff.ServesConnectOnly(a.Setup, env.asRoot, files, log)
+	return handoff.ServesConnectOnly(a.Setup, env.strictRoot(), files, log)
 }
 
 // newConnectOnlyRuntime serves agent a while its connect-only setup waits:
@@ -72,9 +73,9 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 	}
 	var collector handoff.Collector = handoff.NoKeyCollector{}
 	switch {
-	case env.asRoot:
+	case env.strictRoot():
 		collector = handoff.RootCollector{}
-		log.Warn("the agent waits for its database's address, which an engine started as root does not collect: start the engine as the agent's OS user")
+		log.Warn("the agent waits for its database's address, which an engine started as root does not collect: start the engine as the agent's OS user; " + bothostspec.NotRecognized)
 	case env.keys != nil:
 		collector = env.collectClient()
 	}
@@ -82,9 +83,10 @@ func newConnectOnlyRuntime(env agentEnv, a config.Agent, log *slog.Logger) (agen
 	if reload == nil {
 		reload = func() {}
 	}
-	// A root engine never collects, so it reads no probe cache either.
+	// A strict root engine never collects, so it reads no probe cache
+	// either.
 	var cache handoff.ProbeCache
-	if !env.asRoot {
+	if !env.strictRoot() {
 		cache = handoff.NewFileCache(handofffiles.ProbeCacheFile{Dir: env.stateDir})
 	}
 	if g := env.grants.Agent(a.Name); g != nil {
@@ -130,10 +132,10 @@ func (env agentEnv) collectClient() *handoff.Client {
 
 // newLinker is the engine's link loop (CONTRACT.md, Accounts on the connect
 // service, The engine's signed link): only on an agent-operated engine
-// with its key, never run as root. nil otherwise: a person-operated engine
-// makes no call.
+// with its key, never run as root but on a recognized bot computer. nil
+// otherwise: a person-operated engine makes no call.
 func newLinker(env agentEnv, log *slog.Logger) *handoff.Linker {
-	if !env.cfg.AgentOperated() || env.asRoot || env.keys == nil {
+	if !env.cfg.AgentOperated() || env.strictRoot() || env.keys == nil {
 		return nil
 	}
 	return handoff.NewLinker(handoff.LinkerOptions{
@@ -153,10 +155,11 @@ func grantRenewer(o handoffOptions, keys handoff.Signer) handoff.GrantRenewer {
 
 // newRepin is the collect loop of agent a's certificateChanged setup
 // (CONTRACT.md, A changed certificate on persona 2), or nil when it has
-// none, the engine runs as root or its key is refused: the certificate is
-// collected only with the engine's key and as the engine's user.
+// none, the engine runs as root (but on a recognized bot computer) or its
+// key is refused: the certificate is collected only with the engine's key
+// and as the engine's user.
 func newRepin(env agentEnv, a config.Agent, cc *pgx.ConnConfig, log *slog.Logger) func(context.Context) {
-	if a.Setup == nil || !a.Setup.CollectsCertificate() || env.asRoot || env.keys == nil {
+	if a.Setup == nil || !a.Setup.CollectsCertificate() || env.strictRoot() || env.keys == nil {
 		return nil
 	}
 	t := setupcode.ConnTarget(env.handoff.Prober.Providers, cc.Host, int(cc.Port), cc.Database, cc.User)

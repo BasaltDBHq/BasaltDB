@@ -35,8 +35,9 @@ func checkAccess(ctx context.Context, socket, setupID string) (cli.AccessCheck, 
 const startPoll = 100 * time.Millisecond
 
 // startEngine starts the engine of the config at configPath with basalt
-// mcp's starter (same-user configs this OS user owns, never as root), and
-// waits up to shim.DefaultStartWait for the agent's socket to answer.
+// mcp's starter (same-user configs this OS user owns, never as root but on
+// a recognized bot computer), and waits up to shim.DefaultStartWait for the
+// agent's socket to answer.
 // cli.ErrNoStart when the starter does not apply.
 func startEngine(ctx context.Context, euid int, configPath, socket string, cfg *config.Config) error {
 	exe, err := cli.ShimExecutable()

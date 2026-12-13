@@ -50,6 +50,7 @@ var pluginPorts = plugin.Ports{
 	WriteFeedCursor: pluginstate.WriteFeedCursor,
 	ReadFeedCursor:  pluginstate.ReadFeedCursor,
 	Files:           pluginfs.Files{},
+	BotComputer:     func() bool { return botHost().Recognized() },
 }
 
 // readEngineConfig is the plugin watch's read of engine.json: the engine

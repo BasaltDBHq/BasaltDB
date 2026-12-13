@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// OpenTrustedDirPort hands back the directory OpenTrustedDir opened, and on
+// OpenTrustedDirPort hands back the directory OpenTrustedDirFrom opened, and on
 // a refusal no directory at all: a nil interface, never a nil *TrustedDir
 // inside one, so a caller's nil check holds.
 func TestOpenTrustedDirPort(t *testing.T) {

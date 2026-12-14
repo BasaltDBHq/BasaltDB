@@ -606,15 +606,20 @@ message RunRemoveResponse {
   // With a code: the hand-off ticket of the REMOVED hold, for
   // HandoffStatus. Empty without a code.
   string ticket = 5 [(sensitive) = true];
-  // As in CheckRemoveResponse, asked again after the removal committed:
-  // true when the account service knew this database and ended its relay
-  // access.
+  // As in CheckRemoveResponse: true when the account service knew a relay
+  // access to this database. Without a code it is asked again after the
+  // removal committed, as it ends the access; with a code it is the dry
+  // run's answer, as the access ends later (AFTER_BOT).
   bool relay_access = 6;
   // What became of the database relay access after the removal committed:
   // ENDED (the account service ended every relay access to this database),
   // NOT_ENDED (the account service did not answer: each access ends by
-  // itself when its grant expires, within a day), or empty (the account
-  // service answered that no account uses this database through the relay).
+  // itself when its grant expires, within a day), AFTER_BOT (with a code:
+  // the access ends once the bot's engine reported its removal, or when the
+  // REMOVED hold expires, 30 minutes after the removal, so the engine's
+  // login that confirms its role is gone can still go through the relay),
+  // or empty (the account service answered that no account uses this
+  // database through the relay).
   string relay_result = 7;
 }
 

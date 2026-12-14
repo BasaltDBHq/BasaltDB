@@ -194,15 +194,18 @@ jobs:
           fi
 
   # Tests that need root in a Linux container without systemd: plugin
-  # isolation (make test-root-container) and the install script as root.
+  # isolation (make test-root-container), the install script as root, and the
+  # bot computer adapter's folders and repairs (make test-root).
   containers:
     if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: root tests in a container
         run: make test-root-container
+      - name: bot computer tests as root in a container
+        run: make test-root
 
   # A local plugin under its real systemd unit, which no container here has:
   # basalt init installs the engine service, a signed test plugin is trusted,

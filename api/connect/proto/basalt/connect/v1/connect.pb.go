@@ -2841,9 +2841,10 @@ type RunRemoveResponse struct {
 	// ENDED (the account service ended every relay access to this database),
 	// NOT_ENDED (the account service did not answer: each access ends by
 	// itself when its grant expires, within a day), AFTER_BOT (with a code:
-	// the access ends once the bot's engine reported its removal, or when the
-	// REMOVED hold expires, 30 minutes after the removal, so the engine's
-	// login that confirms its role is gone can still go through the relay),
+	// the access ends once the bot's engine reported its removal, at the
+	// REMOVED hold's expiry while the service still runs, or otherwise within
+	// a day, so the engine's login that confirms its role is gone can still
+	// go through the relay),
 	// or empty (the account service answered that no account uses this
 	// database through the relay).
 	RelayResult   string `protobuf:"bytes,7,opt,name=relay_result,json=relayResult,proto3" json:"relay_result,omitempty"`

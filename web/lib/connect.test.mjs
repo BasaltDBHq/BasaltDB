@@ -1637,7 +1637,7 @@ test("Remove BasaltDB from a bot's removal link: the bot's computer is ticked on
 });
 
 // With a bot's removal link the connect service keeps the database's relay
-// access until the bot's computer answered, or for 30 minutes (AFTER_BOT):
+// access until the bot's computer answered, or within a day (AFTER_BOT):
 // the line says so whatever the bot's computer reports, and is never ticked
 // as ended, since the page is not told when the access ended.
 test("TestRemoveFromARemovalLinkSaysTheRelayAccessEndsAfterTheBot", async () => {
@@ -2776,7 +2776,7 @@ test("TestRemoveDoneShowsTheWarningWhenTheRelayAccessWasNotEnded", async () => {
   const cases = [
     [{ relayAccess: true, relayResult: "NOT_ENDED" }, { step: "", note: REMOVAL_TEXT.relay.notEnded, warn: true }],
     [{ relayAccess: true, relayResult: "ENDED" }, { step: "✓ Database relay access ended", note: "This database no longer counts toward your BasaltVault account's limit.", warn: false }],
-    [{ relayAccess: true, relayResult: "AFTER_BOT" }, { step: "Database relay access: ends within 30 minutes, or sooner once the bot's computer answers", note: "Your bot uses the relay one last time, to check that its access is gone. Then the relay access ends, and this database no longer counts toward your BasaltVault account's limit.", warn: false }],
+    [{ relayAccess: true, relayResult: "AFTER_BOT" }, { step: "Database relay access: ends once the bot's computer confirms its removal, or within a day", note: "Your bot uses the relay one last time, to check that its access is gone. Then the relay access ends, and this database no longer counts toward your BasaltVault account's limit.", warn: false }],
     [{}, null],
   ];
   for (const [answer, want] of cases) {

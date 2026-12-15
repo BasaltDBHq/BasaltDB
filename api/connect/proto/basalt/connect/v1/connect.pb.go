@@ -2832,15 +2832,21 @@ type RunRemoveResponse struct {
 	// With a code: the hand-off ticket of the REMOVED hold, for
 	// HandoffStatus. Empty without a code.
 	Ticket string `protobuf:"bytes,5,opt,name=ticket,proto3" json:"ticket,omitempty"`
-	// As in CheckRemoveResponse, asked again after the removal committed:
-	// true when the account service knew this database and ended its relay
-	// access.
+	// As in CheckRemoveResponse: true when the account service knew a relay
+	// access to this database. Without a code it is asked again after the
+	// removal committed, as it ends the access; with a code it is the dry
+	// run's answer, as the access ends later (AFTER_BOT).
 	RelayAccess bool `protobuf:"varint,6,opt,name=relay_access,json=relayAccess,proto3" json:"relay_access,omitempty"`
 	// What became of the database relay access after the removal committed:
 	// ENDED (the account service ended every relay access to this database),
 	// NOT_ENDED (the account service did not answer: each access ends by
-	// itself when its grant expires, within a day), or empty (the account
-	// service answered that no account uses this database through the relay).
+	// itself when its grant expires, within a day), AFTER_BOT (with a code:
+	// the access ends once the bot's engine reported its removal, at the
+	// REMOVED hold's expiry while the service still runs, or otherwise within
+	// a day, so the engine's login that confirms its role is gone can still
+	// go through the relay),
+	// or empty (the account service answered that no account uses this
+	// database through the relay).
 	RelayResult   string `protobuf:"bytes,7,opt,name=relay_result,json=relayResult,proto3" json:"relay_result,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

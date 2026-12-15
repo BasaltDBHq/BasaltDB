@@ -1636,6 +1636,40 @@ test("Remove BasaltDB from a bot's removal link: the bot's computer is ticked on
   assert.ok(!everything(nodes).includes("s3cret-pw"));
 });
 
+// With a bot's removal link the connect service keeps the database's relay
+// access until the bot's computer answered, or within a day (AFTER_BOT):
+// the line says so whatever the bot's computer reports, and is never ticked
+// as ended, since the page is not told when the access ended.
+test("TestRemoveFromARemovalLinkSaysTheRelayAccessEndsAfterTheBot", async () => {
+  const cases = [
+    [{ state: "COLLECTED", ticket: "t2", phase: "REMOVED", removed: { result: "REMOVED", reportedAt: "2026-11-28T10:00:00Z" } }, /✓ Removed from the bot's computer/],
+    [{ state: "COLLECTED", ticket: "t2", phase: "REMOVED", removed: { result: "KEPT", reason: "OTHER_AGENTS", reportedAt: "2026-11-28T10:00:00Z" } }, /serving your other bots/],
+    [{ state: "HELD", ticket: "t2", phase: "REMOVED" }, /no answer yet/],
+  ];
+  for (const [status, computer] of cases) {
+    guardStorage();
+    const nodes = fakeDocument();
+    const { fetchFn } = service({
+      DescribeSetup: () => ({ body: { summary: { setupId: "s1", kind: "AGENT", target: { host: "db.example.com", port: 5432, database: "shop" } } } }),
+      CheckRemove: () => ({ body: removeCheck({ relayAccess: true }) }),
+      RunRemove: () => ({ body: { database: "shop", bots: ["sales_bot"], lines: [], ticket: "t1", relayAccess: true, relayResult: "AFTER_BOT" } }),
+      HandoffStatus: () => ({ body: status }),
+    });
+    const { ready } = start(env(fetchFn, credentials(), `#remove=${CODE}`));
+    await ready;
+    nodes["r-database-url"].value = REMOVE_URL;
+    await submit(nodes["r-database-url"]);
+    await nodes["r-remove"].click();
+    assert.equal(shownRemove(nodes), "r-done");
+    assert.match(nodes["r-steps"].textContent, computer);
+    assert.ok(nodes["r-steps"].textContent.includes(REMOVAL_TEXT.relay.afterBot), "the relay line stays after the bot's computer answered");
+    assert.ok(!nodes["r-steps"].textContent.includes(REMOVAL_TEXT.relay.ended), "never ticked as ended");
+    assert.equal(nodes["r-relay"].hidden, false);
+    assert.equal(nodes["r-relay"].textContent, REMOVAL_TEXT.relay.afterBotNote);
+    assert.equal(nodes["r-relay"].className, "muted");
+  }
+});
+
 test("RemoveFlow.waitComputer: a KEPT report names its reason, and no report in time says so", async () => {
   const rpc = { call, Refusal, notPostgres: NOT_POSTGRES };
   const kept = service({ HandoffStatus: () => ({ body: { state: "COLLECTED", removed: { result: "KEPT", reason: "OTHER_AGENTS" } } }) });
@@ -2740,8 +2774,9 @@ test("TestRemoveShowsTheRelayLineOnlyWhenRelayAccessIsTrue", async () => {
 
 test("TestRemoveDoneShowsTheWarningWhenTheRelayAccessWasNotEnded", async () => {
   const cases = [
-    [{ relayAccess: true, relayResult: "NOT_ENDED" }, { step: false, note: REMOVAL_TEXT.relay.notEnded, warn: true }],
-    [{ relayAccess: true, relayResult: "ENDED" }, { step: true, note: "This database no longer counts toward your BasaltVault account's limit.", warn: false }],
+    [{ relayAccess: true, relayResult: "NOT_ENDED" }, { step: "", note: REMOVAL_TEXT.relay.notEnded, warn: true }],
+    [{ relayAccess: true, relayResult: "ENDED" }, { step: "✓ Database relay access ended", note: "This database no longer counts toward your BasaltVault account's limit.", warn: false }],
+    [{ relayAccess: true, relayResult: "AFTER_BOT" }, { step: "Database relay access: ends once the bot's computer confirms its removal, or within a day", note: "Your bot uses the relay one last time, to check that its access is gone. Then the relay access ends, and this database no longer counts toward your BasaltVault account's limit.", warn: false }],
     [{}, null],
   ];
   for (const [answer, want] of cases) {
@@ -2764,7 +2799,9 @@ test("TestRemoveDoneShowsTheWarningWhenTheRelayAccessWasNotEnded", async () => {
     assert.equal(nodes["r-relay"].hidden, false);
     assert.equal(nodes["r-relay"].textContent, want.note);
     assert.equal(nodes["r-relay"].className, want.warn ? "strip warn" : "muted");
-    assert.equal(nodes["r-steps"].textContent.includes("✓ Database relay access ended"), want.step);
+    for (const step of [REMOVAL_TEXT.relay.ended, REMOVAL_TEXT.relay.afterBot]) {
+      assert.equal(nodes["r-steps"].textContent.includes(step), step === want.step, step);
+    }
   }
   assert.equal(REMOVAL_TEXT.relay.notEnded, "We could not end the database relay access right now. It ends by itself within a day, or you can revoke it in the console. The agents' logins are already gone, so nothing can use it.");
   assert.equal(relayDone({ relayAccess: false, relayResult: "ENDED" }), null);

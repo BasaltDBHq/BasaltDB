@@ -450,3 +450,36 @@ func TestACheckThatOutlivesTheRenewalLoopWritesNothing(t *testing.T) {
 	require.Empty(t, f.file.path)
 	require.Equal(t, 0, f.file.saves)
 }
+
+// A removal with a bot's removal link leaves the database's relay access
+// live until the bot's engine reported its removal (CONTRACT.md, Connect,
+// The removal hand-off): the login that confirms the agent's role is gone
+// still goes through the relay, before and after a renewal, and the
+// database itself answers it. Once the access ended, the relay path
+// refuses that login too, as before.
+func TestARemovalLoginGoesThroughTheRelayWhileItsGrantIsLive(t *testing.T) {
+	t.Parallel()
+	issued := time.Unix(1_800_000_000, 0)
+	var ended atomic.Bool
+	f := relayPathFixture(t, issued, PathRelay, &network{webOnly: true}, func(string) (string, error) {
+		if ended.Load() {
+			return "", ErrGrantRevoked
+		}
+		return grantToken(t, issued.Add(12*time.Hour)), nil
+	})
+	direct, err := f.g.Dial(true)
+	require.False(t, direct, "on the relay path")
+	require.NoError(t, err, "a live grant dials the relay")
+
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	require.Equal(t, 1, f.renewer.count())
+	direct, err = f.g.Dial(true)
+	require.False(t, direct)
+	require.NoError(t, err, "a renewed grant dials the relay")
+
+	ended.Store(true)
+	f.clock.add(12 * time.Hour)
+	f.g.Step(context.Background())
+	requireAccessRevoked(t, f.g.DialRefusal(true), "an ended access's relay is refused whoever dials")
+}

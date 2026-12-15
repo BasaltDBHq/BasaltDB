@@ -92,17 +92,26 @@ export const REMOVAL_TEXT = {
     ended: "✓ Database relay access ended",
     freed: "This database no longer counts toward your BasaltVault account's limit.",
     notEnded: "We could not end the database relay access right now. It ends by itself within a day, or you can revoke it in the console. The agents' logins are already gone, so nothing can use it.",
+    // AFTER_BOT: a removal from a bot's removal link keeps the access until
+    // the bot's engine reported its removal (or the service's hold expired;
+    // at the latest, its grant expires within a day), since the engine's
+    // last login, the one that confirms its role is gone, goes through the
+    // relay. The page is not told when it ended.
+    afterBot: "Database relay access: ends once the bot's computer confirms its removal, or within a day",
+    afterBotNote: "Your bot uses the relay one last time, to check that its access is gone. Then the relay access ends, and this database no longer counts toward your BasaltVault account's limit.",
   },
 };
 
 // relayDone is what the done screen says of the database relay: { step,
 // note, warn }, or null when no account used this database through it.
-// relayResult is ENDED or NOT_ENDED.
+// relayResult is ENDED, NOT_ENDED, or AFTER_BOT (with a bot's removal link:
+// the access ends once the bot's engine reported, or within a day).
 export function relayDone(done) {
   if (!done?.relayAccess) return null;
   const r = String(done.relayResult ?? "").replace(/^RELAY_RESULT_/, "");
   if (r === "ENDED") return { step: REMOVAL_TEXT.relay.ended, note: REMOVAL_TEXT.relay.freed, warn: false };
   if (r === "NOT_ENDED") return { step: "", note: REMOVAL_TEXT.relay.notEnded, warn: true };
+  if (r === "AFTER_BOT") return { step: REMOVAL_TEXT.relay.afterBot, note: REMOVAL_TEXT.relay.afterBotNote, warn: false };
   return null;
 }
 

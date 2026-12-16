@@ -2,6 +2,8 @@
 
 The page relay is the hosted service at `relay.basaltvault.app`. It exists for one case: an engine that has no inbound port, such as one on a server or in a container, and a person who wants to approve a held write or a revert from a browser anywhere. The engine dials out to the page relay. The portal page (`https://portal.basaltvault.app`) dials in. The page relay pairs the two sockets and passes bytes between them. It is optional: on by default when an agent operates the engine, off otherwise, and you can turn it off in `engine.json`. Approvals work without it: when it is off or down, the engine hands over long links instead ([approving.md](approving.md)).
 
+This page covers the page relay only. The database relay is a separate service. If a bot's computer reaches only the web and cannot connect to a database directly, the database's encrypted traffic passes through BasaltVault's database relay. The relay cannot read it, and any change to it would be detected and refused. It sees that a connection exists, when, and how much data. The relay's outbound address can change, so there is no fixed address to allow in your database's network settings. See [CONTRACT.md, Database relay](../contract/database-relay.md).
+
 The protocol is in [CONTRACT.md, Page relay channel](../contract/vault-channel.md#page-relay-channel). The page relay service itself is closed source and is not in this repository, so this page describes what the engine does and what the protocol allows the page relay to see. It cannot show what the service does with what it sees.
 
 For a short statement of what the relay sees, stores and logs, see [relay-privacy.md](relay-privacy.md).

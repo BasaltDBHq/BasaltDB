@@ -459,9 +459,10 @@ button.widen { display: flex; gap: 12px; align-items: center; width: 100%; min-h
   .act-row button { width: 100%; }
 
   .crumb { display: none; }
-  /* Room for the fixed decision bar, kept under the page's last line so the bar never covers it. */
+  /* Room for the fixed decision bar, kept under the page's last line so the bar never covers it.
+     The bar grows from about 160px to about 205px when it shows a status line on a narrow screen. */
   .revert-grid { display: block; }
-  .revert-grid:not([hidden]) + .about { padding-bottom: 9rem; }
+  .revert-grid:not([hidden]) + .about { padding-bottom: 14rem; }
   .decision { position: static; }
   .decision-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2; border-radius: 0; border-width: 1px 0 0; padding: 10px 16px 14px; gap: 6px; }
   .decision-bar .sum { font-size: 12px; }

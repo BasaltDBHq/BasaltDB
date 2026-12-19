@@ -2046,12 +2046,14 @@ test("the connect page's code, passkey, check, confirm and approve buttons show 
   let release = h.hold();
   const read = nodes["code-read"].click();
   working(nodes["code-read"], "Checking…");
+  assert.equal(nodes["busy-status"].textContent, "Checking…");
   nodes["code-paste"].value = CODE;
   await nodes["code-read"].click();
   assert.equal(calls.length, 1, "a second press sends nothing");
   release();
   await read;
   rested(nodes["code-read"], "Continue");
+  assert.equal(nodes["busy-status"].textContent, "");
   assert.equal(shown(nodes), "s-bot");
   await nodes["same-code"].click();
 
@@ -2158,6 +2160,28 @@ test("the Remove tab's Continue and Remove buttons show their working labels and
   assert.notEqual(nodes["r-remove"].getAttribute("aria-busy"), "true");
   assert.equal(nodes["r-remove"].textContent, "Remove BasaltDB");
   assert.equal(shownRemove(nodes), "r-paste");
+});
+
+test("a network failure on the connect page ends the busy state and shows the error", async () => {
+  guardStorage();
+  const nodes = fakeDocument();
+  const h = held();
+  const fetchFn = async () => {
+    await h.wait();
+    throw new TypeError("Failed to fetch");
+  };
+  start(env(fetchFn, credentials(), ""));
+  nodes["code-read"].textContent = "Read the code";
+  nodes["code-paste"].value = CODE;
+  const release = h.hold();
+  const pending = nodes["code-read"].click();
+  working(nodes["code-read"], "Checking…");
+  assert.equal(nodes["busy-status"].textContent, "Checking…");
+  release();
+  await pending;
+  rested(nodes["code-read"], "Read the code");
+  assert.equal(nodes["busy-status"].textContent, "");
+  assert.notEqual(nodes["code-status"].textContent, "");
 });
 
 test("the passkey list's Remove and Create passkey buttons show their working labels, and a refusal or a cancelled prompt puts them back", async () => {

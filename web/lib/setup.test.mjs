@@ -1305,11 +1305,13 @@ test("the real install's Continue buttons show a spinner and a working label, an
   const before = g.calls.length;
   const next = nodes["tables-next"].click();
   working(nodes["tables-next"], "Checking…");
+  assert.equal(nodes["busy-status"].textContent, "Checking…");
   await nodes["tables-next"].click();
   assert.equal(g.calls.length, before + 1, "a second press sends nothing");
   release();
   await next;
   rested(nodes["tables-next"], "Continue");
+  assert.equal(nodes["busy-status"].textContent, "");
 });
 
 test("a failed check puts the install's Continue back, with the engine's words shown", async () => {
@@ -1323,6 +1325,27 @@ test("a failed check puts the install's Continue back, with the engine's words s
   await submit(nodes["paste-url"]);
   assert.equal(nodes["paste-url"].disabled, false, "the box comes back");
   assert.equal(nodes["paste-error"].textContent, "The database refused the login.");
+  assert.equal(nodes["busy-status"].textContent, "");
+
+  const nodes2 = fakePage();
+  const offline = gated(async () => { throw new TypeError("Failed to fetch"); });
+  startReal(real, { checkDelayMs: 0, fetchFn: offline.fetchFn, makePasskey: async () => ({}) });
+  nodes2["user-confirm"].checked = true;
+  nodes2["user-confirm"].fire("change");
+  nodes2["user-next"].click();
+  nodes2["paste-url"].value = ADMIN;
+  nodes2["paste-next"].textContent = "Check";
+  const releaseOffline = offline.hold();
+  await submit(nodes2["paste-url"]);
+  working(nodes2["paste-next"], "Checking…");
+  assert.equal(nodes2["busy-status"].textContent, "Checking…");
+  releaseOffline();
+  await settle();
+  assert.notEqual(nodes2["paste-next"].getAttribute("aria-busy"), "true");
+  assert.equal(nodes2["paste-next"].textContent, "Check");
+  assert.equal(nodes2["paste-url"].disabled, false, "the box comes back on a network failure");
+  assert.equal(nodes2["busy-status"].textContent, "");
+  assert.notEqual(nodes2["paste-error"].textContent, "");
 });
 
 test("the real install's Set up waits for the passkey, then says Setting up…, and a cancelled prompt or a refusal puts the button back", async () => {

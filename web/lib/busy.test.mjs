@@ -115,16 +115,20 @@ test("busy marks the button at once, refuses a second press, and done gives the 
   const done = busy(b, "Checking…");
   assert.ok(isBusy(b));
   assert.equal(b.textContent, "Checking…");
+  assert.equal($("busy-status").textContent, "Checking…");
   assert.equal(b.disabled, true);
   assert.equal(busy(b, "Checking…"), null, "a second press gets nothing");
   done.label("Setting up…");
   assert.equal(b.textContent, "Setting up…");
+  assert.equal($("busy-status").textContent, "Setting up…");
   done();
   assert.ok(!isBusy(b));
   assert.equal(b.textContent, "Check it");
+  assert.equal($("busy-status").textContent, "");
   assert.equal(b.disabled, false);
   done.label("late");
   assert.equal(b.textContent, "Check it", "a finished button is not relabeled");
+  assert.equal($("busy-status").textContent, "", "a finished button does not announce late");
   assert.ok(busy(b, "Again…"), "pressable again once done");
 });
 

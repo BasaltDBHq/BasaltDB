@@ -16,3 +16,5 @@ func makeSocketDir(string, string) error {
 
 // openedByACL: without Unix sockets no socket passes.
 func openedByACL(string) bool { return true }
+
+func isConnRefused(error) bool { return false }

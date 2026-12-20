@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -20,6 +21,8 @@ import (
 
 	"github.com/basaltdbhq/basaltdb/internal/core/pluginmodel"
 	"github.com/basaltdbhq/basaltdb/internal/plugin/out/plugintransport/child"
+	"github.com/basaltdbhq/basaltdb/internal/plugin/out/plugintransport/connect"
+	"github.com/basaltdbhq/basaltdb/internal/plugin/out/plugintransport/jsonrpc"
 )
 
 // A socket plugin that exits without listening is refused, and its socket
@@ -228,4 +231,99 @@ func shortBase(t *testing.T) string {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return dir
+}
+
+// A bound Unix socket appears to Lstat before listen completes; dialSocket
+// retries the connect until the child is listening, or returns ErrNoSocket
+// if the child exits first.
+func TestDialSocketWaitsForListen(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		dial func(context.Context, string) (pluginmodel.Transport, error)
+	}{
+		{"jsonrpc", jsonrpc.Dial},
+		{"connect", connect.DialLocal},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			sock := filepath.Join(shortBase(t), socketFile)
+			fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = syscall.Close(fd) })
+			require.NoError(t, syscall.Bind(fd, &syscall.SockaddrUnix{Name: sock}))
+
+			refused := make(chan struct{})
+			var once sync.Once
+			wrapDial := func(ctx context.Context, path string) (pluginmodel.Transport, error) {
+				tr, err := tc.dial(ctx, path)
+				if err != nil {
+					once.Do(func() { close(refused) })
+				}
+				return tr, err
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			exited := make(chan struct{})
+			type result struct {
+				tr  pluginmodel.Transport
+				err error
+			}
+			got := make(chan result, 1)
+			go func() {
+				tr, err := dialSocket(ctx, sock, exited, wrapDial)
+				got <- result{tr: tr, err: err}
+			}()
+
+			// Wait until dialSocket has hit the bound-but-not-listening socket.
+			select {
+			case <-refused:
+			case <-ctx.Done():
+				require.FailNow(t, "dialSocket never attempted to dial the bound socket")
+			}
+
+			// Start listening now; dialSocket must connect on a retry.
+			require.NoError(t, syscall.Listen(fd, 8))
+			res := <-got
+			require.NoError(t, res.err)
+			require.NoError(t, res.tr.Close())
+		})
+	}
+
+	t.Run("exits-while-bound", func(t *testing.T) {
+		t.Parallel()
+		sock := filepath.Join(shortBase(t), socketFile)
+		fd, err := syscall.Socket(syscall.AF_UNIX, syscall.SOCK_STREAM, 0)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = syscall.Close(fd) })
+		require.NoError(t, syscall.Bind(fd, &syscall.SockaddrUnix{Name: sock}))
+
+		refused := make(chan struct{})
+		var once sync.Once
+		wrapDial := func(ctx context.Context, path string) (pluginmodel.Transport, error) {
+			tr, err := jsonrpc.Dial(ctx, path)
+			if err != nil {
+				once.Do(func() { close(refused) })
+			}
+			return tr, err
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		exited := make(chan struct{})
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := dialSocket(ctx, sock, exited, wrapDial)
+			errCh <- err
+		}()
+
+		select {
+		case <-refused:
+		case <-ctx.Done():
+			require.FailNow(t, "dialSocket never attempted to dial the bound socket")
+		}
+		close(exited)
+		require.ErrorIs(t, <-errCh, ErrNoSocket)
+	})
 }

@@ -364,6 +364,9 @@ func runWith(ctx context.Context, cfg config.Config, configPath string, log *slo
 	if site != nil {
 		wg.Go(func() { site.serve(ctx, log) })
 	}
+	if configPath != "" {
+		wg.Go(func() { watchConfigForReload(ctx, cfg, configPath, restart.ConfigWatchTick, askReload, log) })
+	}
 	err = engine.New(log, engineos.OS{}, agents).WithGate(gate).WithRestart(restart.Restart).Serve(ctx)
 	select {
 	case <-reloading:

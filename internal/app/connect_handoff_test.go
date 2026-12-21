@@ -861,3 +861,130 @@ func TestConnectOnlyPageRerun(t *testing.T) {
 	require.NotEmpty(t, rerun.GetTicket())
 	require.Empty(t, rerun.GetPasskeys(), "a re-run registers no passkey")
 }
+
+// Adding a second access with basalt init --remote while the engine is
+// running makes the engine reload on its own and serve the new access's
+// socket through setup confirmation, while the first access keeps working
+// throughout.
+func TestConnectOnlySecondAccessAddedWhileEngineRuns(t *testing.T) {
+	t.Parallel()
+	f := newHandoffFixture(t)
+
+	// Keep Vault enabled on disk so basalt init --remote can add a second
+	// access to the same config; disable Vault in memory so the test dials
+	// no hosted relay.
+	sameUserConfig(t, f.cfg)
+	editConfig(t, f.cfg, func(c *config.Config) { c.Vault = "" })
+
+	e := handoffEngine{reloads: make(chan struct{}, 8)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		for {
+			cfg, err := config.Load(f.cfg)
+			if err != nil {
+				done <- err
+				return
+			}
+			cfg.Vault = config.VaultOff
+			err = runWith(ctx, cfg, f.cfg, slog.New(slog.DiscardHandler), restartOptions{
+				Handoff:         f.engineOptions(publicDB),
+				ConfigWatchTick: 50 * time.Millisecond,
+			})
+			if !errors.Is(err, engine.ErrReload) || ctx.Err() != nil {
+				done <- err
+				return
+			}
+			e.reloads <- struct{}{}
+		}
+	}()
+	t.Cleanup(func() {
+		cancel()
+		require.NoError(t, <-done)
+	})
+	cfg, err := config.Load(f.cfg)
+	require.NoError(t, err)
+	e.socket = config.SocketPath(cfg.SocketDir, "bot")
+	e.waitServing(t)
+
+	// Finish setup for the first access so the engine is actively serving it.
+	pasted := pastedFor(t, f.d, dbHost)
+	f.runOnPage(pasted)
+	st := e.waitForState(t, "CONFIRM_DATABASE")
+	res, isErr := e.call(t, "confirm_database", confirmArgs(t, st, "YES"))
+	require.False(t, isErr, "%v", res)
+	require.Equal(t, "CONFIRMED", res["state"])
+	select {
+	case <-e.reloads:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the engine did not reload after confirming the first access")
+	}
+	e.waitServing(t)
+	st, isErr = e.call(t, "status", map[string]any{})
+	require.False(t, isErr, "%v", st)
+
+	// Add a second access while the engine runs, without restarting it.
+	initEnv := noDB(t)
+	initEnv.prefix = f.d.Names.Prefix
+	second := remoteWith(t, initEnv, f.cfg, "--agent", "direct_test")
+	require.True(t, second.res.ConnectOnly)
+
+	select {
+	case <-e.reloads:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the running engine did not reload after init --remote added a second access")
+	}
+
+	cfg, err = config.Load(f.cfg)
+	require.NoError(t, err)
+	e2 := handoffEngine{socket: config.SocketPath(cfg.SocketDir, "direct_test")}
+	e.waitServing(t)
+	e2.waitServing(t)
+
+	// First access still works while second access awaits approval.
+	st, isErr = e.call(t, "status", map[string]any{})
+	require.False(t, isErr, "%v", st)
+	st2, isErr := e2.call(t, "status", map[string]any{})
+	require.False(t, isErr, "%v", st2)
+	require.Equal(t, "PENDING", setupOf(t, st2)["state"])
+
+	// Person approves the second access on the connect page.
+	code2 := second.res.Code
+	var desc connectv1.DescribeSetupResponse
+	f.page.ok("DescribeSetup", map[string]any{"code": code2}, &desc)
+	var chk connectv1.CheckSetupResponse
+	f.page.ok("CheckSetup", map[string]any{"code": code2, "databaseUrl": pasted}, &chk)
+	require.NotEmpty(t, chk.GetTables())
+	ch := desc.GetChallenge()
+	var run connectv1.RunSetupResponse
+	f.page.ok("RunSetup", map[string]any{
+		"code": code2, "databaseUrl": pasted, "challenge": challengeJSON(ch), "passkey": passkeyOf(t, f.person, ch),
+		"includedTables": chk.GetTables(),
+	}, &run)
+	require.NotEmpty(t, run.GetTicket())
+
+	st2 = e2.waitForState(t, "CONFIRM_DATABASE")
+	res2, isErr := e2.call(t, "confirm_database", confirmArgs(t, st2, "YES"))
+	require.False(t, isErr, "%v", res2)
+	require.Equal(t, "CONFIRMED", res2["state"])
+	select {
+	case <-e.reloads:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the engine did not reload after confirming the second access")
+	}
+
+	e.waitServing(t)
+	e2.waitServing(t)
+	st, isErr = e.call(t, "status", map[string]any{})
+	require.False(t, isErr, "%v", st)
+	st2, isErr = e2.call(t, "status", map[string]any{})
+	require.False(t, isErr, "%v", st2)
+
+	cfg, err = config.Load(f.cfg)
+	require.NoError(t, err)
+	require.Len(t, cfg.Agents, 2)
+	idx := slices.IndexFunc(cfg.Agents, func(a config.Agent) bool { return a.Name == "direct_test" })
+	require.GreaterOrEqual(t, idx, 0)
+	require.False(t, cfg.Agents[idx].Setup.AwaitingAddress)
+	require.FileExists(t, second.credFile)
+}

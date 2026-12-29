@@ -39,6 +39,9 @@ type restartOptions struct {
 	// Reloaded is set when this run serves the config again in the same
 	// process (a reload), not the process's first run.
 	Reloaded bool
+	// ConfigWatchTick is how often the running engine checks engine.json for
+	// added or changed accesses; zero means defaultConfigWatchTick.
+	ConfigWatchTick time.Duration
 	// Lock, when set, is the engine lock the caller holds for the whole
 	// process, across reloads: runWith neither takes nor releases it. Nil
 	// has runWith take its own for the one run.

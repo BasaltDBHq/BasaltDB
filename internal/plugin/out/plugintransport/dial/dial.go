@@ -224,11 +224,7 @@ func startSocket(ctx context.Context, spec child.Spec, base string,
 		return nil, errors.New("its command could not be started")
 	}
 	st := &socketTransport{p: p, dir: dir}
-	if err := waitSocket(ctx, sock, p.Exited()); err != nil {
-		st.stop()
-		return nil, err
-	}
-	t, err := dial(ctx, sock)
+	t, err := dialSocket(ctx, sock, p.Exited(), dial)
 	if err != nil {
 		st.stop()
 		return nil, err
@@ -237,21 +233,41 @@ func startSocket(ctx context.Context, spec child.Spec, base string,
 	return st, nil
 }
 
-func waitSocket(ctx context.Context, sock string, exited <-chan struct{}) error {
+// dialSocket waits for sock to appear as a Unix socket and accept a
+// connection, retrying while the child is still running: bind creates the
+// socket file before listen completes, so a connect right after Lstat can
+// fail until the child is listening.
+func dialSocket(ctx context.Context, sock string, exited <-chan struct{},
+	dial func(context.Context, string) (pluginmodel.Transport, error),
+) (pluginmodel.Transport, error) {
 	tick := time.NewTicker(socketPoll)
 	defer tick.Stop()
 	for {
 		if fi, err := os.Lstat(sock); err == nil && fi.Mode().Type() == os.ModeSocket {
-			return nil
+			t, err := dial(ctx, sock)
+			if err == nil {
+				return t, nil
+			}
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("%w: %w", ErrNoSocket, ctx.Err())
+			}
+			if !isSocketNotReady(err) {
+				return nil, err
+			}
 		}
 		select {
 		case <-exited:
-			return ErrNoSocket
+			return nil, ErrNoSocket
 		case <-ctx.Done():
-			return fmt.Errorf("%w: %w", ErrNoSocket, ctx.Err())
+			return nil, fmt.Errorf("%w: %w", ErrNoSocket, ctx.Err())
 		case <-tick.C:
 		}
 	}
+}
+
+func isSocketNotReady(err error) bool {
+	return isConnRefused(err) || errors.Is(err, os.ErrNotExist) ||
+		errors.Is(err, connect.ErrUnreachable) || errors.Is(err, connect.ErrNotSocket)
 }
 
 // socketTransport closes the connection, then kills the child's process

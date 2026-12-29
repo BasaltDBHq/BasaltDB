@@ -141,3 +141,7 @@ func checkMadeSocketDir(bfd int, name, path string) error {
 	}
 	return nil
 }
+
+// isConnRefused reports whether err is ECONNREFUSED, which a connect to a
+// bound-but-not-yet-listening Unix socket returns.
+func isConnRefused(err error) bool { return errors.Is(err, syscall.ECONNREFUSED) }

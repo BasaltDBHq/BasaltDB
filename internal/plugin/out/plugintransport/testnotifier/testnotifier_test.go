@@ -45,9 +45,16 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-const timeout = 300 * time.Millisecond
+const (
+	// callTimeout bounds normal startup (initialize) and RPC calls so
+	// tests that do not test timeouts do not fail under load.
+	callTimeout = 5 * time.Second
+	// faultTimeout is the short per-call deadline used only by tests that
+	// assert a late or hung call times out.
+	faultTimeout = 300 * time.Millisecond
+)
 
-func entry(hooks ...string) pluginmodel.Entry {
+func entry(timeout time.Duration, hooks ...string) pluginmodel.Entry {
 	decl := map[string]pluginproto.HookDecl{}
 	for _, h := range hooks {
 		decl[h] = pluginproto.HookDecl{Contract: map[string]string{tn.HookFeedObserve: "feed/1", tn.HookApprovalDeliver: "deliver/1"}[h]}
@@ -74,6 +81,11 @@ type started struct {
 // does. Record and Control are filled in when empty.
 func start(t *testing.T, o tn.Options) *started {
 	t.Helper()
+	return startWithTimeout(t, o, callTimeout)
+}
+
+func startWithTimeout(t *testing.T, o tn.Options, timeout time.Duration) *started {
+	t.Helper()
 	dir := t.TempDir()
 	if o.Record == "" {
 		o.Record = filepath.Join(dir, "received.jsonl")
@@ -87,9 +99,9 @@ func start(t *testing.T, o tn.Options) *started {
 	if len(hooks) == 0 {
 		hooks = []string{tn.HookFeedObserve, tn.HookApprovalDeliver}
 	}
-	e := entry(hooks...)
+	e := entry(timeout, hooks...)
 	h := plugin.NewHost()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), max(5*time.Second, timeout))
 	defer cancel()
 	require.NoError(t, h.Register(ctx, e, tr))
 	t.Cleanup(func() { h.Unregister(e.Key) })
@@ -157,8 +169,12 @@ func TestFaultModes(t *testing.T) {
 		{tn.ModeBadJSON, pluginmodel.ClassBadResponse, pluginmodel.ClassBadResponse},
 	} {
 		t.Run(string(tc.mode), func(t *testing.T) {
-			o := tn.Options{Mode: tc.mode, Delay: 2 * timeout}
-			s := start(t, o)
+			timeout := callTimeout
+			if tc.mode == tn.ModeLate || tc.mode == tn.ModeHang {
+				timeout = faultTimeout
+			}
+			o := tn.Options{Mode: tc.mode, Delay: 2 * faultTimeout}
+			s := startWithTimeout(t, o, timeout)
 			begin := time.Now()
 			_, err := s.observe(5)
 			require.Equal(t, tc.feed, classOf(err), "%v", err)
@@ -169,7 +185,7 @@ func TestFaultModes(t *testing.T) {
 
 			// A fresh process for the notice: a line that is not JSON ends
 			// the JSON-RPC connection, so later calls on it fail UNAVAILABLE.
-			s = start(t, o)
+			s = startWithTimeout(t, o, timeout)
 			err = s.deliver()
 			if tc.dlvr == "" {
 				require.NoError(t, err)
@@ -197,7 +213,7 @@ func TestFaultModes(t *testing.T) {
 // TestControlFileSwitchesModesWhileItRuns: a test can make the plugin hang,
 // then answer again, without restarting it.
 func TestControlFileSwitchesModesWhileItRuns(t *testing.T) {
-	s := start(t, tn.Options{})
+	s := startWithTimeout(t, tn.Options{}, faultTimeout)
 	_, err := s.observe(1)
 	require.NoError(t, err)
 	require.NoError(t, tn.SetMode(s.control, tn.ModeLate))
@@ -265,7 +281,7 @@ func TestRawModeOverAUnixSocket(t *testing.T) {
 	require.Eventually(t, func() bool { _, err := os.Stat(sock); return err == nil }, 5*time.Second, 10*time.Millisecond)
 	tr, err := jsonrpc.Dial(context.Background(), sock)
 	require.NoError(t, err)
-	e := entry(tn.HookFeedObserve, tn.HookApprovalDeliver)
+	e := entry(callTimeout, tn.HookFeedObserve, tn.HookApprovalDeliver)
 	h := plugin.NewHost()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

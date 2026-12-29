@@ -49,7 +49,10 @@ ls -ld / /usr /usr/local "$(dirname "$service_bin")" "$bin_dir" "$bin" 2>&1 || t
 pw=$(openssl rand -hex 16)
 echo "::add-mask::$pw"
 if [ "$os" = Darwin ]; then
-	brew install postgresql@16
+	# No tap update first: on Intel macOS, Homebrew has no bottles, and an
+	# update makes it rebuild every outdated dependency the runner already has
+	# from source (cmake alone took 30 minutes on 28 Dec).
+	HOMEBREW_NO_AUTO_UPDATE=1 brew install postgresql@16
 	pgbin=$(brew --prefix postgresql@16)/bin
 	brew services start postgresql@16
 	psql_super() { "$pgbin/psql" -v ON_ERROR_STOP=1 -d postgres "$@"; }

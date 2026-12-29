@@ -38,6 +38,14 @@ import (
 // binary as a plugin under -race is slow.
 const keptWait = 60 * time.Second
 
+// runTimeoutMs is the running plugin's timeout. Its initialize answer must
+// come within it, and the plugin is this test binary: built with -race it
+// takes up to about half a second to start under load, past the default
+// local timeout (pluginmodel.DefaultLocalTimeout). Each TIMEOUT doubles the
+// supervisor's backoff, so a few in a row pushed the next start past
+// keptWait.
+var runTimeoutMs = config.MaxPluginTimeoutMs
+
 // keptRun is a service engine running f's engine-kept entries (and cfg's
 // config entries) as RunWith does: recorded, started and watched, with
 // the person socket's changes applied before they answer.
@@ -141,6 +149,7 @@ func (r *keptRun) addWith(hooks string, agents ...string) PluginOpenResult {
 	require.NoError(r.t, err)
 	res, err := r.f.client.PluginOpen(context.Background(), PluginOpenParams{
 		UploadID: &id, Name: "acme-ner", Instance: "default", Agents: agents, Executables: exec,
+		Settings: &PluginSettings{TimeoutMs: &runTimeoutMs},
 	})
 	require.NoError(r.t, err)
 	return res

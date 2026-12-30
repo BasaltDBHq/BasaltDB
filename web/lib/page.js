@@ -160,9 +160,11 @@ export function busy(button, label, lock = []) {
   const kept = button.childNodes && button.replaceChildren ? [...button.childNodes] : null;
   const label0 = button.textContent;
   const disabled0 = button.disabled === true;
+  const live = globalThis.document?.getElementById?.("busy-status") ?? null;
   button.setAttribute("aria-busy", "true");
   button.disabled = true;
   button.textContent = label;
+  if (live) live.textContent = label;
   const locked = lock.filter((n) => n && n !== button && n.disabled !== true);
   for (const n of locked) n.disabled = true;
   let shown = label;
@@ -176,6 +178,7 @@ export function busy(button, label, lock = []) {
       if (kept) button.replaceChildren(...kept);
       else button.textContent = label0;
     }
+    if (live && live.textContent === shown) live.textContent = "";
     button.disabled = disabled0;
     for (const n of locked) n.disabled = false;
   };
@@ -183,6 +186,7 @@ export function busy(button, label, lock = []) {
     if (over) return;
     shown = text;
     button.textContent = text;
+    if (live) live.textContent = text;
   };
   return done;
 }

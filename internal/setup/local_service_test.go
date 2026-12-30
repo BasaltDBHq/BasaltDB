@@ -502,7 +502,7 @@ CREATE TABLE public."Mixed" (id bigint PRIMARY KEY)`)
 	req.Challenge, req.Passkey = checked.Challenge, register(t, *checked.Challenge)
 	done, err := f.svc.Run(ctx, req)
 	require.NoError(t, err)
-	require.Equal(t, []string{"database access bot ready: 1 tables it can change, 1 it can read"}, done.Lines)
+	require.Equal(t, []string{"database access bot ready: 1 table it can change, 1 it can read"}, done.Lines)
 
 	cred := filepath.Join(filepath.Dir(f.config), "agents", "bot.url")
 	dsn, err := config.ReadCredential(cred)
@@ -824,7 +824,7 @@ INSERT INTO public.people SELECT g, 'person' || g || '@example.com', 'n' || g FR
 	req.Challenge, req.Passkey = labeled.Challenge, register(t, *labeled.Challenge)
 	done, err := f.svc.Run(ctx, req)
 	require.NoError(t, err)
-	require.Equal(t, []string{"database access bot ready: 1 tables it can change, 0 it can read", "3 columns labeled"}, done.Lines)
+	require.Equal(t, []string{"database access bot ready: 1 table it can change, 0 it can read", "3 columns labeled"}, done.Lines)
 	rows, err := f.db.Admin.Query(ctx, `SELECT column_name::text, class::text, coalesce(entity_type::text, '') FROM basalt_meta.pii_columns
 		WHERE table_name = 'people' ORDER BY column_name`)
 	require.NoError(t, err)

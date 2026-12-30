@@ -217,7 +217,7 @@ func TestLabelsFixLabelsAColumnAddedAfterTheInstall(t *testing.T) {
 	run.ColumnClasses = []setup.ColumnClass{label}
 	done, err := svc.Run(ctx, run)
 	require.NoError(t, err)
-	require.Contains(t, strings.Join(done.Lines, " "), "1 columns labeled")
+	require.Contains(t, strings.Join(done.Lines, " "), "1 column labeled")
 	var class, entity, region string
 	require.NoError(t, f.db.Admin.QueryRow(ctx, `SELECT class, entity_type, phone_region FROM basalt_meta.pii_columns
 		WHERE table_schema = 'basalt_demo' AND table_name = 'leads' AND column_name = 'mobile'`).Scan(&class, &entity, &region))

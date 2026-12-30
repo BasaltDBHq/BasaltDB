@@ -288,6 +288,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 button[aria-busy="true"] { display: inline-flex; align-items: center; justify-content: center; gap: 10px; opacity: 0.85; cursor: progress; }
 button[aria-busy="true"]::before { content: ""; flex: none; width: 16px; height: 16px; box-sizing: border-box; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin 0.9s linear infinite; }
 @media (prefers-reduced-motion: reduce) { button[aria-busy="true"]::before { animation-duration: 2.5s; } }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 button.danger { background: var(--diff-del-fg); color: var(--on-danger); }
 button.secondary { background: var(--ui-panel); color: var(--ui-text); border: 1px solid var(--ui-border-strong); font-weight: 500; }
 button.reject { color: var(--diff-del-fg); }

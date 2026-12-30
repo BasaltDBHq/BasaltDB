@@ -395,9 +395,9 @@ func (s *LocalService) run(ctx context.Context, req Request) (RunAnswer, error) 
 			}
 			lines = []string{demoReadyLine(leads, notes)}
 		} else {
-			lines = []string{fmt.Sprintf("database access %s ready: %d tables it can change, %d it can read", req.Agent, len(p.write), len(p.read))}
+			lines = []string{readyLine(req.Agent, len(p.write), len(p.read))}
 			if p.labeled > 0 {
-				lines = append(lines, fmt.Sprintf("%d columns labeled", p.labeled))
+				lines = append(lines, labeledLine(p.labeled))
 			}
 		}
 		if p.replaced != nil {
@@ -612,6 +612,16 @@ func (s *LocalService) grantsNotRevoked(err error, role string) *RefusalError {
 
 // demoReadyLine is the Done screen's line for the sample data, in the words
 // a person uses for it, with the counts read from the tables.
+// readyLine is the Done screen's summary of a real install's table counts.
+func readyLine(agent string, write, read int) string {
+	return fmt.Sprintf("database access %s ready: %d %s it can change, %d it can read", agent, write, plural(write, "table", "tables"), read)
+}
+
+// labeledLine is the Done screen's count of newly labeled columns.
+func labeledLine(n int) string {
+	return fmt.Sprintf("%d %s labeled", n, plural(n, "column", "columns"))
+}
+
 func demoReadyLine(leads, notes int) string {
 	return fmt.Sprintf("The sample data is ready: %s and %s.", countOf(leads, "lead"), countOf(notes, "note"))
 }

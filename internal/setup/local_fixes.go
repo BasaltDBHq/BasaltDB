@@ -191,7 +191,7 @@ func (s *LocalService) runLabels(ctx context.Context, tx Tx, j agentJob, databas
 	case err != nil:
 		return s.setupFailed("write the labels", err)
 	}
-	answer.Lines = []string{fmt.Sprintf("%d columns labeled in the database %s", n, database)}
+	answer.Lines = []string{fmt.Sprintf("%s in the database %s", labeledLine(n), database)}
 	return nil
 }
 
